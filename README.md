@@ -84,7 +84,7 @@ Samba handles file sharing, with wsdd making the server show up properly in Wind
 
 **Dashboard & Smart Home**
 
-Home Assistant runs containerised on :8123, both for smart-home control (with support for a Zigbee coordinator dongle) and as the dashboard itself: seven native custom panels — Weather, Home, Plants, Meals, Recipes, Security, and TODO — fed by small systemd-timer collector scripts, no separate dashboard server involved. Its data lives outside the container, so it survives reinstalls.
+Home Assistant runs containerised on :8123, both for smart-home control (with support for a Zigbee coordinator dongle) and as the dashboard itself: seven native custom panels - Weather, Home, Plants, Meals, Recipes, Security, and TODO - fed by small systemd-timer collector scripts, no separate dashboard server involved. Its data lives outside the container, so it survives reinstalls.
 
 **Remote Access**
 
