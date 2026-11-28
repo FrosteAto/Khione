@@ -4,7 +4,7 @@ Setup has finished successfully.
 
 ## Updates & Notices
 
-- Spotify (Spicetify Marketplace + startup-page), Discord (BetterDiscord), and Steam (AdwSteamGtk) now auto-apply the Catppuccin Mocha theme by default, and reapply themselves after each app's own updates
+- Spotify (Spicetify Marketplace + startup-page), Discord (BetterDiscord), and Steam (AdwSteamGtk) now auto-apply the Catppuccin Mocha theme by default, and reapply themselves after each app's own updates — no manual setup needed for any of the three
 - Spotify and Discord now restart themselves automatically the first time a theme applies, so it shows up without you needing to reopen either app
 - Fixed a build failure in the Kara pager and several stale package names that could block installation
 
@@ -18,23 +18,17 @@ Messing around has never been easier.
 
 You may want to complete the following steps:
 
-### Finish theming setup
+### Optional: tweak your theming
 
-Spotify and Discord are fully automatic — Catppuccin Mocha applies itself
-and both apps restart on their own the first time. One small manual step
-remains for Steam (can't be scripted — it lives in the app's own UI, not a
-config file):
+Spotify, Discord, and Steam all apply Catppuccin Mocha on their own —
+nothing to set up. If you want to change it:
 
-- **Steam:** press `Alt + Space`, search for **AdwSteamGtk**, and run it
-  once. Catppuccin Mocha is already set as the color, so this just applies
-  it — no picking required. After this one run, the skin automatically
-  reapplies itself even after Steam updates.
-
-Spicetify Marketplace is already installed too — open it from Spotify's
-menu any time to browse more themes/extensions if Catppuccin Mocha isn't
-your thing. If you'd also like Spotify to open to a specific view (e.g.
-Library) on launch, click your profile picture in Spotify and choose
-**"Set startup page"**.
+- **Spotify:** open Spicetify Marketplace from Spotify's menu any time to
+  browse other themes/extensions. To have Spotify open to a specific view
+  (e.g. Library) on launch, click your profile picture and choose
+  **"Set startup page"**.
+- **Steam:** press `Alt + Space`, search for **AdwSteamGtk**, and run it to
+  pick a different color.
 
 ### Update your packages
 
