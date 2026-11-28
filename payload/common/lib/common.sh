@@ -491,7 +491,7 @@ add_integration speedtestdotnet
 echo
 echo "Two manual bits left (Settings -> Entities in HA, for whichever of"
 echo "the above actually got added):"
-echo " - rename the weather entity's Entity ID to weather.home"
+echo " - rename the weather entity (added as something like weather.forecast_home) to weather.home"
 echo " - enable sensor.system_monitor_processor_use and"
 echo "   sensor.system_monitor_memory_usage (they start disabled)"
 EOF

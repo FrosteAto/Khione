@@ -38,9 +38,10 @@ clicking down to one run each:
    integrations for you. Two small things it can't reach (both under
    Settings → Entities, HA's entity-rename/enable is only a websocket
    call, not plain REST):
-   - **Rename the new weather entity's Entity ID to `weather.home`** — the
-     Weather panel and the clothing-recommendation sensor both expect that
-     exact ID.
+   - **Rename the new weather entity's Entity ID to `weather.home`** — it's
+     added as something like `weather.forecast_home`, but the Weather panel
+     and the clothing-recommendation sensor both expect the exact ID
+     `weather.home`.
    - **Enable `sensor.system_monitor_processor_use` and
      `sensor.system_monitor_memory_usage`** (they're created disabled by
      default — gear icon → toggle "Enabled") — those exact entity IDs are
