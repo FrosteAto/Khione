@@ -21,6 +21,10 @@ case "$TARGET" in
     MESSAGE_FILE="$PAYLOAD_DIR/editions/node/first-boot.md"
     TITLE="Welcome to Khione Node"
     ;;
+  ulw)
+    MESSAGE_FILE="$PAYLOAD_DIR/editions/ulw/first-boot.md"
+    TITLE="Welcome to Khione ULW"
+    ;;
   generic|default)
     MESSAGE_FILE="$PAYLOAD_DIR/common/first-boot/first-boot-message.md"
     TITLE="Khione"
@@ -30,7 +34,7 @@ case "$TARGET" in
       MESSAGE_FILE="$TARGET"
       TITLE="Khione"
     else
-      echo "Usage: $0 [desktop|server|node|generic|/path/to/message.md] [optional-title]"
+      echo "Usage: $0 [desktop|server|node|ulw|generic|/path/to/message.md] [optional-title]"
       exit 1
     fi
     ;;

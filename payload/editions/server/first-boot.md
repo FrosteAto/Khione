@@ -15,7 +15,7 @@ Setup has finished and services are configured.
 
 Home Assistant runs as a container. The very first start downloads its image, so give it a few minutes after boot, then open `http://<server-ip>:8123` and create your account (one time — it survives reinstalls if you keep `/var/lib/hass`).
 
-- Zigbee: plug in the coordinator dongle, add its `--device` line to `/etc/systemd/system/home-assistant.service` (instructions inside), then enable the ZHA integration.
+- Zigbee: plug in the coordinator dongle, run `sudo systemctl restart home-assistant` so it picks up `/dev/zigbee` (a udev rule creates this automatically, no manual device line needed), then enable the ZHA integration.
 - To update HA: `sudo docker pull ghcr.io/home-assistant/home-assistant:stable && sudo systemctl restart home-assistant`
 
 ## Home Assistant dashboard
@@ -27,9 +27,9 @@ blocked-connection noise, update buttons), and **TODO** (post-it-style
 cards). These are plain custom panels, not Lovelace dashboards — nothing
 to install or configure for them beyond what the installer already did.
 
-A handful of pieces can't be baked into the installer, but two KRunner
-shortcuts (Alt+Space, then type the name below) cut most of the remaining
-clicking down to one run each:
+A handful of pieces can't be baked into the installer, but one KRunner
+shortcut (Alt+Space, then type the name below) cuts most of the remaining
+clicking down to one run:
 
 1. **Run "Finish Home Assistant integrations" from KRunner.** It'll ask you
    to paste a long-lived access token — in HA, click your profile
@@ -46,7 +46,8 @@ clicking down to one run each:
      `sensor.system_monitor_memory_usage`** (they're created disabled by
      default — gear icon → toggle "Enabled") — those exact entity IDs are
      what the Home panel expects.
-2. **pyscript** (powers the Meals, Recipes, and TODO panels) — Settings →
+2. **pyscript** (powers the Meals, Recipes, and TODO panels) — no shortcut
+   for this one, it's a manual step inside HA's own UI: Settings →
    Marketplace → Discover → search "pyscript" → Install, then restart Home
    Assistant once more. Those panels will show "Entity not found"
    everywhere until this step is done.

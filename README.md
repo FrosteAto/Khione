@@ -69,7 +69,7 @@ Role       Self-hosted services
 DE         KDE Plasma
 Terminal   kitty
 Est. Size  ~1.9 GB
-Packages   48 (pacman)
+Packages   49 (pacman)
 ```
 
 Khione Server is, as the name implies, a server-focused edition. It is a lean profile tuned for long-running services, including Plex defaults and enough local tooling to debug directly on the machine. Using Arch Linux as a server is somewhat unconventional, but if you know what you're doing, it works just fine.
@@ -82,13 +82,9 @@ Plex Media Server is installed and enabled from first boot - point it at a libra
 
 Samba handles file sharing, with wsdd making the server show up properly in Windows' Network browser. Cockpit adds a web GUI for shares, disks, and RAID arrays, with smartmontools watching disk health.
 
-**Dashboard**
+**Dashboard & Smart Home**
 
-Glance runs on :8080 - weather, news, and server stats, plus meal-planning widgets, all driven by small systemd-timer scripts.
-
-**Smart Home**
-
-Home Assistant runs containerised on :8123 for smart-home control, with support for a Zigbee coordinator dongle. Its data lives outside the container, so it survives reinstalls.
+Home Assistant runs containerised on :8123, both for smart-home control (with support for a Zigbee coordinator dongle) and as the dashboard itself: seven native custom panels — Weather, Home, Plants, Meals, Recipes, Security, and TODO — fed by small systemd-timer collector scripts, no separate dashboard server involved. Its data lives outside the container, so it survives reinstalls.
 
 **Remote Access**
 
@@ -204,14 +200,14 @@ Role       Always-on kiosk
 DE         KDE Plasma
 Terminal   kitty
 Est. Size  ~1.5 GB
-Packages   35 (pacman)
+Packages   38 (pacman)
 ```
 
-Node is... minimal. Its entire job is to boot straight into a kiosk pointed at the Server's dashboard - and it shares the same ufw firewall baseline as the other editions. It's theme is pretty cute though.
+Node is... minimal. Its entire job is to show the Server's dashboard on a dedicated screen - and it shares the same ufw firewall baseline as the other editions. It's theme is pretty cute though.
 
-**Boot Sequence**
+**First boot**
 
-Boots into a KDE Plasma session and opens Firefox straight to the Glance dashboard hosted by Khione Server - no manual steps.
+Boots into a plain KDE Plasma session. One manual, one-time step: open Firefox and point it at the Server's dashboard (`http://<server-ip>:8123`), then set it as the homepage or pin the tab so it's there on every login.
 
 **Always On**
 
@@ -237,7 +233,7 @@ Role       Ultra-Lightweight, build-it-yourself
 DE         Xfce
 Terminal   kitty
 Est. Size  ~TBD
-Packages   47 (pacman)
+Packages   51 (pacman)
 ```
 
 ULW means Ultra-Lightweight. It uses Xfce instead of KDE Plasma, and otherwise comes as a pretty much blank slate.  Just the bare essentials like a file manager and browser.
@@ -273,10 +269,11 @@ The Khione install flow is mostly automated, while keeping the key Archinstall c
   - Desktop Edition: full daily-driver setup.
   - Server Edition: lightweight setup with server defaults.
   - Node Edition: minimal setup with just the base system and Firefox.
+  - Ultra-Lightweight Edition: bare-bones Xfce setup, build-it-yourself.
  
 ## Step 1: Download the ISO
 
-Download the Desktop, Server, or Node ISO from the Releases page.
+Download the Desktop, Server, Node, or Ultra-Lightweight ISO from the Releases page.
 
 Optional but recommended checksum verification:
 
