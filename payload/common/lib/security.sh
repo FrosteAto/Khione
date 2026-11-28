@@ -838,7 +838,7 @@ task_dns_threat_blocking
 EOF
   sudo tee /etc/systemd/system/khione-post-boot-tasks.service >/dev/null <<'EOF'
 [Unit]
-Description=Run khione's post-boot tasks (DNS threat blocking, GRUB password, ...)
+Description=Run khione's post-boot tasks (DNS threat blocking, ...)
 After=NetworkManager.service
 Wants=NetworkManager.service
 

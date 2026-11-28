@@ -24,7 +24,7 @@ OS         Khione Desktop
 Role       Gaming + dev + creative
 DE         KDE Plasma
 Terminal   kitty
-Est. Size  ~5.4 GB
+Est. Size  ~16.7 GB
 Packages   90 (pacman)
 ```
 Khione Desktop is a full daily-driver environment with programming, productivity, gaming, and creative tools already installed.
@@ -68,7 +68,7 @@ OS         Khione Server
 Role       Self-hosted services
 DE         KDE Plasma
 Terminal   kitty
-Est. Size  ~1.9 GB
+Est. Size  ~6.2 GB
 Packages   49 (pacman)
 ```
 
@@ -199,7 +199,7 @@ OS         Khione Node
 Role       Always-on kiosk
 DE         KDE Plasma
 Terminal   kitty
-Est. Size  ~1.5 GB
+Est. Size  ~5.6 GB
 Packages   38 (pacman)
 ```
 
@@ -232,7 +232,7 @@ OS         Khione ULW
 Role       Ultra-Lightweight, build-it-yourself
 DE         Xfce
 Terminal   kitty
-Est. Size  ~TBD
+Est. Size  ~3.7 GB
 Packages   51 (pacman)
 ```
 

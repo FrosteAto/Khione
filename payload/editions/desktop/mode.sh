@@ -51,7 +51,7 @@ ICON_THEME_REL="YAMIS.tar.gz"
 # protect, and AppArmor's documented systemd-boot+UKI+Secure-Boot boot
 # risk can't be ruled out on hardware this installer doesn't control
 # the way it could be confirmed safe on the server. AIDE/auditd/sysctls/
-# pam_faillock/the update timer/the GRUB password all still apply --
-# generic hardening, not tied to running an exposed service.
+# pam_faillock/the update timer all still apply -- generic hardening,
+# not tied to running an exposed service.
 SETUP_SECURITY_HARDENING="true"
 FIM_SCOPE="system-only"
