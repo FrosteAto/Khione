@@ -18,7 +18,7 @@ OFFICIAL_PACKAGES=(
   realtime-privileges
   lib32-pipewire lib32-libpulse lib32-alsa-lib lib32-alsa-plugins
   vulkan-radeon lib32-vulkan-radeon xf86-video-amdgpu
-  gimp inkscape carla ark qbittorrent prismlauncher protontricks
+  gimp inkscape carla ark qbittorrent prismlauncher protontricks kamoso
   arch-audit informant audit
 )
 
