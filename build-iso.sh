@@ -95,6 +95,13 @@ done
 
 for edition in "${EDITIONS[@]}"; do
 	sudo mkarchiso -v -w "/tmp/work-$edition" -o "$OUT_DIR" "$TMP_PROFILE_ROOT/iso-$edition"
+	# /tmp is tmpfs (RAM-backed) on Arch -- mkarchiso's work dir holds a full
+	# airootfs copy plus squashfs staging, several GB per edition. Clean it
+	# up right after this edition's build instead of leaving it to pile up
+	# in RAM across all 4 editions (confirmed live: that's what was eating
+	# 20+GB permanently -- nothing used to free it until next reboot or a
+	# manual rm).
+	sudo rm -rf "/tmp/work-$edition"
 done
 
 rename_iso() {
