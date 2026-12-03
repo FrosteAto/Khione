@@ -222,6 +222,7 @@ configure_home_assistant "${HOME_ASSISTANT_UNIT_REL:+$REPO_ROOT/$HOME_ASSISTANT_
 configure_home_assistant_dashboard "${HA_DASHBOARD_DIR_REL:+$REPO_ROOT/$HA_DASHBOARD_DIR_REL}"
 configure_ha_desktop_shortcuts "${HA_DASHBOARD_DIR_REL:+$REPO_ROOT/$HA_DASHBOARD_DIR_REL}"
 configure_host_collectors "${HA_COLLECTORS_DIR_REL:+$REPO_ROOT/$HA_COLLECTORS_DIR_REL}"
+configure_immich "${IMMICH_DIR_REL:+$REPO_ROOT/$IMMICH_DIR_REL}"
 enable_services SERVICES_ENABLE
 mask_services SERVICES_MASK
 configure_firewall FIREWALL_RULES FIREWALL_RULES_LAN

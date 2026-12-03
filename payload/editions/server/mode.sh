@@ -16,6 +16,7 @@ OFFICIAL_PACKAGES=(
   pacman-contrib
   arch-audit          # feeds khione-system's security_updates/security_detail attributes AND the daily CVE-check timer
   docker              # runs the Home Assistant container
+  docker-compose      # the `docker compose` plugin -- Immich's multi-container stack
   fail2ban audit informant
   sqlite              # sqlite3 CLI -- khione-security reads fail2ban's own ban-history db with it
 )
@@ -54,6 +55,7 @@ SERVICES_ENABLE=(
   khione-action-shutdown.path
   docker.service
   home-assistant.service
+  immich.service
 )
 
 SERVICES_MASK=( sleep.target suspend.target hibernate.target hybrid-sleep.target samba.service )
@@ -77,6 +79,7 @@ FIREWALL_RULES_LAN=(
   137/udp 138/udp # Samba NetBIOS
   139/tcp 445/tcp # Samba SMB
   8123/tcp        # Home Assistant web UI
+  2283/tcp        # Immich web UI -- Immich's own docs say never expose this directly
 )
 
 SETUP_SECURITY_HARDENING="true"
@@ -100,6 +103,7 @@ HOME_ASSISTANT_UNIT_REL="editions/server/home-assistant.service"
 HA_DASHBOARD_DIR_REL="editions/server/ha-dashboard"
 HA_COLLECTORS_DIR_REL="editions/server/ha-dashboard/collectors"
 HA_PANELS_DIR_REL="editions/server/ha-dashboard/panels"
+IMMICH_DIR_REL="editions/server/immich"
 
 FIRST_BOOT_DIALOG_TITLE="Welcome to Khione Server"
 

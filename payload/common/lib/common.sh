@@ -295,8 +295,15 @@ configure_home_assistant() {
   fi
   echo "Installing Home Assistant container unit..."
   # All HA state (account, devices, automations, history DB) lives here;
-  # the container itself is disposable.
-  sudo install -d -m755 /var/lib/hass
+  # the container itself is disposable. 700, not 755: the HA container
+  # runs as root internally (confirmed live, no -u on docker run), so
+  # root-only access doesn't affect it at all, but 755 let ANY local
+  # account read secrets.yaml, configuration.yaml, and the full state DB
+  # -- confirmed live that the server's own `plex` user (the one account
+  # actually exposed to the internet) could read all of it. A directory's
+  # own mode gates traversal into everything beneath it, so this one line
+  # covers every subdirectory created below regardless of their own mode.
+  sudo install -d -m700 /var/lib/hass
   sudo install -Dm644 "$unit_source" /etc/systemd/system/home-assistant.service
   # Stable /dev/zigbee symlink for the ZHA dongle passthrough (see the
   # unit's ExecStart); trigger so an already-plugged dongle gets the link.
@@ -384,6 +391,141 @@ configure_home_assistant_dashboard() {
   fi
 
   merge_ha_configuration_snippet "$dashboard_dir/configuration-snippet.yaml" /var/lib/hass/configuration.yaml
+}
+
+# ---------------------------------------------------------------------
+# Immich (self-hosted photo/video backup), via docker compose -- the
+# official images run multiple interdependent containers (server, ML,
+# valkey, postgres), unlike Home Assistant's single `docker run`, so
+# this manages it with `docker compose` instead of hand-rolling that.
+#
+# /var/lib/immich is 700 root:root, not 755: confirmed live (same
+# finding as /var/lib/hass this project hit before) that every Immich
+# container image runs as root internally with no -u override, so
+# root-only access doesn't affect them at all, while 755 would let
+# any other local account (e.g. a service account for an
+# internet-facing app) read the photo library and Postgres data.
+#
+# DB_PASSWORD is generated once into .env and never touched again --
+# Postgres bakes it into its data dir on first init, so regenerating it
+# on a later re-run of this installer would lock the existing database
+# out of its own data. IMMICH_VERSION is deliberately left unset so the
+# compose file's own `${IMMICH_VERSION:-release}` fallback applies,
+# matching this project's existing HA convention of tracking the
+# latest stable image rather than pinning a version (see
+# home-assistant.service's `:stable` tag and its manual-update comment,
+# mirrored below rather than building a second update mechanism).
+#
+# Needs a working Docker bridge network (immich-server <-> redis <->
+# postgres all talk over it) -- unlike every other container in this
+# project, which uses --network=host specifically to avoid needing one.
+# Confirmed live: a kernel upgrade whose module directory had already
+# been pruned by this project's own daily update timer, with no reboot
+# yet, broke bridge networking entirely (the `veth` module for the
+# *running* kernel no longer existed on disk) until the next reboot.
+# If Immich ever fails to start with a "failed to create endpoint ...
+# operation not supported" error, suspect a pending-reboot kernel
+# mismatch first: `uname -r` vs `ls /lib/modules/`.
+# ---------------------------------------------------------------------
+configure_immich() {
+  local compose_dir="$1"
+  if [[ -z "$compose_dir" ]]; then
+    echo "No Immich compose assets for this mode, skipping."
+    return 0
+  fi
+  if [[ ! -f "$compose_dir/docker-compose.yml" ]]; then
+    echo "ERROR: Immich docker-compose.yml not found: $compose_dir/docker-compose.yml"
+    return 1
+  fi
+  echo "Installing Immich (docker compose)..."
+
+  sudo install -d -m700 /var/lib/immich /var/lib/immich/library /var/lib/immich/postgres
+  sudo install -d -m755 /etc/immich
+  sudo install -Dm644 "$compose_dir/docker-compose.yml" /etc/immich/docker-compose.yml
+
+  if [[ ! -f /etc/immich/.env ]]; then
+    echo "Generating /etc/immich/.env (one-time -- the DB password inside"
+    echo "is baked into Postgres's data dir on first start, never rotated"
+    echo "by a later re-run of this installer)..."
+    local db_password
+    # Immich requires the password to be plain A-Za-z0-9, no exceptions.
+    db_password="$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 32)"
+    {
+      echo "# Managed by this repo's installer -- see payload/common/lib/common.sh"
+      echo "UPLOAD_LOCATION=/var/lib/immich/library"
+      echo "DB_DATA_LOCATION=/var/lib/immich/postgres"
+      echo "TZ=Europe/London"
+      echo "DB_USERNAME=postgres"
+      echo "DB_DATABASE_NAME=immich"
+      printf 'DB_PASSWORD=%s\n' "$db_password"
+    } | sudo tee /etc/immich/.env >/dev/null
+    sudo chmod 600 /etc/immich/.env
+  fi
+
+  sudo tee /etc/systemd/system/immich.service >/dev/null <<'EOF'
+[Unit]
+Description=Immich (containerised, via docker compose)
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Restart=always
+RestartSec=10
+# First-ever start pulls 4 images (~2-3GB combined); later starts skip
+# straight to `up` since docker compose only pulls what's missing.
+TimeoutStartSec=900
+WorkingDirectory=/etc/immich
+# To update Immich: cd /etc/immich && docker compose pull
+# then systemctl restart immich (same manual-update pattern as HA).
+ExecStart=/usr/bin/docker compose up --remove-orphans
+ExecStop=/usr/bin/docker compose down
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl_live daemon-reload
+
+  # ufw's LAN-only rule above governs the host's own INPUT chain -- it does
+  # NOT apply to Immich's traffic at all, because `ports: ['2283:2283']` in
+  # the compose file publishes via Docker's bridge network, which DNATs
+  # and FORWARDs into the container. Confirmed live: Docker's own DOCKER
+  # chain unconditionally ACCEPTs that forwarded traffic from 0.0.0.0/0,
+  # and DOCKER-USER -- the chain Docker reserves specifically for user
+  # overrides, checked before its own rules -- ships empty. Without this,
+  # Immich is reachable from outside the LAN regardless of the ufw rule
+  # above. This is new to this project: Plex is a native process (no
+  # Docker involved) and HA uses --network=host (no DNAT/bridge involved
+  # either), so neither one ever hit this. Docker recreates DOCKER-USER
+  # empty on every boot, so this needs its own persistent service rather
+  # than a one-off `iptables -I`.
+  sudo install -Dm755 /dev/stdin /usr/local/bin/khione-immich-docker-user-lockdown <<'EOF'
+#!/bin/bash
+set -euo pipefail
+iface="$(ip -4 route show default 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="dev") print $(i+1)}' | head -1)"
+subnet="$(ip -4 route list scope link dev "$iface" 2>/dev/null | awk '{print $1; exit}')"
+if [[ -z "$subnet" ]]; then
+  echo "khione-immich-docker-user-lockdown: couldn't detect a LAN subnet, not touching DOCKER-USER." >&2
+  exit 1
+fi
+iptables -C DOCKER-USER -p tcp --dport 2283 ! -s "$subnet" -j DROP 2>/dev/null || \
+  iptables -I DOCKER-USER -p tcp --dport 2283 ! -s "$subnet" -j DROP
+EOF
+  sudo tee /etc/systemd/system/khione-immich-docker-user-lockdown.service >/dev/null <<'EOF'
+[Unit]
+Description=Restrict Immich's Docker-published port to the LAN (DOCKER-USER, not ufw)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/khione-immich-docker-user-lockdown
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl_live daemon-reload
+  sudo systemctl enable --now khione-immich-docker-user-lockdown.service
 }
 
 # ---------------------------------------------------------------------
