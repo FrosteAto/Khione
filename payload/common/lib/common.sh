@@ -1104,6 +1104,76 @@ OnlyShowIn=KDE;XFCE;
 EOF
 }
 
+configure_dashboard_launcher() {
+  local arch_user="$1"
+  echo "Installing dashboard URL launcher..."
+
+  local bin_dir="/home/$arch_user/.local/bin"
+  local apps_dir="/home/$arch_user/.local/share/applications"
+  local autostart_dir="/home/$arch_user/.config/autostart"
+  local state_dir="/home/$arch_user/.config/khione"
+  local set_script="$bin_dir/khione-set-dashboard-url"
+  local launch_script="$bin_dir/khione-dashboard-url-launch"
+
+  sudo -u "$arch_user" mkdir -p "$bin_dir" "$apps_dir" "$autostart_dir" "$state_dir"
+
+  sudo -u "$arch_user" tee "$set_script" >/dev/null <<'EOF'
+#!/bin/bash
+set -uo pipefail
+
+STATE_DIR="$HOME/.config/khione"
+URL_FILE="$STATE_DIR/dashboard-url"
+mkdir -p "$STATE_DIR"
+
+current=""
+[ -f "$URL_FILE" ] && current="$(cat "$URL_FILE")"
+
+url="$(kdialog --title "Khione Dashboard" --inputbox "Page to open automatically on login:" "$current")"
+if [[ -z "${url:-}" ]]; then
+  exit 0
+fi
+
+printf '%s\n' "$url" >"$URL_FILE"
+kdialog --title "Khione Dashboard" --msgbox "Saved. It will open automatically on your next login."
+EOF
+  sudo -u "$arch_user" chmod +x "$set_script"
+
+  sudo -u "$arch_user" tee "$launch_script" >/dev/null <<'EOF'
+#!/bin/bash
+set -euo pipefail
+
+URL_FILE="$HOME/.config/khione/dashboard-url"
+[ -s "$URL_FILE" ] || exit 0
+
+exec firefox --kiosk "$(cat "$URL_FILE")"
+EOF
+  sudo -u "$arch_user" chmod +x "$launch_script"
+
+  # KRunner's own Application plugin indexes ~/.local/share/applications,
+  # so dropping a .desktop file here is all "a new KRunner entry" needs --
+  # no custom DBus runner plugin required. Typing "dashboard" into
+  # Alt+Space finds this by Name/Keywords like any other app.
+  sudo -u "$arch_user" tee "$apps_dir/khione-set-dashboard-url.desktop" >/dev/null <<EOF
+[Desktop Entry]
+Type=Application
+Name=Set Dashboard URL
+Comment=Choose the page Firefox opens automatically on login
+Exec=$set_script
+Icon=firefox
+Terminal=false
+Keywords=dashboard;homepage;url;firefox;
+EOF
+
+  sudo -u "$arch_user" tee "$autostart_dir/khione-dashboard-launch.desktop" >/dev/null <<EOF
+[Desktop Entry]
+Type=Application
+Name=Khione Dashboard
+Exec=$launch_script
+X-KDE-autostart-after=plasma-desktop
+OnlyShowIn=KDE;XFCE;
+EOF
+}
+
 install_theme_switcher_required() {
   local arch_user="$1"
   local profiles_source_dir="$2"

@@ -4,8 +4,8 @@ Setup has finished. This is the Node edition — a minimal Khione flavour whose 
 
 ## Quick start
 
-- Press `Alt + Space` to open KRunner and launch Firefox (or find it on the panel).
-- Set your dashboard page as the homepage, or pin it as a tab, so it's there every time you log in.
+- Press `Alt + Space` to open KRunner, type **Set Dashboard URL**, and enter the page you want. It opens automatically in Firefox every time you log in after that.
+- To change it later, just run **Set Dashboard URL** again.
 - Update packages with:
 
 ```bash

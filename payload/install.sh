@@ -306,6 +306,9 @@ if [[ "$DESKTOP_ENVIRONMENT" == "plasma" ]]; then
 fi
 install_first_boot_dialog_autostart_required \
   "$ARCH_USER" "$FIRST_BOOT_DIALOG_MARKDOWN_FILE" "$FIRST_BOOT_DIALOG_TITLE" "$FIRST_BOOT_DIALOG_RENDERER_FILE"
+if [[ "${SETUP_DASHBOARD_LAUNCHER:-false}" == "true" ]]; then
+  configure_dashboard_launcher "$ARCH_USER"
+fi
 
 log "Installation complete."
 log "Rebooting in 3 seconds..."

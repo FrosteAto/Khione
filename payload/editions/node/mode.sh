@@ -23,6 +23,10 @@ FIREWALL_RULES=()
 
 FIRST_BOOT_DIALOG_TITLE="Welcome to Khione Node"
 
+# Lets the user set the boot-time dashboard URL from KRunner instead of
+# manually pinning a Firefox tab -- see configure_dashboard_launcher().
+SETUP_DASHBOARD_LAUNCHER="true"
+
 # See payload/editions/desktop/mode.sh for why fail2ban/CrowdSec/apparmor
 # are deliberately left out here.
 SETUP_SECURITY_HARDENING="true"
