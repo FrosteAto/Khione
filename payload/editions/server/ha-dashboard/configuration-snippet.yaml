@@ -147,6 +147,24 @@ command_line:
         - aur_update_packages
       scan_interval: 60
   - sensor:
+      name: Khione Backup
+      unique_id: khione_backup
+      command: "cat /config/snapshots/backup.json"
+      value_template: "{{ value_json.total_snapshots | default(0) }}"
+      unit_of_measurement: snapshots
+      json_attributes:
+        - configured
+        - success
+        - last_run_started
+        - last_run_finished
+        - snapshot_id
+        - total_snapshots
+        - files_new
+        - files_changed
+        - data_added_mb
+        - output_tail
+      scan_interval: 300
+  - sensor:
       name: Khione Netnoise
       unique_id: khione_netnoise
       command: "cat /config/snapshots/netnoise.json"

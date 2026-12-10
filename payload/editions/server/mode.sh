@@ -19,6 +19,8 @@ OFFICIAL_PACKAGES=(
   docker-compose      # the `docker compose` plugin -- Immich's multi-container stack
   fail2ban audit informant
   sqlite              # sqlite3 CLI -- khione-security reads fail2ban's own ban-history db with it
+  restic              # off-site backup engine -> rsync.net
+  etckeeper           # git history for /etc, backed up alongside everything else
 )
 
 AUR_PACKAGES=(
@@ -56,6 +58,7 @@ SERVICES_ENABLE=(
   docker.service
   home-assistant.service
   immich.service
+  khione-backup.timer   # timer only -- khione-backup.service is run by the timer, not enabled itself
 )
 
 SERVICES_MASK=( sleep.target suspend.target hibernate.target hybrid-sleep.target samba.service )
@@ -104,6 +107,11 @@ HA_DASHBOARD_DIR_REL="editions/server/ha-dashboard"
 HA_COLLECTORS_DIR_REL="editions/server/ha-dashboard/collectors"
 HA_PANELS_DIR_REL="editions/server/ha-dashboard/panels"
 IMMICH_DIR_REL="editions/server/immich"
+
+# Off-site backup (restic -> rsync.net). Off-site-only this pass -- no
+# local second copy. See configure_backup_restic() in common.sh.
+SETUP_OFFSITE_BACKUP="true"
+BACKUP_DIR_REL="editions/server/backup"
 
 FIRST_BOOT_DIALOG_TITLE="Welcome to Khione Server"
 

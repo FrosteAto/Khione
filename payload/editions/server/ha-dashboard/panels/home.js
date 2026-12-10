@@ -252,6 +252,7 @@ main{ flex:1 1 auto; display:grid; grid-template-columns: 1.65fr 1fr; gap: 1.4re
 .rail-group.patching{ border-left:3px solid var(--khione-yellow); }
 .rail-group.disks{ border-left:3px solid var(--khione-deep); }
 .rail-group.network{ border-left:3px solid var(--khione-blue); }
+.rail-group.backup{ border-left:3px solid var(--khione-green); }
 
 .mini-stats{ display:flex; justify-content:space-between; gap:.6rem .9rem; flex-wrap:wrap; margin-bottom:.5rem; }
 .mini-stats:last-child{ margin-bottom:0; }
@@ -609,6 +610,22 @@ const PAGE_SHELL_HTML = `
             <div class="mini-stat"><b class="tabular" id="net-ping">&mdash;</b><span>ms ping</span></div>
           </div>
           <div class="temp-mini-wrap" id="temp-mini-rows"></div>
+        </div>
+      </div>
+
+      <div class="rail-group backup">
+        <div class="icon-badge xs"><div class="blob blob-b"></div><svg class="icon"><use href="#i-disk"></use></svg></div>
+        <div class="rail-group-body">
+          <div class="rail-group-top">
+            <div class="rail-group-head">OFF-SITE BACKUP</div>
+            <span class="sys-badge" id="bak-badge"><span id="bak-headline">&nbsp;</span></span>
+          </div>
+          <div class="mini-stats">
+            <div class="mini-stat"><b class="tabular" id="bak-last">&mdash;</b><span>last run</span></div>
+            <div class="mini-stat"><b class="tabular" id="bak-snapshots">&mdash;</b><span>snapshots</span></div>
+            <div class="mini-stat"><b class="tabular" id="bak-added">&mdash;</b><span>added</span></div>
+          </div>
+          <p class="sys-security-detail" id="bak-detail" hidden></p>
         </div>
       </div>
 
@@ -977,6 +994,7 @@ class KhioneHomePanel extends HTMLElement {
     const security = hass.states["sensor.khione_security"];
     const netwatch = hass.states["sensor.khione_netwatch"];
     const patching = hass.states["sensor.khione_patching"];
+    const backup = hass.states["sensor.khione_backup"];
     const todoCards = hass.states["sensor.khione_todo_cards"];
 
     // ---- hero: weather & clothing ----
@@ -1180,6 +1198,28 @@ class KhioneHomePanel extends HTMLElement {
     const nextRunText = fmtUntil(patAttrs.next_run);
     patHistoryEl.innerHTML =
       "Last sync: <b>" + (lastSyncText || "never") + "</b>" + (nextRunText ? " · next " + nextRunText : "");
+
+    // ---- backup ----
+    const bakAttrs = (backup && backup.attributes) || {};
+    const bakBadge = root.getElementById("bak-badge");
+    const bakDetailEl = root.getElementById("bak-detail");
+    if (bakAttrs.configured === false) {
+      bakBadge.classList.remove("urgent");
+      root.getElementById("bak-headline").textContent = "not set up";
+      bakDetailEl.hidden = true;
+    } else if (bakAttrs.success === false) {
+      bakBadge.classList.add("urgent");
+      root.getElementById("bak-headline").textContent = "failed";
+      bakDetailEl.hidden = false;
+      bakDetailEl.textContent = bakAttrs.output_tail || "Check the khione-backup service log.";
+    } else {
+      bakBadge.classList.remove("urgent");
+      root.getElementById("bak-headline").textContent = "ok";
+      bakDetailEl.hidden = true;
+    }
+    root.getElementById("bak-last").textContent = fmtAgo(bakAttrs.last_run_finished) || "—";
+    root.getElementById("bak-snapshots").textContent = bakAttrs.total_snapshots ?? "—";
+    root.getElementById("bak-added").textContent = bakAttrs.data_added_mb != null ? Math.round(bakAttrs.data_added_mb) + " MB" : "—";
 
     // ---- disks ----
     const diskRows = (disks && disks.attributes && disks.attributes.disks) || [];

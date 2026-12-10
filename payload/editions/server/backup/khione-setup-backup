@@ -1,0 +1,96 @@
+#!/bin/bash
+set -uo pipefail
+# Same reasoning as khione-setup-ha-integrations: this runs inside a
+# Terminal=true desktop launch, so the EXIT trap guarantees there's
+# always a pause (and the output above it to actually read) before the
+# window can close.
+trap 'echo; read -r -p "Press Enter to close: " _ || true' EXIT
+
+CONF_DIR=/etc/khione-backup
+sudo install -d -m700 "$CONF_DIR"
+
+KEY="$CONF_DIR/id_ed25519"
+if [[ ! -f "$KEY" ]]; then
+  echo "Generating a dedicated SSH key for off-site backups..."
+  sudo ssh-keygen -t ed25519 -N '' -C khione-backup -f "$KEY" >/dev/null
+fi
+
+echo
+echo "1) Sign up for an rsync.net account if you haven't already"
+echo "   (any plan works; their dedicated restic/Borg plans are cheapest)."
+echo "2) Add this public key to your account via the rsync.net member portal:"
+echo
+sudo cat "$KEY.pub"
+echo
+read -r -p "Press Enter once the key has been added: " _ || true
+
+rs_user="$(kdialog --title "Khione: Off-site backup" --inputbox "rsync.net username (from their welcome email):")"
+if [[ -z "${rs_user:-}" ]]; then
+  exit 0
+fi
+rs_host="$(kdialog --title "Khione: Off-site backup" --inputbox "rsync.net hostname (from their welcome email):")"
+if [[ -z "${rs_host:-}" ]]; then
+  exit 0
+fi
+
+echo
+echo "Fetching $rs_host's SSH host key..."
+keyscan_out="$(ssh-keyscan -t ed25519,rsa -H "$rs_host" 2>/dev/null)"
+if [[ -z "$keyscan_out" ]]; then
+  echo "Could not reach $rs_host. Aborting."
+  exit 1
+fi
+printf '%s\n' "$keyscan_out" | sudo tee "$CONF_DIR/known_hosts.new" >/dev/null
+
+echo
+echo "Fingerprint(s):"
+sudo ssh-keygen -lf "$CONF_DIR/known_hosts.new"
+echo
+echo "Compare this against rsync.net's published host keys before trusting it:"
+echo "  https://www.rsync.net/resources/notices/hostkeys.html"
+read -r -p "Does it match? [y/N]: " confirm || true
+if [[ "${confirm:-}" != [yY] ]]; then
+  echo "Not confirmed -- aborting without trusting this host."
+  sudo rm -f "$CONF_DIR/known_hosts.new"
+  exit 1
+fi
+sudo mv "$CONF_DIR/known_hosts.new" "$CONF_DIR/known_hosts"
+
+if [[ ! -f "$CONF_DIR/restic-password" ]]; then
+  # Same generated-secret idiom as Immich's DB_PASSWORD -- never rotated
+  # once set, since it encrypts data already written to the repository.
+  openssl rand -base64 48 | sudo tee "$CONF_DIR/restic-password" >/dev/null
+  sudo chmod 600 "$CONF_DIR/restic-password"
+fi
+
+repo="sftp:$rs_user@$rs_host:khione-backup"
+printf 'RESTIC_REPOSITORY=%s\n' "$repo" | sudo tee "$CONF_DIR/repo.env" >/dev/null
+sudo chmod 600 "$CONF_DIR/repo.env"
+
+sftp_cmd="ssh -i $CONF_DIR/id_ed25519 -o UserKnownHostsFile=$CONF_DIR/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -s sftp"
+
+echo
+echo "Checking/initializing the restic repository on rsync.net..."
+if sudo env RESTIC_PASSWORD_FILE="$CONF_DIR/restic-password" restic -r "$repo" -o sftp.command="$sftp_cmd" snapshots >/dev/null 2>&1; then
+  echo "Repository already exists -- reusing it."
+elif sudo env RESTIC_PASSWORD_FILE="$CONF_DIR/restic-password" restic -r "$repo" -o sftp.command="$sftp_cmd" init; then
+  echo "Repository initialized."
+else
+  echo "Could not initialize the repository -- check the username/hostname and try again."
+  exit 1
+fi
+
+echo
+echo "Optional: paste a Home Assistant long-lived access token so backups"
+echo "can trigger HA's own consistent backup.create snapshot first (skip to"
+echo "just back up /var/lib/hass live, which is safe for everything except"
+echo "its SQLite recorder database)."
+ha_token="$(kdialog --title "Khione: Off-site backup" --password "Paste a Home Assistant long-lived access token (optional).\n\nCreate one in HA: your profile (bottom-left) -> Security -> Long-Lived Access Tokens -> Create Token.")"
+if [[ -n "${ha_token:-}" ]]; then
+  printf '%s\n' "$ha_token" | sudo tee "$CONF_DIR/ha-token" >/dev/null
+  sudo chmod 600 "$CONF_DIR/ha-token"
+fi
+
+echo
+echo "Done. The nightly khione-backup.timer will use this from now on."
+echo "Run 'sudo systemctl start khione-backup.service' to back up right now."

@@ -529,6 +529,74 @@ EOF
 }
 
 # ---------------------------------------------------------------------
+# Off-site backup: restic -> rsync.net (a dedicated restic/Borg account,
+# not a general-purpose cloud drive). Off-site-only per this project's
+# decision -- no local second copy this pass. Secrets follow
+# configure_immich()'s convention exactly: generated once into root-only
+# files under /etc/khione-backup, never passed as a CLI arg (restic's own
+# --password-file and -o sftp.command flags keep them out of `ps`), never
+# regenerated on reinstall. The actual rsync.net account and SSH host-key
+# trust step can't be automated -- khione-setup-backup (installed below)
+# is the one-time interactive KRunner shortcut for that, mirroring
+# khione-setup-ha-integrations's "generate locally, require one manual
+# external step, prompt for what comes back" shape.
+# ---------------------------------------------------------------------
+configure_backup_restic() {
+  local assets_dir="$1"
+  if [[ -z "$assets_dir" ]]; then
+    echo "No off-site backup assets for this mode, skipping."
+    return 0
+  fi
+  if [[ ! -d "$assets_dir" ]]; then
+    echo "ERROR: Off-site backup assets dir not found: $assets_dir"
+    return 1
+  fi
+  echo "Installing off-site backup (restic + rsync.net)..."
+
+  sudo install -d -m700 /etc/khione-backup
+  sudo install -d -m755 /var/lib/khione-backup
+
+  local f name
+  for f in "$assets_dir"/*; do
+    [[ -f "$f" ]] || continue
+    name="$(basename "$f")"
+    case "$name" in
+      *.service | *.timer)
+        sudo install -Dm644 "$f" "/etc/systemd/system/$name"
+        ;;
+      *)
+        sudo install -Dm755 "$f" "/usr/local/bin/$name"
+        ;;
+    esac
+  done
+
+  # Same Terminal=true KRunner-launchable pattern as khione-setup-ha-integrations.desktop.
+  sudo tee /usr/share/applications/khione-setup-backup.desktop >/dev/null <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Set Up Off-Site Backup
+Comment=Connect this server's restic backups to your rsync.net account
+Icon=drive-harddisk
+Exec=/usr/local/bin/khione-setup-backup
+Terminal=true
+Categories=System;
+EOF
+
+  # etckeeper gives /etc useful history for disaster recovery; folded in
+  # here since it exists only in service of this feature (restic backs
+  # up /etc as one of its sources).
+  if command -v etckeeper &>/dev/null && [[ ! -d /etc/.git ]]; then
+    echo "Initializing etckeeper (git history for /etc)..."
+    sudo etckeeper init
+    sudo git -C /etc config user.email "root@khione.local"
+    sudo git -C /etc config user.name "etckeeper"
+    sudo etckeeper commit "khione: initial etckeeper snapshot" || true
+  fi
+
+  systemctl_live daemon-reload
+}
+
+# ---------------------------------------------------------------------
 # KRunner-launchable shortcut for the one manual step first-boot.md
 # can't fully script: adding the Weather/System Monitor/Speedtest.net
 # integrations. Shows up by name in KRunner (Alt+Space) via a plain
@@ -1145,7 +1213,7 @@ set -euo pipefail
 URL_FILE="$HOME/.config/khione/dashboard-url"
 [ -s "$URL_FILE" ] || exit 0
 
-exec firefox --kiosk "$(cat "$URL_FILE")"
+exec firefox "$(cat "$URL_FILE")"
 EOF
   sudo -u "$arch_user" chmod +x "$launch_script"
 

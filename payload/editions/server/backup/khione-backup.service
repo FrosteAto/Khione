@@ -1,0 +1,13 @@
+[Unit]
+Description=Off-site backup (restic -> rsync.net)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# A first full backup of the Immich library + Samba shares can run far
+# past systemd's 90s default start timeout -- same reasoning as
+# immich.service's TimeoutStartSec=900, just unbounded since restic's
+# run time isn't predictable.
+TimeoutStartSec=0
+ExecStart=/usr/local/bin/khione-backup-run

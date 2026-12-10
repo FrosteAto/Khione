@@ -1,0 +1,125 @@
+#!/bin/bash
+set -uo pipefail
+# Soft-fail individual steps (pre-backup hooks, package-list dumps) so one
+# flaky piece doesn't skip the actual backup; only the restic run itself
+# and its retention pass decide success/failure.
+
+CONF_DIR=/etc/khione-backup
+PKGLIST_DIR=/var/lib/khione-backup
+OUT=/var/lib/hass/snapshots/backup.json
+started="$(date +%s)"
+
+mkdir -p "$(dirname "$OUT")"
+
+if [[ ! -f "$CONF_DIR/repo.env" || ! -f "$CONF_DIR/restic-password" ]]; then
+  echo "khione-backup-run: not configured -- run 'Set Up Off-Site Backup' first." | systemd-cat -t khione-backup -p warning
+  printf '{"configured": false, "success": false, "last_run_started": %s}' "$started" >"$OUT.tmp"
+  mv "$OUT.tmp" "$OUT"
+  exit 0
+fi
+
+# shellcheck disable=SC1091
+source "$CONF_DIR/repo.env"   # sets RESTIC_REPOSITORY
+export RESTIC_REPOSITORY
+export RESTIC_PASSWORD_FILE="$CONF_DIR/restic-password"
+SFTP_CMD="ssh -i $CONF_DIR/id_ed25519 -o UserKnownHostsFile=$CONF_DIR/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -s sftp"
+
+# --- Pre-backup hooks ---
+# Immich already auto-dumps Postgres daily into
+# $UPLOAD_LOCATION/backups (kept 14) -- nothing to trigger here, the
+# source list below just includes that directory. The live Postgres data
+# directory itself is deliberately never a source (see SOURCES below).
+if [[ -f "$CONF_DIR/ha-token" ]]; then
+  curl -s -m 300 -H "Authorization: Bearer $(cat "$CONF_DIR/ha-token")" \
+    -H "Content-Type: application/json" -X POST -d '{}' \
+    http://localhost:8123/api/services/backup/create \
+    >/dev/null \
+    || echo "khione-backup-run: HA backup.create failed, continuing with a live /var/lib/hass copy anyway" | systemd-cat -t khione-backup -p warning
+else
+  echo "khione-backup-run: no HA token configured, skipping backup.create pre-hook" | systemd-cat -t khione-backup -p warning
+fi
+# backup.create is a synchronous HA service call -- by the time curl
+# returns, a consistent tarball (recorder briefly paused) sits under
+# /var/lib/hass/backups. restic below backs up BOTH that tarball and the
+# live /var/lib/hass tree, so restoring HA should use the tarball, not
+# the live home-assistant_v2.db, which may be mid-write again by then.
+# This also transparently covers ZHA/Zigbee2MQTT's own coordinator and
+# network-key files, since they live inside the same tree and tarball.
+
+# --- DR phase-2 package lists ---
+mkdir -p "$PKGLIST_DIR"
+pacman -Qqe >"$PKGLIST_DIR/pkglist-explicit.txt" 2>/dev/null || true
+pacman -Qqm >"$PKGLIST_DIR/pkglist-foreign.txt" 2>/dev/null || true
+
+# --- Dynamic Samba share path discovery ---
+# shortcut: assumes every share's `path` is a plain directory smbd can
+# read as root (true for every share this project creates); a share
+# backed by a non-filesystem vfs module isn't handled.
+samba_paths=()
+while IFS= read -r share; do
+  [[ -n "$share" ]] || continue
+  path="$(testparm -s --parameter-name=path --section-name="$share" 2>/dev/null)"
+  if [[ -n "$path" && -d "$path" ]]; then
+    samba_paths+=("$path")
+  fi
+done < <(net conf listshares 2>/dev/null)
+
+SOURCES=(/etc "$PKGLIST_DIR" /var/lib/immich/library /var/lib/hass)
+if [[ "${#samba_paths[@]}" -gt 0 ]]; then
+  SOURCES+=("${samba_paths[@]}")
+fi
+echo "khione-backup-run: sources: ${SOURCES[*]}" | systemd-cat -t khione-backup -p info
+
+summary="$(restic -o sftp.command="$SFTP_CMD" backup "${SOURCES[@]}" --exclude-caches --tag khione-daily --json 2>"$CONF_DIR/.last-error" | tail -n1)"
+backup_rc=$?
+
+success=false
+if [[ $backup_rc -eq 0 ]]; then
+  if restic -o sftp.command="$SFTP_CMD" forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune >/dev/null 2>>"$CONF_DIR/.last-error"; then
+    success=true
+  else
+    echo "khione-backup-run: backup succeeded but retention/prune failed" | systemd-cat -t khione-backup -p warning
+  fi
+else
+  echo "khione-backup-run: restic backup failed (exit $backup_rc)" | systemd-cat -t khione-backup -p err
+fi
+
+total_snapshots="$(restic -o sftp.command="$SFTP_CMD" snapshots --json 2>/dev/null | python3 -c 'import json,sys
+try:
+    print(len(json.load(sys.stdin)))
+except Exception:
+    print(0)' 2>/dev/null)"
+[[ -z "${total_snapshots:-}" ]] && total_snapshots=0
+
+finished="$(date +%s)"
+tail_err="$(tail -c 2000 "$CONF_DIR/.last-error" 2>/dev/null || true)"
+
+python3 - "$started" "$finished" "$success" "$summary" "$total_snapshots" "$tail_err" <<'PYEOF' >"$OUT.tmp"
+import json, sys
+
+started, finished, success, summary_json, total, tail = sys.argv[1:7]
+summary = {}
+try:
+    parsed = json.loads(summary_json)
+    if isinstance(parsed, dict):
+        summary = parsed
+except ValueError:
+    pass
+
+data_added = summary.get("data_added") or 0
+print(json.dumps({
+    "configured": True,
+    "success": success == "true",
+    "last_run_started": int(started),
+    "last_run_finished": int(finished),
+    "snapshot_id": summary.get("snapshot_id"),
+    "files_new": summary.get("files_new"),
+    "files_changed": summary.get("files_changed"),
+    "data_added_mb": round(data_added / 1e6, 1),
+    "total_snapshots": int(total) if str(total).strip().isdigit() else None,
+    "output_tail": tail[-2000:],
+}))
+PYEOF
+mv "$OUT.tmp" "$OUT"
+
+[[ "$success" == "true" ]] && exit 0 || exit 1
