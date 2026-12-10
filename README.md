@@ -25,7 +25,7 @@ Role       Gaming + dev + creative
 DE         KDE Plasma
 Terminal   kitty
 Est. Size  ~16.7 GB
-Packages   90 (pacman)
+Packages   91 (pacman)
 ```
 Khione Desktop is a full daily-driver environment with programming, productivity, gaming, and creative tools already installed.
 
@@ -49,7 +49,7 @@ A dedicated setup script configures a Wine prefix specifically for FL Studio and
 
 **Desktop Polish**
 
-KDE Plasma, heavily customised with multiple themes and preset widgets, plus printing and scanning via CUPS and SANE, and Wacom tablet drivers out of the box.
+KDE Plasma, heavily customised with multiple themes and preset widgets - with Steam, Discord, and Spotify themed in Catppuccin Mocha to match - plus printing and scanning via CUPS and SANE, and Wacom tablet drivers out of the box.
 
 <p align="center">
   <img width="3440" height="1440" alt="Khione Desktop screenshot 2" src="./docs/images/Desktop.png" />
@@ -69,7 +69,7 @@ Role       Self-hosted services
 DE         KDE Plasma
 Terminal   kitty
 Est. Size  ~6.2 GB
-Packages   49 (pacman)
+Packages   52 (pacman)
 ```
 
 Khione Server is, as the name implies, a server-focused edition. It is a lean profile tuned for long-running services, including Plex defaults and enough local tooling to debug directly on the machine. Using Arch Linux as a server is somewhat unconventional, but if you know what you're doing, it works just fine.
@@ -77,6 +77,14 @@ Khione Server is, as the name implies, a server-focused edition. It is a lean pr
 **Media**
 
 Plex Media Server is installed and enabled from first boot - point it at a library and it's straight into transcoding and streaming.
+
+**Photos**
+
+Immich runs containerised on :2283 (LAN only) as a self-hosted photo and video library, with its data kept outside the container so it survives reinstalls.
+
+**Off-site Backups**
+
+A daily restic job ships /etc, Home Assistant, and the Immich library off-site to rsync.net, keeping 7 daily, 4 weekly, and 6 monthly snapshots - a one-time launcher walks you through linking your account. etckeeper keeps a git history of /etc on top.
 
 **File Sharing**
 
