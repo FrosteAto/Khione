@@ -1,8 +1,0 @@
-[Unit]
-Description=Watch AdwSteamGtk's patched library.css for Steam self-updates overwriting it
-
-[Path]
-PathChanged=%h/.local/share/Steam/steamui/css/library.css
-
-[Install]
-WantedBy=default.target

@@ -1,5 +1,7 @@
 # Desktop theming automation: Spicetify, BetterDiscord, AdwSteamGtk + konsave fixes
 
+> **Superseded for Steam (2026-12-10):** AdwSteamGtk and its guard were removed. Steam is now themed by Millennium with the `khione-mocha` theme shipped in `payload/editions/desktop/dotfiles` and hooked up by `configure_millennium` in `payload/common/lib/common.sh`. The Spicetify and BetterDiscord parts below still apply.
+
 ## Problem
 
 Three third-party customisations were set up and verified by hand on the live

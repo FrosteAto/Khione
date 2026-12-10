@@ -1764,20 +1764,30 @@ configure_discord_launcher_guard() {
     "$guard_dir/discord-launcher-guard.service"
 }
 
-configure_adwsteamgtk_guard() {
+configure_millennium() {
   local arch_user="$1"
-  local guard_dir="$2"
 
-  if [[ -z "$guard_dir" ]]; then
-    echo "No AdwSteamGtk guard source for this mode, skipping."
+  if [[ ! -d /usr/lib/millennium ]]; then
+    echo "Millennium not installed, skipping."
     return 0
   fi
 
-  echo "Installing AdwSteamGtk self-healing guard..."
-  install_user_systemd_guard "$arch_user" \
-    "$guard_dir/adwsteamgtk-guard.sh" \
-    "$guard_dir/adwsteamgtk-guard.path" \
-    "$guard_dir/adwsteamgtk-guard.service"
+  echo "Hooking Millennium into Steam..."
+
+  # The millennium package's own install hook only links users who already
+  # have a ~/.local/share/Steam, which no fresh install has yet. These are the
+  # same two links it makes: Steam loads libXtst.so.6 from its runtime dirs,
+  # and Millennium's bootstrap stands in for it. Steam's bootstrap archive and
+  # self-updates never touch these paths, and package upgrades re-link them.
+  # The theme itself and the activeTheme setting ship as desktop dotfiles.
+  local steam_dir="/home/$arch_user/.local/share/Steam"
+  sudo -u "$arch_user" mkdir -p "$steam_dir/ubuntu12_64" "$steam_dir/steamrt64"
+  sudo -u "$arch_user" ln -sf /usr/lib/millennium/libmillennium_bootstrap_hhx64.so \
+    "$steam_dir/ubuntu12_64/libXtst.so.6"
+  # SteamRT3 runs the client in a pressure-vessel container that sees the
+  # host's /usr under /run/host.
+  sudo -u "$arch_user" ln -sf /run/host/usr/lib/millennium/libmillennium_bootstrap_x64.so \
+    "$steam_dir/steamrt64/libXtst.so.6"
 }
 
 configure_spicetify_guard() {

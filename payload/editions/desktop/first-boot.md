@@ -4,8 +4,9 @@ Setup has finished successfully.
 
 ## Updates & Notices
 
-- Spotify (Spicetify Marketplace + startup-page), Discord (BetterDiscord), and Steam (AdwSteamGtk) now auto-apply the Catppuccin Mocha theme by default, and reapply themselves after each app's own updates — no manual setup needed for any of the three
+- Spotify (Spicetify Marketplace + startup-page) and Discord (BetterDiscord) now auto-apply the Catppuccin Mocha theme by default, and reapply themselves after each app's own updates — no manual setup needed for either
 - Spotify and Discord now restart themselves automatically the first time a theme applies, so it shows up without you needing to reopen either app
+- Steam is now themed through Millennium instead of AdwSteamGtk: a flat Catppuccin Mocha theme (mauve accent, JetBrains Mono) covering the library, friends list, store and community pages, applied from the very first launch
 - Fixed a build failure in the Kara pager and several stale package names that could block installation
 
 ## Music Workflow
@@ -27,8 +28,10 @@ nothing to set up. If you want to change it:
   browse other themes/extensions. To have Spotify open to a specific view
   (e.g. Library) on launch, click your profile picture and choose
   **"Set startup page"**.
-- **Steam:** press `Alt + Space`, search for **AdwSteamGtk**, and run it to
-  pick a different color.
+- **Steam:** open the **Steam** menu → **Millennium** to pick a different
+  theme. If a big Steam update ever brings back its default blue, re-run
+  `python3 -I ~/.local/share/Steam/millennium/themes/khione-mocha/generate.py client`
+  and restart Steam.
 
 ### Update your packages
 

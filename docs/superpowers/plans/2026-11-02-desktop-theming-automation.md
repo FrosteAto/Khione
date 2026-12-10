@@ -1,5 +1,7 @@
 # Desktop Theming Automation + Konsave Fixes Implementation Plan
 
+> **Superseded for Steam (2026-12-10):** AdwSteamGtk and its guard were removed. Steam is now themed by Millennium with the `khione-mocha` theme shipped in `payload/editions/desktop/dotfiles` and hooked up by `configure_millennium` in `payload/common/lib/common.sh`. The Spicetify and BetterDiscord parts below still apply.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Auto-apply Spicetify (Spotify theming/extensions), BetterDiscord, and AdwSteamGtk as part of the Khione Desktop install, self-healing after each app's own updates wipe the patch — plus fix a missing icon-theme wiring bug and clean up dead config corruption in the shipped konsave profiles.

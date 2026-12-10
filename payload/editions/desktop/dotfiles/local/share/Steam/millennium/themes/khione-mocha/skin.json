@@ -1,0 +1,31 @@
+{
+  "name": "Catppuccin Mocha",
+  "author": "dob",
+  "description": "Pure Catppuccin Mocha with the mauve accent. client.css, store.css and community.css are generated from Steam's own CSS by generate.py.",
+  "version": "3.0.0",
+  "header_image": "header.png",
+  "splash_image": "splash.png",
+  "tags": ["Dark", "Catppuccin", "Mocha"],
+  "github": {
+    "owner": "dob",
+    "repo_name": "khione-mocha"
+  },
+  "Patches": [
+    {
+      "MatchRegexString": "^(?!https?:).*|https://(store\\.steampowered\\.com|steamcommunity\\.com|help\\.steampowered\\.com|checkout\\.steampowered\\.com)/.*",
+      "TargetCss": "theme.css"
+    },
+    {
+      "MatchRegexString": "^(?!https?:).*",
+      "TargetCss": "client.css"
+    },
+    {
+      "MatchRegexString": "https://(store\\.steampowered\\.com|help\\.steampowered\\.com|checkout\\.steampowered\\.com)/.*",
+      "TargetCss": "store.css"
+    },
+    {
+      "MatchRegexString": "https://steamcommunity\\.com/.*",
+      "TargetCss": "community.css"
+    }
+  ]
+}

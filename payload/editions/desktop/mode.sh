@@ -24,10 +24,10 @@ OFFICIAL_PACKAGES=(
 
 AUR_PACKAGES=(
   discord betterdiscord-installer-bin betterdiscordctl spotify visual-studio-code-bin
-  gamescope unityhub adwsteamgtk proton-vpn-gtk-app
+  gamescope unityhub proton-vpn-gtk-app
   kwin-effects-forceblur kwin-effect-rounded-corners-git kwin-scripts-krohnkite-git
   lsp-plugins hayase-desktop-bin input-wacom-dkms-git
-  spicetify-cli konsave
+  spicetify-cli konsave millennium
   # tone3000-plugin disabled: slow install
   aide
 )
