@@ -84,7 +84,7 @@ Immich runs containerised on :2283 (LAN only) as a self-hosted photo and video l
 
 **Off-site Backups**
 
-A daily restic job ships /etc, Home Assistant, and the Immich library off-site to rsync.net, keeping 7 daily, 4 weekly, and 6 monthly snapshots - a one-time launcher walks you through linking your account. etckeeper keeps a git history of /etc on top.
+A daily restic job ships /etc, Home Assistant, the Immich library, and your Samba shares off-site to rsync.net (put an empty `.nobackup` file in any folder to skip it, e.g. a big media share), keeping 7 daily, 4 weekly, and 6 monthly snapshots - a one-time launcher walks you through linking your account. etckeeper keeps a git history of /etc on top.
 
 **File Sharing**
 

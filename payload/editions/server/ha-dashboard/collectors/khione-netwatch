@@ -3,7 +3,8 @@
 surfaced on the HA dashboard's Security card.
 
 shortcut: TCP only (`ss -t`), heuristic only -- a connection whose LOCAL
-port is one of this box's own listening ports is treated as inbound
+port is one of this box's own listening ports (read live from `ss -tln`)
+is treated as inbound
 (already covered by ufw/fail2ban/CrowdSec) and skipped; everything else
 is "us connecting out," flagged if the remote port isn't one normally
 used for outbound traffic here. Malware that calls out over port 443
@@ -11,6 +12,7 @@ blends in by design and isn't caught by this -- it catches the same
 shape of thing the Nov 2026 incident used (mining pools on arbitrary
 non-standard ports), not a full egress firewall.
 """
+import ipaddress
 import json
 import os
 import re
@@ -18,18 +20,36 @@ import subprocess
 
 OUT = "/var/lib/hass/snapshots/netwatch.json"
 
-# Ports this server LISTENS on -- hand-synced with
-# payload/editions/server/mode.sh's FIREWALL_RULES + FIREWALL_RULES_LAN,
-# not read from it directly. A connection whose LOCAL port is one of
-# these is someone connecting TO us, not us connecting out.
-OUR_SERVICE_PORTS = {22, 9090, 32400, 8123, 445, 139, 137, 138, 5353, 1900}
-
 # Remote ports normal outbound traffic from this box actually uses
 # (web/update traffic, Plex's own phone-home to plex.tv and other Plex
-# servers) -- confirmed live against this server's real connections.
-KNOWN_GOOD_REMOTE_PORTS = {80, 443, 53, 123, 32400, 8443}
+# servers, Home Assistant's IPP integration polling the LAN printer)
+# -- confirmed live against this server's real connections.
+KNOWN_GOOD_REMOTE_PORTS = {80, 443, 53, 123, 32400, 8443, 631}
 
-LOOPBACK_IPS = {"127.0.0.1", "::1", "[::1]"}
+LOOPBACK_IPS = {"127.0.0.1", "::1", "[::1]", "[::ffff:127.0.0.1]"}
+
+
+def listening_ports():
+    # Read live instead of hand-syncing with mode.sh's firewall rules --
+    # the hand-synced list went stale when Immich (2283) and go2rtc
+    # (18555) were added, so their LAN clients showed up as "outbound".
+    try:
+        out = subprocess.run(
+            ["ss", "-H", "-tln"],
+            capture_output=True, text=True, timeout=5, check=True,
+        ).stdout
+    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
+        return set()
+    ports = set()
+    for line in out.splitlines():
+        parts = line.split()
+        # -l keeps the State column (unlike the single "state" filter
+        # below): state, recv-q, send-q, local, peer.
+        try:
+            ports.add(int(parts[3].rsplit(":", 1)[1]))
+        except (IndexError, ValueError):
+            continue
+    return ports
 
 
 def parse_established():
@@ -66,10 +86,23 @@ def parse_established():
     return rows
 
 
+def is_lan(ip):
+    try:
+        return ipaddress.ip_address(ip.split("%")[0].strip("[]")).is_private
+    except ValueError:
+        return False
+
+
+our_ports = listening_ports()
 connections = parse_established()
+# A listener only counts as "someone connecting to us" when the client is
+# on the LAN -- every service here but SSH is firewalled to the LAN, so an
+# internet client on any listener (e.g. a Docker port bypassing ufw, or a
+# backdoor) stays flagged instead of being trusted for listening.
 outbound = [
     c for c in connections
-    if c["local_port"] not in OUR_SERVICE_PORTS and c["remote_ip"] not in LOOPBACK_IPS
+    if not (c["local_port"] in our_ports and is_lan(c["remote_ip"]))
+    and c["remote_ip"] not in LOOPBACK_IPS
 ]
 flagged = [c for c in outbound if c["remote_port"] not in KNOWN_GOOD_REMOTE_PORTS]
 

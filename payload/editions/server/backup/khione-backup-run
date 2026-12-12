@@ -52,6 +52,8 @@ pacman -Qqe >"$PKGLIST_DIR/pkglist-explicit.txt" 2>/dev/null || true
 pacman -Qqm >"$PKGLIST_DIR/pkglist-foreign.txt" 2>/dev/null || true
 
 # --- Dynamic Samba share path discovery ---
+# From testparm, not `net conf listshares`: that only knows shares added
+# through the registry (Cockpit), and misses any written into smb.conf.
 # shortcut: assumes every share's `path` is a plain directory smbd can
 # read as root (true for every share this project creates); a share
 # backed by a non-filesystem vfs module isn't handled.
@@ -62,7 +64,7 @@ while IFS= read -r share; do
   if [[ -n "$path" && -d "$path" ]]; then
     samba_paths+=("$path")
   fi
-done < <(net conf listshares 2>/dev/null)
+done < <(testparm -s 2>/dev/null | sed -n 's/^\[\(.*\)\]$/\1/p' | grep -vixE 'global|homes|printers|print\$')
 
 SOURCES=(/etc "$PKGLIST_DIR" /var/lib/immich/library /var/lib/hass)
 if [[ "${#samba_paths[@]}" -gt 0 ]]; then
@@ -70,7 +72,9 @@ if [[ "${#samba_paths[@]}" -gt 0 ]]; then
 fi
 echo "khione-backup-run: sources: ${SOURCES[*]}" | systemd-cat -t khione-backup -p info
 
-summary="$(restic -o sftp.command="$SFTP_CMD" backup "${SOURCES[@]}" --exclude-caches --tag khione-daily --json 2>"$CONF_DIR/.last-error" | tail -n1)"
+# A `.nobackup` file in a folder skips that folder, e.g. a media share too
+# big to pay for off-site and re-downloadable anyway: sudo touch /mnt/plex/.nobackup
+summary="$(restic -o sftp.command="$SFTP_CMD" backup "${SOURCES[@]}" --exclude-caches --exclude-if-present .nobackup --tag khione-daily --json 2>"$CONF_DIR/.last-error" | tail -n1)"
 backup_rc=$?
 
 success=false
