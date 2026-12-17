@@ -80,7 +80,7 @@ Plex Media Server is installed and enabled from first boot - point it at a libra
 
 **Photos**
 
-Immich runs containerised on :2283 (LAN only) as a self-hosted photo and video library, with its data kept outside the container so it survives reinstalls.
+Immich runs containerised on :2283 (LAN and VPN only) as a self-hosted photo and video library, with its data kept outside the container so it survives reinstalls.
 
 **Off-site Backups**
 
@@ -113,70 +113,73 @@ Server Edition opts into a full hardening pass: a default-deny firewall scoped t
 <h3 align="center">Server Architecture Overview</h3>
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {
+%%{init: {"theme": "base", "fontFamily": "Helvetica Neue, Helvetica, Arial, sans-serif", "themeVariables": {
   "fontFamily": "Helvetica Neue, Helvetica, Arial, sans-serif",
+  "fontSize": "14px",
   "primaryColor": "#f5eed8",
   "primaryTextColor": "#283618",
   "primaryBorderColor": "#8bb862",
-  "lineColor": "#606c38",
-  "secondaryColor": "#f5eed8",
-  "tertiaryColor": "#fefae0",
-  "clusterBkg": "transparent",
-  "clusterBorder": "#d4a373"
-}}}%%
+  "lineColor": "#8a9a5b",
+  "titleColor": "#283618",
+  "edgeLabelBackground": "#f5eed8"
+}, "flowchart": {"nodeSpacing": 18, "rankSpacing": 26, "wrappingWidth": 600, "padding": 12, "subGraphTitleMargin": {"top": 6, "bottom": 10}}}}%%
 flowchart TD
-    INTERNET(("Internet"))
-    ROUTER["Home Router<br/>192.168.1.0/24 LAN"]
-    QUAD9["Quad9 DNS - 9.9.9.9<br/>blocks known-malicious domains"]
-    CS_CLOUD["CrowdSec Central API<br/>community IP blocklist (pull-only, no sharing)"]
+    DEVICES("<b>Your phone + laptop</b><br/>away from home, encrypted WireGuard tunnel")
+    INTERNET("<b>Internet</b>")
+    ROUTER("<b>Home router</b><br/>192.168.1.0/24 LAN, forwards 51820/udp")
 
-    INTERNET --> ROUTER
-
-    subgraph EDGE["Network Edge"]
-        UFW["ufw - default deny incoming<br/>Global: 22/tcp limited, 1900/udp, 5353/udp, 51820/udp (WireGuard)<br/>LAN + VPN only: 32400, 9090, 137-139, 445, 8123, 2283"]
-        F2B["fail2ban<br/>jails: sshd, cockpit"]
-        CSBOUNCER["CrowdSec agent + nftables bouncer"]
+    subgraph EDGE["<b>NETWORK EDGE</b>"]
+        UFW("<b>ufw</b> - denies incoming by default<br/>Open to anywhere: 22/tcp (rate-limited), 51820/udp, 1900/udp, 5353/udp<br/>LAN + VPN only: 32400, 9090, 137-139, 445, 8123, 2283")
+        WG("<b>WireGuard VPN</b><br/>known devices only, then<br/>same access as the LAN")
+        F2B("<b>fail2ban</b><br/>bans repeat failures<br/>on SSH + Cockpit")
+        CSBOUNCER("<b>CrowdSec</b><br/>blocks known-bad IPs<br/>through nftables")
     end
 
-    ROUTER --> UFW
+    subgraph HOST["<b>HOST HARDENING</b>"]
+        SSHD("<b>sshd</b><br/>no root, 3 tries,<br/>key-only once set up")
+        PAM("<b>pam_faillock</b><br/>5 failed logins =<br/>15 min lockout")
+        SYSCTL("<b>sysctl</b><br/>kptr_restrict, rp_filter,<br/>ptrace_scope...")
+        DOCKERD("<b>Docker daemon</b><br/>no-new-privileges,<br/>icc off, log limits")
+    end
+
+    subgraph SERVICES["<b>SERVICES</b>"]
+        HA("<b>Home Assistant</b> :8123<br/>Docker + Zigbee dongle")
+        IMMICH("<b>Immich</b> :2283<br/>Docker, own firewall rule")
+        PLEX("<b>Plex</b> :32400<br/>sandboxed by systemd")
+        DASH("<b>Khione Dashboard</b><br/>7 HA panels + live status")
+        COCKPIT("<b>Cockpit</b> :9090<br/>admin web UI")
+        SAMBA("<b>Samba + wsdd</b> :445<br/>file sharing")
+        %% invisible links, only there to keep two tidy rows
+        HA ~~~ DASH
+        IMMICH ~~~ COCKPIT
+        PLEX ~~~ SAMBA
+    end
+
+    subgraph WATCH["<b>MONITORING</b>"]
+        AIDE("<b>AIDE</b><br/>daily check for<br/>changed files")
+        AUDITD("<b>auditd</b><br/>watches Plex folders<br/>+ temp dirs")
+        NETWATCH("<b>khione-netwatch</b><br/>flags odd outbound<br/>connections")
+        ARCHAUDIT("<b>arch-audit</b><br/>flags Critical +<br/>High CVEs")
+    end
+
+    subgraph UPKEEP["<b>PATCHING + BACKUPS</b>"]
+        PACTIMER("<b>pacman -Syu + informant</b><br/>daily, held back until<br/>Arch News is read")
+        AURCHECK("<b>Plex AUR check</b><br/>notifies only, never<br/>updates by itself")
+        BACKUP("<b>restic</b><br/>daily off-site backup of<br/>/etc, HA, Immich, Samba")
+    end
+
+    subgraph OUT["<b>OUTSIDE SERVICES</b>"]
+        DUCKDNS("<b>DuckDNS</b><br/>tracks the home IP<br/>for the VPN")
+        QUAD9("<b>Quad9 DNS</b> 9.9.9.9<br/>blocks malicious<br/>domains")
+        CS_CLOUD("<b>CrowdSec API</b><br/>shared blocklist,<br/>pull-only")
+        RSYNCNET("<b>rsync.net</b><br/>encrypted backup<br/>storage")
+    end
+
+    DEVICES ==> INTERNET ==> ROUTER ==> EDGE
+    UFW ==> WG
     UFW --> F2B
     UFW --> CSBOUNCER
-    UFW -. DNS queries .-> QUAD9
-    CSBOUNCER -. pulls blocklist .-> CS_CLOUD
-
-    subgraph HOST["Host Hardening"]
-        SSHD["sshd<br/>no root login, 3 max auth tries,<br/>key-only once keys exist"]
-        PAM["pam_faillock<br/>5 fails -> 15 min lockout"]
-        SYSCTL["sysctl hardening<br/>kptr_restrict, ptrace_scope, rp_filter..."]
-        DOCKERD["Docker daemon hardening<br/>no-new-privileges, icc off, log limits"]
-    end
-
-    F2B --> SSHD
-    CSBOUNCER --> HOST
-
-    subgraph SERVICES["Services"]
-        PLEX["Plex Media Server<br/>systemd-sandboxed (9 hardening directives)"]
-        HA["Home Assistant<br/>Docker + Zigbee dongle passthrough"]
-        SAMBA["Samba + wsdd<br/>file sharing"]
-        COCKPIT["Cockpit :9090<br/>admin web UI"]
-        DASH["Khione Dashboard<br/>custom HA panel"]
-    end
-
-    HOST --> SERVICES
-    DOCKERD --> HA
-
-    subgraph WATCH["Integrity, Auditing & Patching"]
-        AIDE["AIDE<br/>daily file-integrity diff"]
-        AUDITD["auditd<br/>watches Plex plugin/codec dirs"]
-        PACTIMER["pacman -Syu timer"]
-        INFORMANT["informant<br/>blocks upgrade until Arch News is read"]
-        ARCHAUDIT["arch-audit --upgradable<br/>flags Critical/High CVEs"]
-    end
-
-    PLEX -. watched by .-> AIDE
-    PLEX -. watched by .-> AUDITD
-    PACTIMER --> INFORMANT
-    ARCHAUDIT --> DASH
+    EDGE --> HOST --> SERVICES --> WATCH --> UPKEEP -.-> OUT
 
     %% Khione palette, reusing the real dashboard's own category colours
     %% (network=blue, security/hardening=purple, services=green, patching=yellow)
@@ -185,11 +188,18 @@ flowchart TD
     classDef hostNode fill:#e6defa,stroke:#5d4799,color:#3d2e63,stroke-width:1.5px;
     classDef servicesNode fill:#e1f0d2,stroke:#8bb862,color:#3c5424,stroke-width:1.5px;
     classDef watchNode fill:#f6e6b8,stroke:#c9a23d,color:#6b5420,stroke-width:1.5px;
-    class INTERNET,ROUTER,QUAD9,CS_CLOUD external
-    class UFW,F2B,CSBOUNCER edgeNode
+    class DEVICES,INTERNET,ROUTER,DUCKDNS,QUAD9,CS_CLOUD,RSYNCNET external
+    class UFW,WG,F2B,CSBOUNCER edgeNode
     class SSHD,PAM,SYSCTL,DOCKERD hostNode
-    class PLEX,HA,SAMBA,COCKPIT,DASH servicesNode
-    class AIDE,AUDITD,PACTIMER,INFORMANT,ARCHAUDIT watchNode
+    class PLEX,HA,IMMICH,SAMBA,COCKPIT,DASH servicesNode
+    class AIDE,AUDITD,NETWATCH,ARCHAUDIT,PACTIMER,AURCHECK,BACKUP watchNode
+
+    style EDGE fill:#f1fafc,stroke:#40c4db,color:#1c5a66,rx:10,ry:10
+    style HOST fill:#f6f3fd,stroke:#5d4799,color:#3d2e63,rx:10,ry:10
+    style SERVICES fill:#f4faee,stroke:#8bb862,color:#3c5424,rx:10,ry:10
+    style WATCH fill:#fdf8e8,stroke:#c9a23d,color:#6b5420,rx:10,ry:10
+    style UPKEEP fill:#fdf8e8,stroke:#c9a23d,color:#6b5420,rx:10,ry:10
+    style OUT fill:#fefae0,stroke:#704d2c,color:#704d2c,rx:10,ry:10
 ```
 
 > Not pictured: AppArmor was evaluated and deliberately left disabled - it broke boot on this specific GRUB + `linux-lts` setup, with no Secure Boot involved. The root cause wasn't pinned down, so it stays off rather than risk round two.
