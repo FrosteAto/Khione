@@ -1,0 +1,13 @@
+[Unit]
+Description=Point the VPN hostname at this home's current public IP
+Wants=network-online.target
+After=network-online.target
+# Written by khione-vpn-add-device on its first run, for DuckDNS names only.
+ConditionPathExists=/etc/wireguard/ddns.curl
+
+[Service]
+Type=oneshot
+# -4: the hostname must stay IPv4-only, that's the side the router forwards.
+# DuckDNS answers a rejected update with "KO" and HTTP 200, so curl's own exit
+# code can't tell.
+ExecStart=/bin/sh -c '[ "$(curl -4 -sSf -m 30 -K /etc/wireguard/ddns.curl)" = OK ]'

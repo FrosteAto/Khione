@@ -21,6 +21,8 @@ OFFICIAL_PACKAGES=(
   sqlite              # sqlite3 CLI -- khione-security reads fail2ban's own ban-history db with it
   restic              # off-site backup engine -> rsync.net
   etckeeper           # git history for /etc, backed up alongside everything else
+  wireguard-tools     # VPN for reaching the LAN-only services from elsewhere
+  qrencode            # khione-vpn-add-device shows phone configs as a QR code
 )
 
 AUR_PACKAGES=(
@@ -59,6 +61,8 @@ SERVICES_ENABLE=(
   home-assistant.service
   immich.service
   khione-backup.timer   # timer only -- khione-backup.service is run by the timer, not enabled itself
+  wg-quick@wg0.service
+  khione-ddns.timer
 )
 
 SERVICES_MASK=( sleep.target suspend.target hibernate.target hybrid-sleep.target samba.service )
@@ -66,7 +70,9 @@ SERVICES_MASK=( sleep.target suspend.target hibernate.target hybrid-sleep.target
 # SSH is rate-limited (not just allowed) by configure_firewall; discovery
 # protocols (SSDP/mDNS) are link-local broadcast and not meaningfully
 # scopeable by source subnet, so they stay here too.
-FIREWALL_RULES=( 22/tcp 1900/udp 5353/udp )
+# 51820 is WireGuard, which never answers a packet that isn't signed by a
+# known device's key.
+FIREWALL_RULES=( 22/tcp 1900/udp 5353/udp 51820/udp )
 
 # Scoped to the LAN subnet instead of the whole internet -- Plex was
 # reachable from anywhere when this project's Nov 2026 incident happened,
@@ -84,6 +90,11 @@ FIREWALL_RULES_LAN=(
   8123/tcp        # Home Assistant web UI
   2283/tcp        # Immich web UI -- Immich's own docs say never expose this directly
 )
+
+# VPN devices get the same access as the LAN (FIREWALL_RULES_LAN above), and
+# the server is always .1. See configure_vpn() in common.sh.
+VPN_SUBNET="10.73.0.0/24"
+VPN_DIR_REL="editions/server/vpn"
 
 SETUP_SECURITY_HARDENING="true"
 # "cockpit" has no fail2ban filter shipped for it anywhere -- the one

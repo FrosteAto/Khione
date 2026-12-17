@@ -57,6 +57,18 @@ clicking down to one run:
    you're on an older HA version, install [HACS](https://get.hacs.xyz)
    by hand first and get pyscript through that instead.
 
+## Access from anywhere (WireGuard VPN)
+
+The VPN is already running. To use it from outside your home:
+
+1. On your router, give this server a fixed IP and forward **UDP port 51820** to it. Nothing else needs forwarding.
+2. Run **"Add VPN Device"** from KRunner, once per phone or laptop. The first run also asks for an address: use a free [DuckDNS](https://www.duckdns.org) name, so your devices can still find home when your IP changes.
+3. Connect with Wi-Fi off, then open `http://10.73.0.1:8123`.
+
+Over the VPN the server is always `10.73.0.1`, with the same services as at home. Only traffic to the server uses the tunnel.
+
+Lost a device? Delete its `[Peer]` block from `/etc/wireguard/wg0.conf`, then run `sudo systemctl restart wg-quick@wg0`.
+
 ## Recommended checks
 
 - Verify key services:

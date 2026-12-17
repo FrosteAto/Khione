@@ -166,6 +166,7 @@ mask_services() {
 configure_firewall() {
   local -n rules="$1"
   local -n lan_rules="$2"
+  local vpn_subnet="${3:-}"
   local kernel_release
 
   echo "Configuring firewall..."
@@ -199,9 +200,12 @@ configure_firewall() {
     iface="$(ip -4 route show default 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="dev") print $(i+1)}' | head -1)"
     subnet="$(ip -4 route list scope link dev "$iface" 2>/dev/null | awk '{print $1; exit}')"
     if [[ -n "$subnet" ]]; then
-      echo "Scoping ${#lan_rules[@]} rule(s) to LAN subnet $subnet..."
-      for r in "${lan_rules[@]}"; do
-        sudo ufw allow from "$subnet" to any port "${r%/*}" proto "${r#*/}"
+      echo "Scoping ${#lan_rules[@]} rule(s) to LAN subnet $subnet${vpn_subnet:+ and VPN subnet $vpn_subnet}..."
+      local src
+      for src in "$subnet" ${vpn_subnet:+"$vpn_subnet"}; do
+        for r in "${lan_rules[@]}"; do
+          sudo ufw allow from "$src" to any port "${r%/*}" proto "${r#*/}"
+        done
       done
     else
       echo "WARNING: couldn't detect a LAN subnet -- allowing ${lan_rules[*]} from anywhere instead."
@@ -508,12 +512,13 @@ if [[ -z "$subnet" ]]; then
   echo "khione-immich-docker-user-lockdown: couldn't detect a LAN subnet, not touching DOCKER-USER." >&2
   exit 1
 fi
-iptables -C DOCKER-USER -p tcp --dport 2283 ! -s "$subnet" -j DROP 2>/dev/null || \
-  iptables -I DOCKER-USER -p tcp --dport 2283 ! -s "$subnet" -j DROP
+# wg0 is exempt: only known VPN devices can send anything through it.
+iptables -C DOCKER-USER ! -i wg0 -p tcp --dport 2283 ! -s "$subnet" -j DROP 2>/dev/null || \
+  iptables -I DOCKER-USER ! -i wg0 -p tcp --dport 2283 ! -s "$subnet" -j DROP
 EOF
   sudo tee /etc/systemd/system/khione-immich-docker-user-lockdown.service >/dev/null <<'EOF'
 [Unit]
-Description=Restrict Immich's Docker-published port to the LAN (DOCKER-USER, not ufw)
+Description=Restrict Immich's Docker-published port to the LAN and VPN (DOCKER-USER, not ufw)
 After=docker.service
 Requires=docker.service
 
@@ -593,6 +598,42 @@ EOF
     sudo etckeeper commit "khione: initial etckeeper snapshot" || true
   fi
 
+  systemctl_live daemon-reload
+}
+
+# ---------------------------------------------------------------------
+# WireGuard VPN. The server's key is generated once and never regenerated on
+# reinstall (same as configure_immich's secrets) -- every device's config
+# depends on it. Devices, and the hostname they dial, are added afterwards
+# with khione-vpn-add-device. Forwarding 51820/udp on the router can't be
+# automated; first-boot.md covers it.
+# ---------------------------------------------------------------------
+configure_vpn() {
+  local assets_dir="$1" subnet="$2"
+  if [[ -z "$assets_dir" ]]; then
+    echo "No VPN for this mode, skipping."
+    return 0
+  fi
+  echo "Installing WireGuard VPN..."
+  sudo install -Dm755 "$assets_dir/khione-vpn-add-device" /usr/local/bin/khione-vpn-add-device
+  sudo install -m644 "$assets_dir/khione-ddns.service" "$assets_dir/khione-ddns.timer" /etc/systemd/system/
+
+  if ! sudo test -f /etc/wireguard/wg0.conf; then
+    printf '[Interface]\nAddress = %s.1/24\nListenPort = 51820\nPrivateKey = %s\n' "${subnet%.*}" "$(wg genkey)" |
+      sudo install -Dm600 /dev/stdin /etc/wireguard/wg0.conf
+  fi
+
+  # Same Terminal=true KRunner-launchable pattern as khione-setup-backup.desktop.
+  sudo tee /usr/share/applications/khione-vpn-add-device.desktop >/dev/null <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Add VPN Device
+Comment=Let a phone or laptop reach this server from anywhere
+Icon=network-vpn
+Exec=/usr/local/bin/khione-vpn-add-device
+Terminal=true
+Categories=System;
+EOF
   systemctl_live daemon-reload
 }
 

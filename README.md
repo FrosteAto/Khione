@@ -69,7 +69,7 @@ Role       Self-hosted services
 DE         KDE Plasma
 Terminal   kitty
 Est. Size  ~6.2 GB
-Packages   52 (pacman)
+Packages   54 (pacman)
 ```
 
 Khione Server is, as the name implies, a server-focused edition. It is a lean profile tuned for long-running services, including Plex defaults and enough local tooling to debug directly on the machine. Using Arch Linux as a server is somewhat unconventional, but if you know what you're doing, it works just fine.
@@ -96,7 +96,7 @@ Home Assistant runs containerised on :8123, both for smart-home control (with su
 
 **Remote Access**
 
-Enough local tooling for hands-on debugging - terminal, file manager, text editor - plus SSH open for standard remote access, with ufw locked to only the ports each service actually needs.
+Enough local tooling for hands-on debugging - terminal, file manager, text editor - plus SSH open for standard remote access, with ufw locked to only the ports each service actually needs. A WireGuard VPN reaches all of it securely from outside the house: add a phone or laptop with a QR code, and a built-in dynamic DNS updater keeps it connecting when your home IP changes.
 
 **Security Hardening**
 
@@ -133,7 +133,7 @@ flowchart TD
     INTERNET --> ROUTER
 
     subgraph EDGE["Network Edge"]
-        UFW["ufw - default deny incoming<br/>Global: 22/tcp limited, 1900/udp, 5353/udp<br/>LAN-only: 32400, 9090, 137-139, 445, 8123"]
+        UFW["ufw - default deny incoming<br/>Global: 22/tcp limited, 1900/udp, 5353/udp, 51820/udp (WireGuard)<br/>LAN + VPN only: 32400, 9090, 137-139, 445, 8123, 2283"]
         F2B["fail2ban<br/>jails: sshd, cockpit"]
         CSBOUNCER["CrowdSec agent + nftables bouncer"]
     end
@@ -267,6 +267,7 @@ ULW still has a colour coded theme made to look as close to the KDE - based flav
   - Jellyfin, remove Plex
   - Arr stack in full
   - swap fl studio for bitwig and ditch install script
+  - Move the VPN address off DuckDNS and onto my own domain (e.g. with deSEC)
 
 ---
 

@@ -1,0 +1,97 @@
+#!/bin/bash
+set -euo pipefail
+[[ $EUID -eq 0 ]] || exec sudo "$0" "$@"
+# Same reasoning as khione-setup-backup: this runs inside a Terminal=true
+# desktop launch, so pause before the window (and the QR code) can close.
+trap 'echo; read -r -p "Press Enter to close: " _ || true' EXIT
+umask 077
+
+CONF=/etc/wireguard/wg0.conf
+ENDPOINT=/etc/wireguard/endpoint
+DDNS=/etc/wireguard/ddns.curl
+
+if [[ ! -f "$ENDPOINT" ]]; then
+  echo "First run: what address should your devices use to find home?"
+  echo
+  echo "Best: a free name from https://www.duckdns.org, which this server then"
+  echo "keeps pointed at your home IP. An IP address or any other hostname"
+  echo "works too, but nothing here will update it if your IP changes."
+  echo
+  read -r -p "Address (e.g. myhome.duckdns.org): " host
+  if [[ ! "$host" =~ ^[A-Za-z0-9.-]+$ ]]; then
+    echo "That address has unexpected characters in it, nothing saved."
+    exit 1
+  fi
+  if [[ "$host" == *.duckdns.org ]]; then
+    read -r -s -p "DuckDNS token (hidden): " token
+    echo
+    if [[ ! "$token" =~ ^[A-Za-z0-9-]+$ ]]; then
+      echo "That token has unexpected characters in it, nothing saved."
+      exit 1
+    fi
+    printf 'url = "https://www.duckdns.org/update?domains=%s&token=%s&ip="\n' "${host%.duckdns.org}" "$token" >"$DDNS.new"
+    if [[ "$(curl -4 -sSf -m 30 -K "$DDNS.new")" != OK ]]; then
+      rm -f "$DDNS.new"
+      echo "DuckDNS didn't accept that name and token, nothing saved."
+      exit 1
+    fi
+    mv "$DDNS.new" "$DDNS"
+  fi
+  echo "$host" >"$ENDPOINT"
+fi
+host="$(<"$ENDPOINT")"
+
+name="${1:-}"
+[[ -n "$name" ]] || read -r -p "Name for this device (e.g. phone): " name
+if [[ ! "$name" =~ ^[A-Za-z0-9_-]+$ ]]; then
+  echo "Device names can only use letters, numbers, - and _."
+  exit 1
+fi
+if grep -qx "# $name" "$CONF"; then
+  echo "There's already a device called $name. Delete its [Peer] block from $CONF first."
+  exit 1
+fi
+
+net="$(sed -n 's/^Address = \(.*\)\.1\/24$/\1/p' "$CONF")"
+# shortcut: no check for running out of addresses, matters past 253 devices.
+for n in {2..254}; do
+  grep -qxF "AllowedIPs = $net.$n/32" "$CONF" || break
+done
+
+server_pub="$(sed -n 's/^PrivateKey = //p' "$CONF" | wg pubkey)"
+priv="$(wg genkey)"
+pub="$(wg pubkey <<<"$priv")"
+# WireGuard's key exchange isn't post-quantum on its own; a per-device
+# preshared key is its documented mitigation for that.
+psk="$(wg genpsk)"
+
+cat >>"$CONF" <<PEER
+
+[Peer]
+# $name
+PublicKey = $pub
+PresharedKey = $psk
+AllowedIPs = $net.$n/32
+PEER
+systemctl reload-or-restart wg-quick@wg0.service
+
+# AllowedIPs is only the server's own VPN address: normal browsing stays off
+# the tunnel, and it works even where the local network is also 192.168.1.x.
+client="[Interface]
+PrivateKey = $priv
+Address = $net.$n/32
+
+[Peer]
+PublicKey = $server_pub
+PresharedKey = $psk
+Endpoint = $host:51820
+AllowedIPs = $net.1/32"
+
+qrencode -t ansiutf8 <<<"$client"
+echo "Phone: scan that in the WireGuard app."
+echo "Computer: save the text below as khione.conf and import it."
+echo
+echo "$client"
+echo
+echo "This is the only time the device's key is shown. Once connected, the"
+echo "server is at $net.1 (e.g. http://$net.1:8123 for Home Assistant)."
