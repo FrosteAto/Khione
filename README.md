@@ -263,6 +263,10 @@ ULW still has a colour coded theme made to look as close to the KDE - based flav
 <h2 align="center">Roadmap</h2>
 
 - Nvidia support
+- Switchover to more FOSS software, or Linux compatible at least
+  - Jellyfin, remove Plex
+  - Arr stack in full
+  - swap fl studio for bitwig and ditch install script
 
 ---
 
