@@ -278,6 +278,7 @@ ULW still has a colour coded theme made to look as close to the KDE - based flav
   - Arr stack in full
   - swap fl studio for bitwig and ditch install script
   - Move the VPN address off DuckDNS and onto my own domain (e.g. with deSEC)
+- Server landing page: one hub linking to every service (Jellyfin, Immich, Cockpit, Home Assistant, etc.)
 
 ---
 
