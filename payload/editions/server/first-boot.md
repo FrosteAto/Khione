@@ -72,7 +72,7 @@ sudo find /mnt/media -type d -exec chmod g+s {} +
 
 Replace `/mnt/media` with your folder. Keep media out of `/home`: Jellyfin's sandbox can't see it.
 
-Drives formatted exFAT or NTFS have no Unix groups, so skip the commands above for them: they're normally mounted readable by every user, which is all Jellyfin needs.
+Drives formatted exFAT or NTFS have no Unix groups, so skip the commands above for them. Mounted from `/etc/fstab` with default options, they're readable by every user, which is all Jellyfin needs. A drive mounted by clicking it in a file manager often isn't.
 
 For hardware transcoding, open Dashboard → Playback → Transcoding, choose VA-API, and set the device to `/dev/dri/renderD128`. Khione installs Intel's VA-API driver.
 
