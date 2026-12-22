@@ -51,6 +51,31 @@ mkdir -p "$PKGLIST_DIR"
 pacman -Qqe >"$PKGLIST_DIR/pkglist-explicit.txt" 2>/dev/null || true
 pacman -Qqm >"$PKGLIST_DIR/pkglist-foreign.txt" 2>/dev/null || true
 
+# --- Jellyfin databases ---
+# Jellyfin's SQLite databases are mid-write while it runs, so a live copy
+# can be torn. sqlite3's .backup takes a consistent copy of each into
+# $JF_DB_COPIES (0700: they hold password hashes and API keys), which is
+# under $PKGLIST_DIR and so backed up, and restic skips the live files;
+# restore Jellyfin's databases from these copies. If sqlite3 is missing
+# or a copy fails, that database is backed up live instead. Names are
+# checked first: Jellyfin owns data/, and a quote in a name would break
+# the .backup command.
+JF_DB_COPIES="$PKGLIST_DIR/jellyfin-db"
+jellyfin_excludes=()
+rm -rf "$JF_DB_COPIES"
+mkdir -m 700 "$JF_DB_COPIES"
+for db in /var/lib/jellyfin/data/*.db; do
+  [[ -f "$db" && ! -L "$db" ]] || continue
+  name="$(basename "$db")"
+  if command -v sqlite3 >/dev/null && [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] \
+    && timeout 300 sqlite3 "$db" ".timeout 10000" ".backup '$JF_DB_COPIES/$name'"; then
+    jellyfin_excludes+=(--exclude "$db" --exclude "$db-*")
+  else
+    rm -f "$JF_DB_COPIES/$name"
+    echo "khione-backup-run: no consistent copy of $db (is sqlite3 installed?), backing up the live file instead" | systemd-cat -t khione-backup -p warning
+  fi
+done
+
 # --- Dynamic Samba share path discovery ---
 # From testparm, not `net conf listshares`: that only knows shares added
 # through the registry (Cockpit), and misses any written into smb.conf.
@@ -66,8 +91,8 @@ while IFS= read -r share; do
   fi
 done < <(testparm -s 2>/dev/null | sed -n 's/^\[\(.*\)\]$/\1/p' | grep -vixE 'global|homes|printers|print\$')
 
-# /var/lib/jellyfin holds users, playlists and play history -- with music
-# moving off Spotify onto Jellyfin, that is the music library's state.
+# /var/lib/jellyfin holds users, playlists and play history -- for music
+# streamed from Jellyfin, that's the library's state.
 SOURCES=(/etc "$PKGLIST_DIR" /var/lib/immich/library /var/lib/hass /var/lib/jellyfin)
 if [[ "${#samba_paths[@]}" -gt 0 ]]; then
   SOURCES+=("${samba_paths[@]}")
@@ -76,8 +101,9 @@ echo "khione-backup-run: sources: ${SOURCES[*]}" | systemd-cat -t khione-backup 
 
 # A `.nobackup` file in a folder skips that folder, e.g. a media share too
 # big to pay for off-site and re-downloadable anyway: sudo touch /mnt/media/.nobackup
-# Jellyfin's metadata/ (posters, album art) is re-downloadable, so skipped.
-summary="$(restic -o sftp.command="$SFTP_CMD" backup "${SOURCES[@]}" --exclude-caches --exclude-if-present .nobackup --exclude /var/lib/jellyfin/metadata --tag khione-daily --json 2>"$CONF_DIR/.last-error" | tail -n1)"
+# Jellyfin's metadata/ (posters, album art) is re-downloadable and
+# transcodes/ is scratch space, so both are skipped.
+summary="$(restic -o sftp.command="$SFTP_CMD" backup "${SOURCES[@]}" --exclude-caches --exclude-if-present .nobackup --exclude /var/lib/jellyfin/metadata --exclude /var/lib/jellyfin/transcodes "${jellyfin_excludes[@]}" --tag khione-daily --json 2>"$CONF_DIR/.last-error" | tail -n1)"
 backup_rc=$?
 
 success=false
