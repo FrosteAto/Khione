@@ -22,7 +22,7 @@ HERE = Path(__file__).resolve().parent
 STEAMUI_CSS = Path.home() / ".local/share/Steam/steamui/css"
 
 # Catppuccin Mocha, exact palette only (https://catppuccin.com/palette). Accent is mauve, as in
-# Dan's Spicetify (catppuccin-accentColor=mauve); accent fills get crust text like every Catppuccin port.
+# Khione's Discord and Jellyfin themes; accent fills get crust text like every Catppuccin port.
 NEUTRALS = ["#11111b", "#181825", "#1e1e2e", "#313244", "#45475a", "#585b70",
             "#6c7086", "#7f849c", "#9399b2", "#a6adc8", "#bac2de", "#cdd6f4"]
 ACCENT, ON_ACCENT = "#cba6f7", "#11111b"
