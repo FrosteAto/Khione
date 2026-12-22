@@ -11,6 +11,7 @@ Setup has finished and services are configured.
 - Added tools for NAS management: mdadm, samba, wsdd, cockpit, cockpit-file-sharing,smartmontools
 - Added Home Assistant (containerised, port 8123) for smart-home control, now including the dashboard (weather, server stats, news) and the Meals rotation/weigh-in tracker
 - Replaced Plex with Jellyfin (port 8096, LAN + VPN only) — free hardware transcoding, auto-updated from the official repos
+- Jellyfin's web player is themed in Catppuccin Mocha with JetBrains Mono, to match Khione Desktop. It re-applies itself after every Jellyfin update
 
 ## Home Assistant
 
@@ -75,6 +76,8 @@ Replace `/mnt/media` with your folder. Keep media out of `/home`: Jellyfin's san
 Drives formatted exFAT or NTFS have no Unix groups, so skip the commands above for them. Mounted from `/etc/fstab` with default options, they're readable by every user, which is all Jellyfin needs. A drive mounted by clicking it in a file manager often isn't.
 
 For hardware transcoding, open Dashboard → Playback → Transcoding, choose VA-API, and set the device to `/dev/dri/renderD128`. Khione installs Intel's VA-API driver.
+
+The Khione Mocha theme is already applied. Keep **Settings → Display → Theme** on **Dark**: the theme is built on top of it. To add your own CSS, go to Dashboard → General → Custom CSS and put it *after* the `/* khione-theme:end */` line; anything between the khione-theme markers is replaced on the next update. The admin Dashboard itself keeps Jellyfin's default look, because Jellyfin 12 doesn't load custom CSS there.
 
 Away from home, connect the VPN first. Jellyfin is LAN + VPN only, at `http://10.73.0.1:8096` over the tunnel.
 

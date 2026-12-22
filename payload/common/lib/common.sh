@@ -418,6 +418,44 @@ configure_jellyfin() {
   sudo install -d -m750 -o jellyfin -g jellyfin /var/lib/jellyfin/plugins
 }
 
+# Khione Mocha theme for Jellyfin's web client. The recolour engine is
+# the Steam theme's generate.py, so both themes map colours identically.
+# Runs once here; the pacman hook re-runs it after every jellyfin-web
+# update.
+configure_jellyfin_theme() {
+  local theme_dir="$1"
+  local engine_file="$2"
+  if [[ -z "$theme_dir" ]]; then
+    echo "No Jellyfin theme for this mode, skipping."
+    return 0
+  fi
+  if ! pacman -Q jellyfin-web &>/dev/null; then
+    echo "jellyfin-web not installed, skipping the Jellyfin theme."
+    return 0
+  fi
+  if [[ ! -f "$engine_file" ]]; then
+    echo "WARNING: recolour engine missing ($engine_file), skipping the Jellyfin theme."
+    return 0
+  fi
+  echo "Installing the Khione Mocha theme for Jellyfin..."
+  local lib=/usr/local/lib/khione
+  sudo install -Dm644 "$engine_file" "$lib/mocha_recolor.py"
+  sudo install -Dm644 "$theme_dir/base.css" "$lib/jellyfin-theme/base.css"
+  local f
+  for f in "$theme_dir"/fonts/*; do
+    sudo install -Dm644 "$f" "$lib/jellyfin-theme/fonts/$(basename "$f")"
+  done
+  sudo install -Dm755 "$theme_dir/khione-jellyfin-theme" /usr/local/bin/khione-jellyfin-theme
+  sudo install -Dm644 "$theme_dir/khione-jellyfin-theme.hook" \
+    /etc/pacman.d/hooks/khione-jellyfin-theme.hook
+  # Jellyfin isn't running yet (chroot), so writing branding.xml is
+  # enough: it's read on first start.
+  if ! sudo /usr/local/bin/khione-jellyfin-theme; then
+    echo "WARNING: Jellyfin theme generation failed; Jellyfin keeps its default look."
+    echo "         Re-run after first boot: sudo khione-jellyfin-theme && sudo systemctl restart jellyfin"
+  fi
+}
+
 # ---------------------------------------------------------------------
 # Immich (self-hosted photo/video backup), via docker compose -- the
 # official images run multiple interdependent containers (server, ML,

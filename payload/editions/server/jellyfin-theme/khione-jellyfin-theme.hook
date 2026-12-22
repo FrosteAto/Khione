@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = jellyfin-web
+
+[Action]
+Description = Re-theming Jellyfin's web client (Khione Mocha)...
+When = PostTransaction
+Exec = /bin/sh -c '/usr/local/bin/khione-jellyfin-theme && /usr/bin/systemctl try-restart jellyfin.service; exit 0'

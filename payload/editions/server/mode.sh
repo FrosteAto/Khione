@@ -119,6 +119,7 @@ HA_DASHBOARD_DIR_REL="editions/server/ha-dashboard"
 HA_COLLECTORS_DIR_REL="editions/server/ha-dashboard/collectors"
 HA_PANELS_DIR_REL="editions/server/ha-dashboard/panels"
 IMMICH_DIR_REL="editions/server/immich"
+JELLYFIN_THEME_DIR_REL="editions/server/jellyfin-theme"
 
 # Off-site backup (restic -> rsync.net). Off-site-only this pass -- no
 # local second copy. See configure_backup_restic() in common.sh.
