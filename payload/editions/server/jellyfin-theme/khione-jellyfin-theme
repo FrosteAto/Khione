@@ -6,16 +6,19 @@ Mocha, mauve accent), puts base.css (palette variables, embedded JetBrains Mono)
 stores the result in Jellyfin's Branding > Custom CSS (/etc/jellyfin/branding.xml). CSS an
 admin added by hand is kept, after the generated block. The pacman hook re-runs this after
 every jellyfin-web update; Jellyfin reads branding.xml at start, so restart it afterwards.
+Run as root, it becomes the jellyfin user before touching any file.
 
     sudo khione-jellyfin-theme            # regenerate and write branding.xml
     khione-jellyfin-theme --print         # print the CSS instead (no root needed)
 """
 import argparse
 import base64
+import errno
 import importlib.util
 import os
 import pwd
 import re
+import stat
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
@@ -89,15 +92,30 @@ def merge_custom_css(existing, block):
     return block + (f"\n{own}\n" if own else "")
 
 
+def read_branding(path):
+    """The existing branding.xml as a tree, or None if there isn't one. Only a regular file is
+    read: O_NOFOLLOW refuses a symlink, and O_NONBLOCK keeps a FIFO from hanging the pacman hook."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        if e.errno == errno.ELOOP:
+            raise SystemExit(f"khione-jellyfin-theme: {path} is a symlink; leaving it alone") from None
+        raise
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise SystemExit(f"khione-jellyfin-theme: {path} is not a regular file; leaving it alone")
+        return ET.parse(f)
+
+
 def update_branding(path, block):
     """Write block into CustomCss, keeping every other branding setting. Atomic."""
     path = Path(path)
-    if path.is_file():
-        tree = ET.parse(path)
-        root = tree.getroot()
-    else:
-        root = ET.Element("BrandingOptions")
-        tree = ET.ElementTree(root)
+    tree = read_branding(path)
+    if tree is None:
+        tree = ET.ElementTree(ET.Element("BrandingOptions"))
+    root = tree.getroot()
     node = root.find("CustomCss")
     if node is None:
         node = ET.SubElement(root, "CustomCss")
@@ -106,15 +124,27 @@ def update_branding(path, block):
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".branding.", suffix=".xml")
     try:
         with os.fdopen(fd, "wb") as f:
+            os.fchmod(fd, 0o640)
             tree.write(f, encoding="utf-8", xml_declaration=True)
-        os.chmod(tmp, 0o640)
-        if os.geteuid() == 0:
-            jellyfin = pwd.getpwnam("jellyfin")
-            os.chown(tmp, jellyfin.pw_uid, jellyfin.pw_gid)
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def drop_to_jellyfin():
+    """As root (installer, pacman hook), become the jellyfin user first. /etc/jellyfin belongs
+    to jellyfin, so root mustn't create, chmod or follow anything in it; everything else read
+    here is world-readable, and files written after the drop are jellyfin's already."""
+    if os.geteuid() != 0:
+        return
+    try:
+        pw = pwd.getpwnam("jellyfin")
+    except KeyError:
+        raise SystemExit("khione-jellyfin-theme: no jellyfin user; is jellyfin-server installed?") from None
+    os.setgroups([])
+    os.setgid(pw.pw_gid)
+    os.setuid(pw.pw_uid)
 
 
 def main(argv=None):
@@ -125,6 +155,7 @@ def main(argv=None):
     ap.add_argument("--engine", default="/usr/local/lib/khione/mocha_recolor.py")
     ap.add_argument("--print", action="store_true", help="print the CSS instead of writing branding.xml")
     args = ap.parse_args(argv)
+    drop_to_jellyfin()
 
     engine = load_engine(args.engine)
     assets = Path(args.assets)

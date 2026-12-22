@@ -4,10 +4,15 @@
 """
 import importlib.machinery
 import importlib.util
+import os
+import pwd
+import signal
+import stat
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 THEME_DIR = REPO / "payload/editions/server/jellyfin-theme"
@@ -97,6 +102,87 @@ class UpdateBranding(unittest.TestCase):
     def test_file_mode_is_0640(self):
         jt.update_branding(self.path, "x{}\n")
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o640)
+
+    def test_replaced_file_mode_is_0640(self):
+        self.path.write_text("<BrandingOptions />", encoding="utf-8")
+        self.path.chmod(0o600)
+        jt.update_branding(self.path, "x{}\n")
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o640)
+
+    def test_refuses_symlink_and_touches_nothing(self):
+        target = Path(self.tmp.name) / "elsewhere.xml"
+        original = "<BrandingOptions><CustomCss>.theirs{}</CustomCss></BrandingOptions>"
+        target.write_text(original, encoding="utf-8")
+        self.path.symlink_to(target)
+        with self.assertRaises(SystemExit) as cm:
+            jt.update_branding(self.path, "x{}\n")
+        self.assertIn("symlink", str(cm.exception.code))
+        self.assertEqual(os.readlink(self.path), str(target))
+        self.assertEqual(target.read_text(encoding="utf-8"), original)
+        self.assertEqual(sorted(p.name for p in Path(self.tmp.name).iterdir()),
+                         ["branding.xml", "elsewhere.xml"])
+
+    def test_refuses_fifo_without_blocking(self):
+        os.mkfifo(self.path)
+
+        def blocked(signum, frame):
+            raise AssertionError("update_branding blocked on a FIFO")
+
+        previous = signal.signal(signal.SIGALRM, blocked)
+        signal.alarm(5)
+        try:
+            with self.assertRaises(SystemExit) as cm:
+                jt.update_branding(self.path, "x{}\n")
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
+        self.assertIn("not a regular file", str(cm.exception.code))
+        self.assertTrue(stat.S_ISFIFO(self.path.lstat().st_mode))
+        self.assertEqual([p.name for p in Path(self.tmp.name).iterdir()], ["branding.xml"])
+
+
+class DropToJellyfin(unittest.TestCase):
+    def setUp(self):
+        self.calls = mock.Mock()
+        self.geteuid = mock.Mock(return_value=0)
+        self.getpwnam = mock.Mock(return_value=pwd.struct_passwd(
+            ("jellyfin", "x", 973, 972, "Jellyfin", "/var/lib/jellyfin", "/usr/bin/nologin")))
+        for module, name, new in ((jt.os, "geteuid", self.geteuid),
+                                  (jt.pwd, "getpwnam", self.getpwnam),
+                                  (jt.os, "setgroups", self.calls.setgroups),
+                                  (jt.os, "setgid", self.calls.setgid),
+                                  (jt.os, "setuid", self.calls.setuid)):
+            patcher = mock.patch.object(module, name, new)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_root_drops_groups_then_gid_then_uid(self):
+        jt.drop_to_jellyfin()
+        self.getpwnam.assert_called_once_with("jellyfin")
+        self.assertEqual(self.calls.mock_calls,
+                         [mock.call.setgroups([]), mock.call.setgid(972), mock.call.setuid(973)])
+
+    def test_non_root_keeps_its_identity(self):
+        self.geteuid.return_value = 1000
+        jt.drop_to_jellyfin()
+        self.assertEqual(self.calls.mock_calls, [])
+
+    def test_missing_jellyfin_user_exits(self):
+        self.getpwnam.side_effect = KeyError("getpwnam(): name not found: 'jellyfin'")
+        with self.assertRaises(SystemExit) as cm:
+            jt.drop_to_jellyfin()
+        self.assertIn("jellyfin", str(cm.exception.code))
+        self.assertEqual(self.calls.mock_calls, [])
+
+    def test_main_drops_before_reading_any_file(self):
+        class Dropped(Exception):
+            pass
+
+        with mock.patch.object(jt, "drop_to_jellyfin", side_effect=Dropped), \
+                mock.patch.object(jt, "load_engine") as load_engine:
+            with self.assertRaises(Dropped):
+                jt.main(["--print"])
+        load_engine.assert_not_called()
 
 
 class EmbedFonts(unittest.TestCase):
