@@ -379,13 +379,24 @@ configure_home_assistant_dashboard() {
 
   sudo install -Dm644 "$dashboard_dir/khione-theme.yaml" /var/lib/hass/themes/khione.yaml
 
-  sudo install -d -m755 /var/lib/hass/www/panels
-  local panel_file panel_name
+  # Each version of the panels gets its own folder, named after a hash of
+  # the panel files, and configuration.yaml points at that folder. HA serves
+  # /local/ with a 31-day Cache-Control, and its service worker re-serves
+  # its own cached copy on top, so reusing one URL kept browsers on the old
+  # panels for weeks after an update (confirmed live: the dashboard still
+  # showed Plex after a hard refresh). A new URL per version gets past both
+  # caches, and the panels' relative imports (./_tokens.js) stay inside it.
+  local panels_root=/var/lib/hass/www/panels
+  local panels_version panel_file panel_name
+  panels_version="$(cd "$dashboard_dir/panels" && sha256sum -- *.js | sha256sum | cut -c1-12)"
+  sudo install -d -m755 "$panels_root/$panels_version"
   for panel_file in "$dashboard_dir"/panels/*.js; do
     [[ -f "$panel_file" ]] || continue
     panel_name="$(basename "$panel_file")"
-    sudo install -Dm644 "$panel_file" "/var/lib/hass/www/panels/$panel_name"
+    sudo install -Dm644 "$panel_file" "$panels_root/$panels_version/$panel_name"
   done
+  # Older versions, and the flat files from before versioning, go.
+  sudo find "$panels_root" -mindepth 1 -maxdepth 1 ! -name "$panels_version" -exec rm -rf -- {} +
 
   sudo install -d -m755 /var/lib/hass/pyscript
   if [[ -f "$dashboard_dir/khione_meals.py" ]]; then
@@ -395,7 +406,12 @@ configure_home_assistant_dashboard() {
     sudo install -Dm644 "$dashboard_dir/khione_todo.py" /var/lib/hass/pyscript/khione_todo.py
   fi
 
-  merge_ha_configuration_snippet "$dashboard_dir/configuration-snippet.yaml" /var/lib/hass/configuration.yaml
+  local rendered_snippet
+  rendered_snippet="$(mktemp)"
+  sed "s|@KHIONE_PANELS_VERSION@|$panels_version|g" \
+    "$dashboard_dir/configuration-snippet.yaml" > "$rendered_snippet"
+  merge_ha_configuration_snippet "$rendered_snippet" /var/lib/hass/configuration.yaml
+  rm -f "$rendered_snippet"
 }
 
 # ---------------------------------------------------------------------
