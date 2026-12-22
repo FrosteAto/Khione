@@ -420,8 +420,9 @@ configure_jellyfin() {
 
 # Khione Mocha theme for Jellyfin's web client. The recolour engine is
 # the Steam theme's generate.py, so both themes map colours identically.
-# Runs once here; the pacman hook re-runs it after every jellyfin-web
-# update.
+# Runs once here; the pacman hook re-runs it after every jellyfin-web,
+# jellyfin-server or .NET runtime update, then restarts Jellyfin. Run
+# as root, the generator drops to the jellyfin user itself.
 configure_jellyfin_theme() {
   local theme_dir="$1"
   local engine_file="$2"

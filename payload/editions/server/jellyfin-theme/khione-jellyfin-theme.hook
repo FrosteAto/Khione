@@ -3,8 +3,11 @@ Operation = Install
 Operation = Upgrade
 Type = Package
 Target = jellyfin-web
+Target = jellyfin-server
+Target = aspnet-runtime*
+Target = dotnet-runtime*
 
 [Action]
-Description = Re-theming Jellyfin's web client (Khione Mocha)...
+Description = Re-theming and restarting Jellyfin (Khione Mocha)...
 When = PostTransaction
-Exec = /bin/sh -c '/usr/local/bin/khione-jellyfin-theme && /usr/bin/systemctl try-restart jellyfin.service; exit 0'
+Exec = /bin/sh -c '/usr/bin/timeout 120 /usr/local/bin/khione-jellyfin-theme; /usr/bin/systemctl try-restart jellyfin.service; exit 0'

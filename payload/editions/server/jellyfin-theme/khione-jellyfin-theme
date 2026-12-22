@@ -5,7 +5,8 @@ Recolours jellyfin-web's own stylesheets with the Steam theme's engine (exact Ca
 Mocha, mauve accent), puts base.css (palette variables, embedded JetBrains Mono) in front, and
 stores the result in Jellyfin's Branding > Custom CSS (/etc/jellyfin/branding.xml). CSS an
 admin added by hand is kept, after the generated block. The pacman hook re-runs this after
-every jellyfin-web update; Jellyfin reads branding.xml at start, so restart it afterwards.
+every jellyfin-web, jellyfin-server or .NET runtime update and restarts Jellyfin, which reads
+branding.xml at start; after running it by hand, restart Jellyfin yourself.
 Run as root, it becomes the jellyfin user before touching any file.
 
     sudo khione-jellyfin-theme            # regenerate and write branding.xml
