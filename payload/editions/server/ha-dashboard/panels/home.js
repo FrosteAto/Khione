@@ -584,7 +584,7 @@ const PAGE_SHELL_HTML = `
           <div class="mini-stats">
             <div class="mini-stat"><b class="tabular" id="pat-official">&mdash;</b><span>official updates</span></div>
             <div class="mini-stat" id="pat-advisories-stat"><b class="tabular" id="pat-advisories">&mdash;</b><span>security advisories</span></div>
-            <div class="mini-stat" id="pat-aur-stat"><b class="tabular" id="pat-aur">&mdash;</b><span>AUR packages</span></div>
+            <div class="mini-stat" id="pat-aur-stat"><b class="tabular" id="pat-aur">&mdash;</b><span>CrowdSec (AUR)</span></div>
             <div class="mini-stat" id="pat-news-stat"><b class="tabular" id="pat-news">&mdash;</b><span>Arch News gate</span></div>
           </div>
           <p class="sys-security-detail" id="pat-detail" hidden></p>
