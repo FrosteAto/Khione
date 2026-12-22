@@ -9,6 +9,7 @@ OFFICIAL_PACKAGES=(
   curl unzip
   ufw nano btop fastfetch flatpak kitty dolphin
   firefox steam krita godot obs-studio audacity elisa blender kdenlive libreoffice gwenview mpv easyeffects calf darktable anki
+  feishin             # music from the Khione Server's Jellyfin (replaced Spotify)
   python python-markdown python-pip python-pipx python-virtualenv php composer nodejs npm docker docker-compose make cmake git archiso partitionmanager
   cups cups-pdf print-manager sane skanlite hplip avahi nss-mdns
   libinput libwacom xf86-input-wacom
@@ -25,6 +26,7 @@ OFFICIAL_PACKAGES=(
 AUR_PACKAGES=(
   discord betterdiscord-installer-bin betterdiscordctl visual-studio-code-bin
   gamescope unityhub proton-vpn-gtk-app
+  jellyfin-desktop    # films and shows from the Khione Server's Jellyfin (replaced Plex)
   kwin-effects-forceblur kwin-effect-rounded-corners-git kwin-scripts-krohnkite-git
   lsp-plugins hayase-desktop-bin input-wacom-dkms-git
   konsave millennium

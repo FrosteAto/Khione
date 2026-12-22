@@ -4,8 +4,9 @@ Setup has finished successfully.
 
 ## Updates & Notices
 
-- Spotify (Spicetify Marketplace + startup-page) and Discord (BetterDiscord) now auto-apply the Catppuccin Mocha theme by default, and reapply themselves after each app's own updates — no manual setup needed for either
-- Spotify and Discord now restart themselves automatically the first time a theme applies, so it shows up without you needing to reopen either app
+- Replaced Spotify with Feishin (music) and Jellyfin Desktop (films and shows), both streaming from your Khione Server. See "Connect to your Khione Server" below
+- Discord (BetterDiscord) now auto-applies the Catppuccin Mocha theme by default, and reapplies itself after Discord's own updates — no manual setup needed
+- Discord now restarts itself automatically the first time a theme applies, so it shows up without you needing to reopen it
 - Steam is now themed through Millennium instead of AdwSteamGtk: a flat Catppuccin Mocha theme (mauve accent, JetBrains Mono) covering the library, friends list, store and community pages, applied from the very first launch
 - Fixed a build failure in the Kara pager and several stale package names that could block installation
 
@@ -19,15 +20,22 @@ Messing around has never been easier.
 
 You may want to complete the following steps:
 
+### Connect to your Khione Server (music, films and shows)
+
+Music, films and shows stream from the Jellyfin server on your Khione Server.
+
+- **Music: Feishin.** Open it, choose **Jellyfin**, and enter `http://<server-ip>:8096` with your Jellyfin username and password. Then open **Settings → General → Theme** and pick **Khione Mocha** to match the rest of the desktop.
+- **Films and shows: Jellyfin Desktop.** Open it and enter the same server address. It's already themed: it shows the server's own Khione Mocha theme.
+
+Away from home, connect the VPN first and use `http://10.73.0.1:8096` instead. Both apps are pinned to the taskbar where Spotify and Plex used to be.
+
 ### Optional: tweak your theming
 
-Spotify, Discord, and Steam all apply Catppuccin Mocha on their own —
+Discord, Steam and Jellyfin Desktop apply Catppuccin Mocha on their own —
 nothing to set up. If you want to change it:
 
-- **Spotify:** open Spicetify Marketplace from Spotify's menu any time to
-  browse other themes/extensions. To have Spotify open to a specific view
-  (e.g. Library) on launch, click your profile picture and choose
-  **"Set startup page"**.
+- **Feishin:** pick **Khione Mocha** (or any other theme) in **Settings →
+  General → Theme**.
 - **Steam:** open the **Steam** menu → **Millennium** to pick a different
   theme. If a big Steam update ever brings back its default blue, re-run
   `python3 -I ~/.local/share/Steam/millennium/themes/khione-mocha/generate.py client`

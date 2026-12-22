@@ -49,7 +49,7 @@ A dedicated setup script configures a Wine prefix specifically for FL Studio and
 
 **Desktop Polish**
 
-KDE Plasma, heavily customised with multiple themes and preset widgets - with Steam, Discord, and Spotify themed in Catppuccin Mocha to match - plus printing and scanning via CUPS and SANE, and Wacom tablet drivers out of the box.
+KDE Plasma, heavily customised with multiple themes and preset widgets - with Steam, Discord, Feishin and Jellyfin themed in Catppuccin Mocha to match - plus printing and scanning via CUPS and SANE, and Wacom tablet drivers out of the box.
 
 <p align="center">
   <img width="3440" height="1440" alt="Khione Desktop screenshot 2" src="./docs/images/Desktop.png" />
