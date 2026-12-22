@@ -72,11 +72,11 @@ Est. Size  ~6.2 GB
 Packages   54 (pacman)
 ```
 
-Khione Server is, as the name implies, a server-focused edition. It is a lean profile tuned for long-running services, including Plex defaults and enough local tooling to debug directly on the machine. Using Arch Linux as a server is somewhat unconventional, but if you know what you're doing, it works just fine.
+Khione Server is, as the name implies, a server-focused edition. It is a lean profile tuned for long-running services, including Jellyfin and enough local tooling to debug directly on the machine. Using Arch Linux as a server is somewhat unconventional, but if you know what you're doing, it works just fine.
 
 **Media**
 
-Plex Media Server is installed and enabled from first boot - point it at a library and it's straight into transcoding and streaming.
+Jellyfin is installed and enabled from first boot, from the official repos, so it updates with the rest of the system. Point it at a library for films, shows and your own music, with free hardware transcoding. It's LAN + VPN only.
 
 **Photos**
 
@@ -129,7 +129,7 @@ flowchart TD
     ROUTER("<b>Home router</b><br/>192.168.1.0/24 LAN, forwards 51820/udp")
 
     subgraph EDGE["<b>NETWORK EDGE</b>"]
-        UFW("<b>ufw</b> - denies incoming by default<br/>Open to anywhere: 22/tcp (rate-limited), 51820/udp, 1900/udp, 5353/udp<br/>LAN + VPN only: 32400, 9090, 137-139, 445, 8123, 2283")
+        UFW("<b>ufw</b> - denies incoming by default<br/>Open to anywhere: 22/tcp (rate-limited), 51820/udp, 1900/udp, 5353/udp<br/>LAN + VPN only: 8096, 7359/udp, 9090, 137-139, 445, 8123, 2283")
         WG("<b>WireGuard VPN</b><br/>known devices only, then<br/>same access as the LAN")
         F2B("<b>fail2ban</b><br/>bans repeat failures<br/>on SSH + Cockpit")
         CSBOUNCER("<b>CrowdSec</b><br/>blocks known-bad IPs<br/>through nftables")
@@ -145,26 +145,26 @@ flowchart TD
     subgraph SERVICES["<b>SERVICES</b>"]
         HA("<b>Home Assistant</b> :8123<br/>Docker + Zigbee dongle")
         IMMICH("<b>Immich</b> :2283<br/>Docker, own firewall rule")
-        PLEX("<b>Plex</b> :32400<br/>sandboxed by systemd")
+        JELLYFIN("<b>Jellyfin</b> :8096<br/>sandboxed by systemd")
         DASH("<b>Khione Dashboard</b><br/>7 HA panels + live status")
         COCKPIT("<b>Cockpit</b> :9090<br/>admin web UI")
         SAMBA("<b>Samba + wsdd</b> :445<br/>file sharing")
         %% invisible links, only there to keep two tidy rows
         HA ~~~ DASH
         IMMICH ~~~ COCKPIT
-        PLEX ~~~ SAMBA
+        JELLYFIN ~~~ SAMBA
     end
 
     subgraph WATCH["<b>MONITORING</b>"]
         AIDE("<b>AIDE</b><br/>daily check for<br/>changed files")
-        AUDITD("<b>auditd</b><br/>watches Plex folders<br/>+ temp dirs")
+        AUDITD("<b>auditd</b><br/>watches Jellyfin plugins<br/>+ temp dirs")
         NETWATCH("<b>khione-netwatch</b><br/>flags odd outbound<br/>connections")
         ARCHAUDIT("<b>arch-audit</b><br/>flags Critical +<br/>High CVEs")
     end
 
     subgraph UPKEEP["<b>PATCHING + BACKUPS</b>"]
         PACTIMER("<b>pacman -Syu + informant</b><br/>daily, held back until<br/>Arch News is read")
-        AURCHECK("<b>Plex AUR check</b><br/>notifies only, never<br/>updates by itself")
+        AURCHECK("<b>CrowdSec AUR check</b><br/>notifies only, never<br/>updates by itself")
         BACKUP("<b>restic</b><br/>daily off-site backup of<br/>/etc, HA, Immich, Samba")
     end
 
@@ -191,7 +191,7 @@ flowchart TD
     class DEVICES,INTERNET,ROUTER,DUCKDNS,QUAD9,CS_CLOUD,RSYNCNET external
     class UFW,WG,F2B,CSBOUNCER edgeNode
     class SSHD,PAM,SYSCTL,DOCKERD hostNode
-    class PLEX,HA,IMMICH,SAMBA,COCKPIT,DASH servicesNode
+    class JELLYFIN,HA,IMMICH,SAMBA,COCKPIT,DASH servicesNode
     class AIDE,AUDITD,NETWATCH,ARCHAUDIT,PACTIMER,AURCHECK,BACKUP watchNode
 
     style EDGE fill:#f1fafc,stroke:#40c4db,color:#1c5a66,rx:10,ry:10
@@ -274,7 +274,6 @@ ULW still has a colour coded theme made to look as close to the KDE - based flav
 
 - Nvidia support
 - Switchover to more FOSS software, or Linux compatible at least
-  - Jellyfin, remove Plex
   - Arr stack in full
   - swap fl studio for bitwig and ditch install script
   - Move the VPN address off DuckDNS and onto my own domain (e.g. with deSEC)

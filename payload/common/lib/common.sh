@@ -519,7 +519,7 @@ EOF
   # and DOCKER-USER -- the chain Docker reserves specifically for user
   # overrides, checked before its own rules -- ships empty. Without this,
   # Immich is reachable from outside the LAN regardless of the ufw rule
-  # above. This is new to this project: Plex is a native process (no
+  # above. This is new to this project: Jellyfin is a native process (no
   # Docker involved) and HA uses --network=host (no DNAT/bridge involved
   # either), so neither one ever hit this. Docker recreates DOCKER-USER
   # empty on every boot, so this needs its own persistent service rather

@@ -10,6 +10,7 @@ Setup has finished and services are configured.
 - Added 7zip
 - Added tools for NAS management: mdadm, samba, wsdd, cockpit, cockpit-file-sharing,smartmontools
 - Added Home Assistant (containerised, port 8123) for smart-home control, now including the dashboard (weather, server stats, news) and the Meals rotation/weigh-in tracker
+- Replaced Plex with Jellyfin (port 8096, LAN + VPN only) — free hardware transcoding, auto-updated from the official repos
 
 ## Home Assistant
 
@@ -21,7 +22,7 @@ Home Assistant runs as a container. The very first start downloads its image, so
 ## Home Assistant dashboard
 
 Seven custom pages live in the sidebar: **Weather**, **Home** (clothing
-suggestion, RSS, server stats, disk/temp readouts, Plex/Cockpit status),
+suggestion, RSS, server stats, disk/temp readouts, Jellyfin/Cockpit status),
 **Plants**, **Meals**, **Recipes**, **Security** (bans, AIDE/auditd status,
 blocked-connection noise, update buttons), and **TODO** (post-it-style
 cards). These are plain custom panels, not Lovelace dashboards — nothing
@@ -57,6 +58,26 @@ clicking down to one run:
    you're on an older HA version, install [HACS](https://get.hacs.xyz)
    by hand first and get pyscript through that instead.
 
+## Jellyfin (films, shows and music)
+
+Open `http://<server-ip>:8096` and follow the setup wizard once: create your admin account, then add libraries.
+
+Jellyfin runs as its own `jellyfin` user and can only read folders in the `media` group. For each library folder (for example a Samba share you made in Cockpit), run once:
+
+```bash
+sudo chgrp -R media /mnt/media
+sudo chmod -R g+rX /mnt/media
+sudo find /mnt/media -type d -exec chmod g+s {} +
+```
+
+Replace `/mnt/media` with your folder. Keep media out of `/home`: Jellyfin's sandbox can't see it.
+
+Drives formatted exFAT or NTFS have no Unix groups, so skip the commands above for them: they're normally mounted readable by every user, which is all Jellyfin needs.
+
+For hardware transcoding, open Dashboard → Playback → Transcoding, choose VA-API, and set the device to `/dev/dri/renderD128`. Khione installs Intel's VA-API driver.
+
+Away from home, connect the VPN first. Jellyfin is LAN + VPN only, at `http://10.73.0.1:8096` over the tunnel.
+
 ## Access from anywhere (WireGuard VPN)
 
 The VPN is already running. To use it from outside your home:
@@ -74,7 +95,7 @@ Lost a device? Delete its `[Peer]` block from `/etc/wireguard/wg0.conf`, then ru
 - Verify key services:
 
 ```bash
-systemctl status plexmediaserver
+systemctl status jellyfin
 systemctl status ufw
 ```
 
