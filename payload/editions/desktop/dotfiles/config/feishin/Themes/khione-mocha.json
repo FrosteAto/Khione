@@ -1,0 +1,34 @@
+{
+  "mode": "dark",
+  "extends": "catppuccinMocha",
+  "colors": {
+    "background": "#1e1e2e",
+    "background-alternate": "#181825",
+    "surface": "#313244",
+    "surface-foreground": "#cdd6f4",
+    "foreground": "#cdd6f4",
+    "foreground-muted": "#a6adc8",
+    "primary": "#cba6f7",
+    "black": "#11111b",
+    "white": "#cdd6f4",
+    "state-error": "#f38ba8",
+    "state-info": "#89b4fa",
+    "state-success": "#a6e3a1",
+    "state-warning": "#f9e2af"
+  },
+  "app": {
+    "scrollbar-handle-background": "#45475a",
+    "scrollbar-handle-hover-background": "#585b70",
+    "scrollbar-handle-active-background": "#cba6f7",
+    "scrollbar-track-background": "#181825",
+    "scrollbar-track-hover-background": "#181825",
+    "scrollbar-track-active-background": "#181825"
+  },
+  "mantineOverride": {
+    "autoContrast": true,
+    "fontFamily": "\"JetBrains Mono\", monospace",
+    "fontFamilyMonospace": "\"JetBrains Mono\", monospace",
+    "headings": { "fontFamily": "\"JetBrains Mono\", monospace" }
+  },
+  "stylesheets": ["khione-mocha.css"]
+}

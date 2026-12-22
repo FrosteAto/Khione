@@ -17,6 +17,8 @@ MOCHA = {
 }
 FILES = [
     "payload/editions/server/jellyfin-theme/base.css",
+    "payload/editions/desktop/dotfiles/config/feishin/Themes/khione-mocha.json",
+    "payload/editions/desktop/dotfiles/config/feishin/Themes/khione-mocha.css",
 ]
 HEX = re.compile(r"#[0-9a-fA-F]{6}\b")
 TRIPLET = re.compile(r"(\d{1,3})[ ,]+(\d{1,3})[ ,]+(\d{1,3})")  # rgba(r, g, b, a) and "r g b"

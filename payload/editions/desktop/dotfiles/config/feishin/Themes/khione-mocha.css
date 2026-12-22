@@ -1,0 +1,10 @@
+/* Khione Mocha for Feishin: JetBrains Mono everywhere, like the rest of Khione. !important so
+   it beats Feishin's own Settings > General > Font. Feishin's icons are SVGs, so nothing here
+   can turn an icon into text. */
+* {
+  font-family: "JetBrains Mono", monospace !important;
+}
+::selection {
+  background: #cba6f7;
+  color: #11111b;
+}
