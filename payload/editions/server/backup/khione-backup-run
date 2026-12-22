@@ -66,15 +66,18 @@ while IFS= read -r share; do
   fi
 done < <(testparm -s 2>/dev/null | sed -n 's/^\[\(.*\)\]$/\1/p' | grep -vixE 'global|homes|printers|print\$')
 
-SOURCES=(/etc "$PKGLIST_DIR" /var/lib/immich/library /var/lib/hass)
+# /var/lib/jellyfin holds users, playlists and play history -- with music
+# moving off Spotify onto Jellyfin, that is the music library's state.
+SOURCES=(/etc "$PKGLIST_DIR" /var/lib/immich/library /var/lib/hass /var/lib/jellyfin)
 if [[ "${#samba_paths[@]}" -gt 0 ]]; then
   SOURCES+=("${samba_paths[@]}")
 fi
 echo "khione-backup-run: sources: ${SOURCES[*]}" | systemd-cat -t khione-backup -p info
 
 # A `.nobackup` file in a folder skips that folder, e.g. a media share too
-# big to pay for off-site and re-downloadable anyway: sudo touch /mnt/plex/.nobackup
-summary="$(restic -o sftp.command="$SFTP_CMD" backup "${SOURCES[@]}" --exclude-caches --exclude-if-present .nobackup --tag khione-daily --json 2>"$CONF_DIR/.last-error" | tail -n1)"
+# big to pay for off-site and re-downloadable anyway: sudo touch /mnt/media/.nobackup
+# Jellyfin's metadata/ (posters, album art) is re-downloadable, so skipped.
+summary="$(restic -o sftp.command="$SFTP_CMD" backup "${SOURCES[@]}" --exclude-caches --exclude-if-present .nobackup --exclude /var/lib/jellyfin/metadata --tag khione-daily --json 2>"$CONF_DIR/.last-error" | tail -n1)"
 backup_rc=$?
 
 success=false
