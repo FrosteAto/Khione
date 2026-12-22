@@ -23,10 +23,11 @@ OFFICIAL_PACKAGES=(
   etckeeper           # git history for /etc, backed up alongside everything else
   wireguard-tools     # VPN for reaching the LAN-only services from elsewhere
   qrencode            # khione-vpn-add-device shows phone configs as a QR code
+  jellyfin-server     # media server; official repo, so the daily news-gated update covers it
+  jellyfin-web        # its web UI on :8096 (pulls jellyfin-ffmpeg in as a dependency)
 )
 
 AUR_PACKAGES=(
-  plex-media-server
   wsdd                # makes the server visible in Windows Explorer's Network browser
   cockpit-file-sharing  # Samba share management GUI inside Cockpit
   cockpit-storaged      # disk/partition/RAID management GUI inside Cockpit
@@ -36,7 +37,7 @@ AUR_PACKAGES=(
 SERVICES_ENABLE=(
   NetworkManager.service
   greetd.service
-  plexmediaserver.service
+  jellyfin.service
   avahi-daemon.service
   ufw.service
   smb.service
@@ -74,16 +75,13 @@ SERVICES_MASK=( sleep.target suspend.target hibernate.target hybrid-sleep.target
 # known device's key.
 FIREWALL_RULES=( 22/tcp 1900/udp 5353/udp 51820/udp )
 
-# Scoped to the LAN subnet instead of the whole internet -- Plex was
-# reachable from anywhere when this project's Nov 2026 incident happened,
-# and Cockpit/HA/Samba have no legitimate reason to be internet-facing
-# either. Plex's Remote Access is meant to come back on deliberately once
-# upstream ships a fix for the vulnerability that caused the incident --
-# this rule is what makes that safe to do: it holds regardless of Plex's
-# own Remote Access setting, so re-enabling it there doesn't reopen the
-# server to the internet the way it did before.
+# Scoped to the LAN subnet (and VPN_SUBNET below) instead of the whole
+# internet -- Plex was reachable from anywhere when this project's Nov 2026
+# incident happened, and none of these services has a reason to be
+# internet-facing. From outside the house, reach them through WireGuard.
 FIREWALL_RULES_LAN=(
-  32400/tcp       # Plex
+  8096/tcp        # Jellyfin web UI + API
+  7359/udp        # Jellyfin client auto-discovery
   9090/tcp        # Cockpit web UI
   137/udp 138/udp # Samba NetBIOS
   139/tcp 445/tcp # Samba SMB
@@ -103,15 +101,16 @@ SETUP_SECURITY_HARDENING="true"
 # actual PAM log lines, validated the regex with fail2ban-regex), not
 # guessed.
 FAIL2BAN_JAILS=( sshd cockpit )
-# Where the Plex2Shell incident's payload actually landed -- watched by
-# both AIDE (daily diff) and auditd (write/attribute-change alerts),
-# never excluded by configure_file_integrity_monitoring's noise filters.
-FIM_EXTRA_WATCH=( "/var/lib/plex/Plex Media Server/Codecs" "/var/lib/plex/Plex Media Server/Plug-in Support" )
-AUDITD_EXTRA_WATCH=( "/var/lib/plex/Plex Media Server/Codecs" "/var/lib/plex/Plex Media Server/Plug-in Support" )
-# plex-media-server is AUR-only, so the official-repo-only auto-update
-# timer above never sees it -- it was the literal entry point for the
-# incident this hardening pass responds to, so it gets its own notify.
-AUR_UPDATE_CHECKS=( plex-media-server )
+# Jellyfin's plugin folder is where third-party code lands on this box --
+# the role Plex's Codecs/Plug-in Support folders played in the Plex2Shell
+# incident. Watched by both AIDE (daily diff) and auditd (write/attribute-
+# change alerts). configure_jellyfin creates it before first boot.
+FIM_EXTRA_WATCH=( "/var/lib/jellyfin/plugins" )
+AUDITD_EXTRA_WATCH=( "/var/lib/jellyfin/plugins" )
+# Jellyfin is official-repo, so the auto-update timer covers it. CrowdSec
+# is the internet-facing AUR software left here. A non-empty list is also
+# what makes install.sh write the dashboard's "Apply AUR updates" script.
+AUR_UPDATE_CHECKS=( crowdsec crowdsec-firewall-bouncer-nftables )
 
 HOME_ASSISTANT_UNIT_REL="editions/server/home-assistant.service"
 HA_DASHBOARD_DIR_REL="editions/server/ha-dashboard"
