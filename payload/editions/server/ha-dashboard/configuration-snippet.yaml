@@ -186,9 +186,9 @@ command_line:
         - output_tail
       scan_interval: 5
   - binary_sensor:
-      name: Khione Plex
-      unique_id: khione_plex
-      command: "curl -fsS -o /dev/null http://localhost:32400/identity && echo 0 || echo 1"
+      name: Khione Jellyfin
+      unique_id: khione_jellyfin
+      command: "curl -fsS -o /dev/null http://localhost:8096/health && echo 0 || echo 1"
       payload_on: "0"
       payload_off: "1"
       command_timeout: 5

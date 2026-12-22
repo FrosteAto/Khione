@@ -515,8 +515,8 @@ const PAGE_SHELL_HTML = `
           <div class="rail-group-head">SERVICES</div>
           <div class="mini-stats">
             <div class="svc-mini">
-              <span class="status-dot" id="svc-plex-dot"></span>
-              <div><b>Plex</b><div class="svc-mini-status" id="svc-plex-status">&mdash;</div></div>
+              <span class="status-dot" id="svc-jellyfin-dot"></span>
+              <div><b>Jellyfin</b><div class="svc-mini-status" id="svc-jellyfin-status">&mdash;</div></div>
             </div>
             <div class="svc-mini">
               <span class="status-dot" id="svc-cockpit-dot"></span>
@@ -584,7 +584,7 @@ const PAGE_SHELL_HTML = `
           <div class="mini-stats">
             <div class="mini-stat"><b class="tabular" id="pat-official">&mdash;</b><span>official updates</span></div>
             <div class="mini-stat" id="pat-advisories-stat"><b class="tabular" id="pat-advisories">&mdash;</b><span>security advisories</span></div>
-            <div class="mini-stat" id="pat-aur-stat"><b class="tabular" id="pat-aur">&mdash;</b><span>Plex (AUR)</span></div>
+            <div class="mini-stat" id="pat-aur-stat"><b class="tabular" id="pat-aur">&mdash;</b><span>AUR packages</span></div>
             <div class="mini-stat" id="pat-news-stat"><b class="tabular" id="pat-news">&mdash;</b><span>Arch News gate</span></div>
           </div>
           <p class="sys-security-detail" id="pat-detail" hidden></p>
@@ -981,7 +981,7 @@ class KhioneHomePanel extends HTMLElement {
     // sensor.khione_rss_arch_linux. Try both so this works whether the
     // install predates that fix or not.
     const rssArch = hass.states["sensor.khione_rss_archlinux"] || hass.states["sensor.khione_rss_arch_linux"];
-    const plex = hass.states["binary_sensor.khione_plex"];
+    const jellyfin = hass.states["binary_sensor.khione_jellyfin"];
     const cockpit = hass.states["binary_sensor.khione_cockpit"];
     const cpu = hass.states["sensor.system_monitor_processor_use"];
     const mem = hass.states["sensor.system_monitor_memory_usage"];
@@ -1086,7 +1086,7 @@ class KhioneHomePanel extends HTMLElement {
         textEl.textContent = "OFFLINE";
       }
     };
-    renderServiceStatus(root.getElementById("svc-plex-dot"), root.getElementById("svc-plex-status"), plex ? plex.state : null);
+    renderServiceStatus(root.getElementById("svc-jellyfin-dot"), root.getElementById("svc-jellyfin-status"), jellyfin ? jellyfin.state : null);
     renderServiceStatus(root.getElementById("svc-cockpit-dot"), root.getElementById("svc-cockpit-status"), cockpit ? cockpit.state : null);
 
     // ---- system ----

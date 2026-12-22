@@ -56,7 +56,7 @@ fi
 
 # Written by configure_aur_update_check's generated per-package script
 # (security.sh), one aur-$package.json per entry in AUR_UPDATE_CHECKS --
-# globbed rather than hardcoded to Plex, so this stays correct however
+# globbed rather than hardcoded to one package, so this stays correct however
 # many AUR packages that list grows to.
 aur_update_packages_json="$(python3 -c "
 import json, glob

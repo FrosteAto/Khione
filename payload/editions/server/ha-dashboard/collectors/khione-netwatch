@@ -21,10 +21,10 @@ import subprocess
 OUT = "/var/lib/hass/snapshots/netwatch.json"
 
 # Remote ports normal outbound traffic from this box actually uses
-# (web/update traffic, Plex's own phone-home to plex.tv and other Plex
-# servers, Home Assistant's IPP integration polling the LAN printer)
-# -- confirmed live against this server's real connections.
-KNOWN_GOOD_REMOTE_PORTS = {80, 443, 53, 123, 32400, 8443, 631}
+# (web/update traffic -- Jellyfin's metadata lookups are plain HTTPS --
+# and Home Assistant's IPP integration polling the LAN printer).
+# 32400 (Plex phoning other Plex servers) went with Plex.
+KNOWN_GOOD_REMOTE_PORTS = {80, 443, 53, 123, 8443, 631}
 
 LOOPBACK_IPS = {"127.0.0.1", "::1", "[::1]", "[::ffff:127.0.0.1]"}
 
