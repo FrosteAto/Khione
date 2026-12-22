@@ -277,6 +277,7 @@ ULW still has a colour coded theme made to look as close to the KDE - based flav
 3. Shoko Server for anime, linked into Jellyfin through Shokofin
 4. Server landing page: one hub linking to every service (Jellyfin, Immich, Cockpit, Home Assistant, etc.)
 5. Music production revamp: Bitwig Studio by default, with Bottles as an easy VST manager: one bottle per plugin suite (Miku is one of them), and the FL Studio installer moved into its own bottle
+6. Move the VPN address off DuckDNS and onto my own domain (e.g. with deSEC)
 
 ---
 
