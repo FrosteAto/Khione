@@ -520,18 +520,31 @@ started="\$(date +%s)"
 logfile="\$(mktemp)"
 any_failed=false
 
-# shortcut: assumes pkgname == AUR git repo name (true for plex-media-server
-# and virtually all non-split AUR packages); a split package whose pkgbase
-# differs from pkgname isn't handled -- resolve via \`yay -G\` instead if
-# that's ever needed.
 updates="\$(sudo -u $user yay -Qua 2>/dev/null | awk '{print \$1}')"
 
 if [[ -z "\$updates" ]]; then
   echo "No AUR updates were pending by the time this ran." >> "\$logfile"
 fi
 
-while IFS= read -r pkg; do
-  [[ -n "\$pkg" ]] || continue
+# The AUR names its git repos after the pkgbase, not the package: split
+# packages share one, e.g. crowdsec-firewall-bouncer-nftables is built from
+# crowdsec-firewall-bouncer.git alongside its -iptables sibling (cloning
+# by package name gets an empty repo). So read each pending package's
+# pkgbase from pacman's own record of it, build each pkgbase once, and
+# install only the packages it produced that are already installed here --
+# never a sibling, which may conflict.
+pkgbase_of() {
+  local name ver base
+  read -r name ver < <(pacman -Q "\$1" 2>/dev/null) || { echo "\$1"; return; }
+  base="\$(sed -n '/^%BASE%\$/{n;p;q}' "/var/lib/pacman/local/\$name-\$ver/desc" 2>/dev/null)"
+  echo "\${base:-\$1}"
+}
+bases="\$(while IFS= read -r pkg; do
+  [[ -n "\$pkg" ]] && pkgbase_of "\$pkg"
+done <<< "\$updates" | sort -u)"
+
+while IFS= read -r base; do
+  [[ -n "\$base" ]] || continue
   workdir="\$(mktemp -d)"
   chown $user:$user "\$workdir"
   if ! sudo -u $user bash -c '
@@ -540,27 +553,36 @@ while IFS= read -r pkg; do
     git clone --depth=1 "https://aur.archlinux.org/\$2.git" src
     cd src
     makepkg --noconfirm
-  ' _ "\$workdir" "\$pkg" > "\$workdir/build.log" 2>&1; then
+  ' _ "\$workdir" "\$base" > "\$workdir/build.log" 2>&1; then
     any_failed=true
-    { echo "\$pkg: build FAILED"; tail -n 10 "\$workdir/build.log"; } >> "\$logfile"
+    { echo "\$base: build FAILED"; tail -n 10 "\$workdir/build.log"; } >> "\$logfile"
     rm -rf "\$workdir"
     continue
   fi
-  built=("\$workdir"/src/*.pkg.tar.zst)
-  if [[ ! -e "\${built[0]}" ]]; then
+  to_install=()
+  names=()
+  for f in "\$workdir"/src/*.pkg.tar.zst; do
+    [[ -e "\$f" ]] || continue
+    name="\$(pacman -Qqp "\$f" 2>/dev/null)" || continue
+    if pacman -Qq "\$name" &>/dev/null; then
+      to_install+=("\$f")
+      names+=("\$name")
+    fi
+  done
+  if ((\${#to_install[@]} == 0)); then
     any_failed=true
-    echo "\$pkg: build produced no package file" >> "\$logfile"
+    echo "\$base: build produced no package that is installed here" >> "\$logfile"
     rm -rf "\$workdir"
     continue
   fi
-  if pacman -U --noconfirm "\${built[@]}" > "\$workdir/install.log" 2>&1; then
-    echo "\$pkg: updated" >> "\$logfile"
+  if pacman -U --noconfirm "\${to_install[@]}" > "\$workdir/install.log" 2>&1; then
+    echo "\$base: updated \${names[*]}" >> "\$logfile"
   else
     any_failed=true
-    { echo "\$pkg: built OK but install FAILED"; tail -n 10 "\$workdir/install.log"; } >> "\$logfile"
+    { echo "\$base: built OK but install FAILED"; tail -n 10 "\$workdir/install.log"; } >> "\$logfile"
   fi
   rm -rf "\$workdir"
-done <<< "\$updates"
+done <<< "\$bases"
 
 finished="\$(date +%s)"
 log="\$(cat "\$logfile")"
