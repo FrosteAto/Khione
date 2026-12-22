@@ -77,6 +77,8 @@ Drives formatted exFAT or NTFS have no Unix groups, so skip the commands above f
 
 For hardware transcoding, open Dashboard → Playback → Transcoding, choose VA-API, and set the device to `/dev/dri/renderD128`. Khione installs Intel's VA-API driver.
 
+Jellyfin can't write into your media folders (its sandbox keeps them read-only), so leave "Save artwork into media folders" off in each library's settings.
+
 The Khione Mocha theme is already applied. Keep **Settings → Display → Theme** on **Dark**: the theme is built on top of it. To add your own CSS, go to Dashboard → General → Custom CSS and put it *after* the `/* khione-theme:end */` line; anything between the khione-theme markers is replaced on the next update. The admin Dashboard itself keeps Jellyfin's default look, because Jellyfin 12 doesn't load custom CSS there.
 
 Away from home, connect the VPN first. Jellyfin is LAN + VPN only, at `http://10.73.0.1:8096` over the tunnel.

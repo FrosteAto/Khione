@@ -84,7 +84,7 @@ Immich runs containerised on :2283 (LAN and VPN only) as a self-hosted photo and
 
 **Off-site Backups**
 
-A daily restic job ships /etc, Home Assistant, the Immich library, and your Samba shares off-site to rsync.net (put an empty `.nobackup` file in any folder to skip it, e.g. a big media share), keeping 7 daily, 4 weekly, and 6 monthly snapshots - a one-time launcher walks you through linking your account. etckeeper keeps a git history of /etc on top.
+A daily restic job ships /etc, Home Assistant, the Immich library, Jellyfin (its users, playlists and history), and your Samba shares off-site to rsync.net (put an empty `.nobackup` file in any folder to skip it, e.g. a big media share), keeping 7 daily, 4 weekly, and 6 monthly snapshots - a one-time launcher walks you through linking your account. etckeeper keeps a git history of /etc on top.
 
 **File Sharing**
 
@@ -165,7 +165,7 @@ flowchart TD
     subgraph UPKEEP["<b>PATCHING + BACKUPS</b>"]
         PACTIMER("<b>pacman -Syu + informant</b><br/>daily, held back until<br/>Arch News is read")
         AURCHECK("<b>CrowdSec AUR check</b><br/>notifies only, never<br/>updates by itself")
-        BACKUP("<b>restic</b><br/>daily off-site backup of<br/>/etc, HA, Immich, Samba")
+        BACKUP("<b>restic</b><br/>daily off-site backup of<br/>/etc, HA, Immich,<br/>Jellyfin, Samba")
     end
 
     subgraph OUT["<b>OUTSIDE SERVICES</b>"]
