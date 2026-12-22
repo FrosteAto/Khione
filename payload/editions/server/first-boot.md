@@ -75,7 +75,7 @@ Replace `/mnt/media` with your folder. Keep media out of `/home`: Jellyfin's san
 
 Drives formatted exFAT or NTFS have no Unix groups, so skip the commands above for them. Mounted from `/etc/fstab` with default options, they're readable by every user, which is all Jellyfin needs. A drive mounted by clicking it in a file manager often isn't.
 
-For hardware transcoding, open Dashboard → Playback → Transcoding, choose VA-API, and set the device to `/dev/dri/renderD128`. Khione installs Intel's VA-API driver.
+For hardware transcoding, open your profile icon → **Dashboard** → **Playback** → **Transcoding** (it's the admin Dashboard, not your own Settings → Playback; direct link: `http://<server-ip>:8096/web/#/dashboard/playback/transcoding`). Set **Hardware acceleration** to **Video Acceleration API (VAAPI)**, the VA-API device to `/dev/dri/renderD128`, tick the codecs under **Enable hardware decoding for**, and save. Khione installs Intel's VA-API driver.
 
 Jellyfin can't write into your media folders (its sandbox keeps them read-only), so leave "Save artwork into media folders" off in each library's settings.
 
