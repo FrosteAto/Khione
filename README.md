@@ -84,7 +84,7 @@ Immich runs containerised on :2283 (LAN and VPN only) as a self-hosted photo and
 
 **Off-site Backups**
 
-A daily restic job ships /etc, Home Assistant, the Immich library, Jellyfin (its users, playlists and history), and your Samba shares off-site to rsync.net (put an empty `.nobackup` file in any folder to skip it, e.g. a big media share), keeping 7 daily, 4 weekly, and 6 monthly snapshots - a one-time launcher walks you through linking your account. etckeeper keeps a git history of /etc on top.
+A daily restic job ships /etc, Home Assistant, the Immich library, Jellyfin (its users, playlists and history), and your Samba shares off-site to rsync.net (put an empty `.nobackup` file in any folder to skip it, e.g. a big media share), keeping 7 daily, 4 weekly, and 6 monthly snapshots - a one-time launcher walks you through linking your account. etckeeper keeps a git history of /etc on top. Jellyfin's databases are saved as consistent copies in `/var/lib/khione-backup/jellyfin-db/`: to restore them, stop Jellyfin and copy them back into `/var/lib/jellyfin/data/`, removing any `-wal`/`-shm` files there.
 
 **File Sharing**
 

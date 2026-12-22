@@ -58,8 +58,8 @@ pacman -Qqm >"$PKGLIST_DIR/pkglist-foreign.txt" 2>/dev/null || true
 # under $PKGLIST_DIR and so backed up, and restic skips the live files;
 # restore Jellyfin's databases from these copies. If sqlite3 is missing
 # or a copy fails, that database is backed up live instead. sqlite3 runs
-# as the jellyfin user, which owns these files anyway, so root never
-# parses a database Jellyfin can write. Names are checked first: a quote
+# as the jellyfin user (setpriv, so no PAM session per copy), which owns
+# these files anyway, so root never parses a database Jellyfin can write. Names are checked first: a quote
 # in a name would break the .backup command.
 JF_DB_COPIES="$PKGLIST_DIR/jellyfin-db"
 jellyfin_excludes=()
@@ -69,11 +69,11 @@ for db in /var/lib/jellyfin/data/*.db; do
   [[ -f "$db" && ! -L "$db" ]] || continue
   name="$(basename "$db")"
   if command -v sqlite3 >/dev/null && [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] \
-    && timeout 300 runuser -u jellyfin -- sqlite3 "$db" ".timeout 10000" ".backup '$JF_DB_COPIES/$name'"; then
+    && timeout 300 setpriv --reuid=jellyfin --regid=jellyfin --clear-groups -- sqlite3 "$db" ".timeout 10000" ".backup '$JF_DB_COPIES/$name'"; then
     jellyfin_excludes+=(--exclude "$db" --exclude "$db-*")
   else
     rm -f "$JF_DB_COPIES/$name"
-    echo "khione-backup-run: no consistent copy of $db (is sqlite3 installed?), backing up the live file instead" | systemd-cat -t khione-backup -p warning
+    echo "khione-backup-run: couldn't make a consistent copy of $db, backing up the live file instead" | systemd-cat -t khione-backup -p warning
   fi
 done
 
