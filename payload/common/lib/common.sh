@@ -398,6 +398,27 @@ configure_home_assistant_dashboard() {
 }
 
 # ---------------------------------------------------------------------
+# Jellyfin runs as its own `jellyfin` user, which only sees media it has
+# group access to. Library folders (e.g. Samba shares made in Cockpit,
+# owned by the user) go in the shared `media` group -- first-boot.md has
+# the one-time chgrp for them.
+# ---------------------------------------------------------------------
+configure_jellyfin() {
+  local arch_user="$1"
+  if ! pacman -Q jellyfin-server &>/dev/null; then
+    echo "jellyfin-server not installed, skipping."
+    return 0
+  fi
+  echo "Configuring Jellyfin media access..."
+  sudo groupadd -f media
+  sudo usermod -aG media jellyfin
+  sudo usermod -aG media "$arch_user"
+  # Exists before first boot, so AIDE's initial database and auditd's
+  # FIM_EXTRA_WATCH both cover a real directory from the start.
+  sudo install -d -m750 -o jellyfin -g jellyfin /var/lib/jellyfin/plugins
+}
+
+# ---------------------------------------------------------------------
 # Immich (self-hosted photo/video backup), via docker compose -- the
 # official images run multiple interdependent containers (server, ML,
 # valkey, postgres), unlike Home Assistant's single `docker run`, so
@@ -431,25 +452,6 @@ configure_home_assistant_dashboard() {
 # operation not supported" error, suspect a pending-reboot kernel
 # mismatch first: `uname -r` vs `ls /lib/modules/`.
 # ---------------------------------------------------------------------
-# Jellyfin runs as its own `jellyfin` user, which only sees media it has
-# group access to. Library folders (e.g. Samba shares made in Cockpit,
-# owned by the user) go in the shared `media` group -- first-boot.md has
-# the one-time chgrp for them.
-configure_jellyfin() {
-  local arch_user="$1"
-  if ! pacman -Q jellyfin-server &>/dev/null; then
-    echo "jellyfin-server not installed, skipping."
-    return 0
-  fi
-  echo "Configuring Jellyfin media access..."
-  sudo groupadd -f media
-  sudo usermod -aG media jellyfin
-  sudo usermod -aG media "$arch_user"
-  # Exists before first boot, so AIDE's initial database and auditd's
-  # FIM_EXTRA_WATCH both cover a real directory from the start.
-  sudo install -d -m750 -o jellyfin -g jellyfin /var/lib/jellyfin/plugins
-}
-
 configure_immich() {
   local compose_dir="$1"
   if [[ -z "$compose_dir" ]]; then
