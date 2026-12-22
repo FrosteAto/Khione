@@ -25,7 +25,7 @@ Role       Gaming + dev + creative
 DE         KDE Plasma
 Terminal   kitty
 Est. Size  ~16.7 GB
-Packages   91 (pacman)
+Packages   92 (pacman)
 ```
 Khione Desktop is a full daily-driver environment with programming, productivity, gaming, and creative tools already installed.
 
@@ -41,7 +41,7 @@ Python, PHP with Composer, Node.js with npm, Docker and Docker Compose, Git, and
 
 **Creative & Media**
 
-Krita, Blender, Kdenlive, OBS Studio, Audacity, and Darktable cover illustration, 3D, video editing, streaming, and photo work.
+Krita, Blender, Kdenlive, OBS Studio, Audacity, and Darktable cover illustration, 3D, video editing, streaming, and photo work. Feishin and Jellyfin Desktop play your music, films and shows from a Khione Server.
 
 **Music Production**
 
@@ -69,7 +69,7 @@ Role       Self-hosted services
 DE         KDE Plasma
 Terminal   kitty
 Est. Size  ~6.2 GB
-Packages   54 (pacman)
+Packages   57 (pacman)
 ```
 
 Khione Server is, as the name implies, a server-focused edition. It is a lean profile tuned for long-running services, including Jellyfin and enough local tooling to debug directly on the machine. Using Arch Linux as a server is somewhat unconventional, but if you know what you're doing, it works just fine.
@@ -275,7 +275,7 @@ ULW still has a colour coded theme made to look as close to the KDE - based flav
 - Nvidia support
 - Switchover to more FOSS software, or Linux compatible at least
   - Arr stack in full
-  - swap fl studio for bitwig and ditch install script
+  - Bitwig Studio by default, with Bottles as an easy VST manager: one bottle per plugin suite (Miku is one of them), and the FL Studio installer moved into its own bottle
   - Move the VPN address off DuckDNS and onto my own domain (e.g. with deSEC)
 - Server landing page: one hub linking to every service (Jellyfin, Immich, Cockpit, Home Assistant, etc.)
 
