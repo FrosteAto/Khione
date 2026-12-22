@@ -272,12 +272,11 @@ ULW still has a colour coded theme made to look as close to the KDE - based flav
 
 <h2 align="center">Roadmap</h2>
 
-- Nvidia support
-- Switchover to more FOSS software, or Linux compatible at least
-  - Arr stack in full
-  - Bitwig Studio by default, with Bottles as an easy VST manager: one bottle per plugin suite (Miku is one of them), and the FL Studio installer moved into its own bottle
-  - Move the VPN address off DuckDNS and onto my own domain (e.g. with deSEC)
-- Server landing page: one hub linking to every service (Jellyfin, Immich, Cockpit, Home Assistant, etc.)
+1. Jellyfin plugins: Trakt and MyAnimeList sync, intro skipping, and anime metadata
+2. Arr stack, anime included, with its downloads routed through ProtonVPN behind a kill switch that cuts them off if the VPN drops
+3. Shoko Server for anime, linked into Jellyfin through Shokofin
+4. Server landing page: one hub linking to every service (Jellyfin, Immich, Cockpit, Home Assistant, etc.)
+5. Music production revamp: Bitwig Studio by default, with Bottles as an easy VST manager: one bottle per plugin suite (Miku is one of them), and the FL Studio installer moved into its own bottle
 
 ---
 
