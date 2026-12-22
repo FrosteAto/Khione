@@ -1,0 +1,145 @@
+/* Khione Mocha for Jellyfin: the hand-written part. The bulk recolour after it is generated
+   from jellyfin-web's own stylesheets by khione-jellyfin-theme, with the Steam theme's engine.
+   Exact Catppuccin Mocha (https://catppuccin.com/palette). Accent mauve, crust text on accent
+   fills, JetBrains Mono, flat. Surfaces: crust #11111b chrome, mantle #181825 side panels and
+   dialogs, base #1e1e2e content, surface0 #313244 and up for cards and inputs. */
+
+/* JetBrains Mono (SIL OFL 1.1, see fonts/OFL.txt), subset to Latin, Greek and Cyrillic and
+   embedded, so every client sees it without the font installed. CJK falls back to the Noto
+   Sans faces jellyfin-web ships. */
+@font-face {
+  font-family: "Khione JetBrains Mono";
+  src: url("@@FONT_REGULAR@@") format("woff2");
+  font-weight: 100 549;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Khione JetBrains Mono";
+  src: url("@@FONT_BOLD@@") format("woff2");
+  font-weight: 550 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Everything except icon glyphs (Material Icons is a ligature font: the wrong font shows the
+   icon's name as text) and subtitles. */
+*:not(.material-icons):not(.htmlvideoplayer):not(.videoSubtitles):not(.videoSubtitles *) {
+  font-family: "Khione JetBrains Mono", "JetBrains Mono", "Noto Sans", "Noto Sans JP",
+    "Noto Sans KR", "Noto Sans SC", "Noto Sans TC", "Noto Sans HK", sans-serif !important;
+}
+/* Subtitles keep a proportional face, which reads faster. Not !important, so the per-user
+   subtitle font setting still wins. */
+.htmlvideoplayer,
+.videoSubtitles {
+  font-family: "Noto Sans", "Noto Sans JP", "Noto Sans KR", "Noto Sans SC", "Noto Sans TC",
+    "Noto Sans HK", sans-serif;
+}
+
+/* Jellyfin 12's MUI palette (cssVarPrefix "jf"). MUI writes these on :root and
+   [data-theme="dark"]; !important custom properties win over both. *Channel values are
+   "R G B" for MUI's rgba(var(--x) / alpha). */
+:root,
+[data-theme] {
+  --jf-palette-primary-main: #cba6f7 !important;
+  --jf-palette-primary-light: #cba6f7 !important;
+  --jf-palette-primary-dark: #b4befe !important; /* MUI's hover shade: lavender, still exact Mocha */
+  --jf-palette-primary-contrastText: #11111b !important;
+  --jf-palette-primary-mainChannel: 203 166 247 !important;
+  --jf-palette-primary-lightChannel: 203 166 247 !important;
+  --jf-palette-primary-darkChannel: 180 190 254 !important;
+  --jf-palette-primary-contrastTextChannel: 17 17 27 !important;
+  --jf-palette-secondary-main: #cba6f7 !important;
+  --jf-palette-secondary-light: #cba6f7 !important;
+  --jf-palette-secondary-dark: #b4befe !important;
+  --jf-palette-secondary-contrastText: #11111b !important;
+  --jf-palette-secondary-mainChannel: 203 166 247 !important;
+  --jf-palette-secondary-lightChannel: 203 166 247 !important;
+  --jf-palette-secondary-darkChannel: 180 190 254 !important;
+  --jf-palette-secondary-contrastTextChannel: 17 17 27 !important;
+
+  --jf-palette-error-main: #f38ba8 !important;
+  --jf-palette-error-light: #f38ba8 !important;
+  --jf-palette-error-dark: #eba0ac !important;
+  --jf-palette-error-contrastText: #11111b !important;
+  --jf-palette-error-mainChannel: 243 139 168 !important;
+  --jf-palette-warning-main: #f9e2af !important;
+  --jf-palette-warning-light: #f9e2af !important;
+  --jf-palette-warning-dark: #fab387 !important;
+  --jf-palette-warning-contrastText: #11111b !important;
+  --jf-palette-warning-mainChannel: 249 226 175 !important;
+  --jf-palette-info-main: #89b4fa !important;
+  --jf-palette-info-light: #89b4fa !important;
+  --jf-palette-info-dark: #74c7ec !important;
+  --jf-palette-info-contrastText: #11111b !important;
+  --jf-palette-info-mainChannel: 137 180 250 !important;
+  --jf-palette-success-main: #a6e3a1 !important;
+  --jf-palette-success-light: #a6e3a1 !important;
+  --jf-palette-success-dark: #94e2d5 !important;
+  --jf-palette-success-contrastText: #11111b !important;
+  --jf-palette-success-mainChannel: 166 227 161 !important;
+
+  --jf-palette-background-default: #1e1e2e !important;
+  --jf-palette-background-defaultChannel: 30 30 46 !important;
+  --jf-palette-background-paper: #181825 !important;
+  --jf-palette-background-paperChannel: 24 24 37 !important;
+  --jf-palette-background-defaultImage: none !important;
+  --jf-palette-text-primary: #cdd6f4 !important;
+  --jf-palette-text-primaryChannel: 205 214 244 !important;
+  --jf-palette-text-secondary: #a6adc8 !important;
+  --jf-palette-text-secondaryChannel: 166 173 200 !important;
+  --jf-palette-text-disabled: #6c7086 !important;
+  --jf-palette-divider: #313244 !important;
+  --jf-palette-dividerChannel: 49 50 68 !important;
+  --jf-palette-common-white: #cdd6f4 !important;
+  --jf-palette-common-black: #11111b !important;
+  --jf-palette-common-background: #1e1e2e !important;
+  --jf-palette-common-backgroundChannel: 30 30 46 !important;
+  --jf-palette-common-onBackground: #cdd6f4 !important;
+  --jf-palette-common-onBackgroundChannel: 205 214 244 !important;
+
+  --jf-palette-action-active: #cdd6f4 !important;
+  --jf-palette-action-activeChannel: 205 214 244 !important;
+  --jf-palette-action-hover: rgba(205, 214, 244, 0.08) !important;
+  --jf-palette-action-focus: rgba(205, 214, 244, 0.12) !important;
+  --jf-palette-action-selected: rgba(203, 166, 247, 0.16) !important;
+  --jf-palette-action-selectedChannel: 203 166 247 !important;
+  --jf-palette-action-disabled: #6c7086 !important;
+  --jf-palette-action-disabledBackground: #313244 !important;
+
+  --jf-palette-AppBar-defaultBg: #11111b !important;
+  --jf-palette-AppBar-transparentBg: rgba(17, 17, 27, 0.6) !important;
+  --jf-palette-AppBar-gradient: none !important;
+  --jf-palette-Alert-infoFilledBg: #89b4fa !important;
+  --jf-palette-Alert-infoFilledColor: #11111b !important;
+  --jf-palette-Alert-errorFilledBg: #f38ba8 !important;
+  --jf-palette-Alert-errorFilledColor: #11111b !important;
+  --jf-palette-Alert-warningFilledBg: #f9e2af !important;
+  --jf-palette-Alert-warningFilledColor: #11111b !important;
+  --jf-palette-Alert-successFilledBg: #a6e3a1 !important;
+  --jf-palette-Alert-successFilledColor: #11111b !important;
+  --jf-palette-Avatar-defaultBg: #45475a !important;
+  --jf-palette-Button-inheritContainedBg: #313244 !important;
+  --jf-palette-Button-inheritContainedHoverBg: #45475a !important;
+  --jf-palette-Chip-defaultBorder: #45475a !important;
+  --jf-palette-FilledInput-bg: #313244 !important;
+  --jf-palette-FilledInput-hoverBg: #45475a !important;
+  --jf-palette-FilledInput-disabledBg: #181825 !important;
+  --jf-palette-FilledInput-borderColor: #45475a !important;
+  --jf-palette-LinearProgress-primaryBg: #45475a !important;
+  --jf-palette-Slider-primaryTrack: #45475a !important;
+  --jf-palette-SnackbarContent-bg: #313244 !important;
+  --jf-palette-SnackbarContent-color: #cdd6f4 !important;
+  --jf-palette-TableCell-border: #313244 !important;
+  --jf-palette-Tooltip-bg: #313244 !important;
+
+  --jf-card-borderRadius: 6px !important; /* Khione's Steam theme uses 6px controls */
+}
+
+* {
+  scrollbar-color: #45475a #181825 !important;
+}
+::selection {
+  background: #cba6f7 !important;
+  color: #11111b !important;
+}

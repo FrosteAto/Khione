@@ -133,5 +133,20 @@ class Recolor(unittest.TestCase):
             jt.web_sources("/nonexistent/jellyfin/web")
 
 
+class Assets(unittest.TestCase):
+    def test_fonts_embedded_and_no_placeholders_left(self):
+        css = jt.embed_fonts((THEME_DIR / "base.css").read_text(encoding="utf-8"), THEME_DIR / "fonts")
+        self.assertNotIn("@@", css)
+        self.assertEqual(css.count("data:font/woff2;base64,d09GMg"), 2)  # base64 of the "wOF2" magic
+
+    def test_icons_and_subtitles_keep_their_fonts(self):
+        css = (THEME_DIR / "base.css").read_text(encoding="utf-8")
+        self.assertIn(":not(.material-icons)", css)
+        self.assertIn(":not(.videoSubtitles *)", css)
+
+    def test_licence_ships_with_fonts(self):
+        self.assertIn("SIL Open Font License", (THEME_DIR / "fonts/OFL.txt").read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()
