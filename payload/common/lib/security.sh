@@ -664,50 +664,50 @@ EOF
 }
 
 # ---------------------------------------------------------------------
-# Plex-specific systemd sandboxing, beyond whatever generic hardening is
-# already in place. Plex staff confirm it's meant to run unprivileged and
-# never needs root. Uses a drop-in, never the shipped unit file directly,
-# since package upgrades silently reset in-place edits to that.
-#
-# shortcut: RestrictAddressFamilies is deliberately NOT in this list.
-# The full original set (this plus RestrictAddressFamilies=AF_INET
-# AF_INET6 AF_UNIX) segfaulted Plex on every single start, confirmed
-# live via journalctl -- a crash report + coredump, not a clean
-# permission error, meaning Plex's binary genuinely needs some other
-# address family at startup that directive blocks. Bisected by testing
-# directives individually/in subsets against the real server (each
-# round: apply, restart, check, revert immediately if it crashed) rather
-# than guessing: ProtectHome alone was fine; RestrictAddressFamilies
-# alone reproduced the exact same crash; the full set below, minus just
-# that one directive, has run clean including repeated restarts.
-# PrivateDevices has one known, accepted side effect: Plex's Tuner
-# Service logs "Critical: libusb_init failed" (confirmed absent without
-# PrivateDevices) because it can no longer probe USB TV-tuner hardware
-# -- harmless if you don't use Plex's DVR/tuner feature; drop
-# PrivateDevices here if you ever do.
-harden_plexmediaserver_service() {
-  if ! systemctl list-unit-files plexmediaserver.service &>/dev/null; then
-    echo "plexmediaserver.service not installed, skipping its sandboxing."
+# Jellyfin systemd sandboxing, applied as a drop-in so package upgrades
+# never reset it. Same baseline as the Plex sandbox it replaces, adapted:
+# - ReadWritePaths lists all four of Jellyfin's dirs. /etc/jellyfin is its
+#   config dir (JELLYFIN_CONFIG_DIR in /etc/jellyfin/jellyfin.env) and it
+#   writes there -- ProtectSystem=strict without it stops it starting.
+# - DevicePolicy=closed + DeviceAllow instead of PrivateDevices=true:
+#   PrivateDevices hides /dev/dri, which kills hardware transcoding (free
+#   in Jellyfin). The render/video groups grant the device access itself.
+# - ProtectHome=true: media must not live under /home. If yours does,
+#   change it to ProtectHome=read-only.
+# - Never MemoryDenyWriteExecute: Jellyfin is .NET, which JIT-compiles.
+# If Jellyfin fails to start with this, bisect it the way the Plex one
+# was: drop one directive at a time, restart, check, until it runs.
+harden_jellyfin_service() {
+  if ! systemctl list-unit-files jellyfin.service &>/dev/null; then
+    echo "jellyfin.service not installed, skipping its sandboxing."
     return 0
   fi
-  echo "Sandboxing plexmediaserver.service..."
-  sudo install -d -m755 /etc/systemd/system/plexmediaserver.service.d
-  sudo tee /etc/systemd/system/plexmediaserver.service.d/99-khione-hardening.conf >/dev/null <<'EOF'
+  echo "Sandboxing jellyfin.service..."
+  sudo install -d -m755 /etc/systemd/system/jellyfin.service.d
+  sudo tee /etc/systemd/system/jellyfin.service.d/99-khione-hardening.conf >/dev/null <<'EOF'
 [Service]
 NoNewPrivileges=true
 PrivateTmp=true
-PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
-ReadWritePaths=/var/lib/plex
+ProtectClock=true
+ProtectHostname=true
+LockPersonality=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+DevicePolicy=closed
+DeviceAllow=char-drm rw
+SupplementaryGroups=render video
+ReadWritePaths=/var/lib/jellyfin /var/cache/jellyfin /var/log/jellyfin /etc/jellyfin
 EOF
   systemctl_live daemon-reload
-  systemctl_live restart plexmediaserver.service
-  echo "Sandboxed. Still worth a real playback/transcode check once --"
-  echo "check with: systemd-analyze security plexmediaserver"
+  systemctl_live restart jellyfin.service
+  echo "Sandboxed. Check a real transcode once, and:"
+  echo "  systemd-analyze security jellyfin"
 }
 
 # ---------------------------------------------------------------------

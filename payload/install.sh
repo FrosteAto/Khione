@@ -237,7 +237,7 @@ configure_firewall FIREWALL_RULES FIREWALL_RULES_LAN "$VPN_SUBNET"
 configure_samba
 
 section "Security hardening"
-harden_plexmediaserver_service
+harden_jellyfin_service
 configure_docker_daemon_hardening
 if [[ "$SETUP_SECURITY_HARDENING" == "true" ]]; then
   configure_ssh_hardening "$ARCH_USER"
