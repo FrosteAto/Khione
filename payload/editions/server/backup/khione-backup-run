@@ -57,18 +57,19 @@ pacman -Qqm >"$PKGLIST_DIR/pkglist-foreign.txt" 2>/dev/null || true
 # $JF_DB_COPIES (0700: they hold password hashes and API keys), which is
 # under $PKGLIST_DIR and so backed up, and restic skips the live files;
 # restore Jellyfin's databases from these copies. If sqlite3 is missing
-# or a copy fails, that database is backed up live instead. Names are
-# checked first: Jellyfin owns data/, and a quote in a name would break
-# the .backup command.
+# or a copy fails, that database is backed up live instead. sqlite3 runs
+# as the jellyfin user, which owns these files anyway, so root never
+# parses a database Jellyfin can write. Names are checked first: a quote
+# in a name would break the .backup command.
 JF_DB_COPIES="$PKGLIST_DIR/jellyfin-db"
 jellyfin_excludes=()
 rm -rf "$JF_DB_COPIES"
-mkdir -m 700 "$JF_DB_COPIES"
+install -d -m 700 -o jellyfin -g jellyfin "$JF_DB_COPIES"
 for db in /var/lib/jellyfin/data/*.db; do
   [[ -f "$db" && ! -L "$db" ]] || continue
   name="$(basename "$db")"
   if command -v sqlite3 >/dev/null && [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] \
-    && timeout 300 sqlite3 "$db" ".timeout 10000" ".backup '$JF_DB_COPIES/$name'"; then
+    && timeout 300 runuser -u jellyfin -- sqlite3 "$db" ".timeout 10000" ".backup '$JF_DB_COPIES/$name'"; then
     jellyfin_excludes+=(--exclude "$db" --exclude "$db-*")
   else
     rm -f "$JF_DB_COPIES/$name"
