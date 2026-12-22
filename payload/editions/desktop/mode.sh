@@ -26,7 +26,7 @@ OFFICIAL_PACKAGES=(
 AUR_PACKAGES=(
   discord betterdiscord-installer-bin betterdiscordctl visual-studio-code-bin
   gamescope unityhub proton-vpn-gtk-app
-  jellyfin-desktop    # films and shows from the Khione Server's Jellyfin (replaced Plex)
+  jellyfin-desktop    # films and shows from the Khione Server's Jellyfin
   kwin-effects-forceblur kwin-effect-rounded-corners-git kwin-scripts-krohnkite-git
   lsp-plugins hayase-desktop-bin input-wacom-dkms-git
   konsave millennium

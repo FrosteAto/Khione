@@ -303,8 +303,9 @@ configure_home_assistant() {
   # runs as root internally (confirmed live, no -u on docker run), so
   # root-only access doesn't affect it at all, but 755 let ANY local
   # account read secrets.yaml, configuration.yaml, and the full state DB
-  # -- confirmed live that the server's own `plex` user (the one account
-  # actually exposed to the internet) could read all of it. A directory's
+  # -- confirmed live, back when the server ran Plex, that its `plex`
+  # user (then the one account exposed to the internet) could read all
+  # of it. A directory's
   # own mode gates traversal into everything beneath it, so this one line
   # covers every subdirectory created below regardless of their own mode.
   sudo install -d -m700 /var/lib/hass

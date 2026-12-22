@@ -223,8 +223,9 @@ configure_crowdsec() {
 # problem, not just friction, so the exclusion earns its place here.
 # extra_watch_array (optional, server only): paths to make sure are
 # NOT excluded even if they'd otherwise fall under a broad exclusion --
-# e.g. Plex's Codecs/Plug-ins dirs, the literal planting ground for the
-# incident that started this. Pass an empty array name if none.
+# e.g. Jellyfin's plugins dir, the counterpart of the Plex Codecs/Plug-ins
+# dirs that were the planting ground for the incident that started this.
+# Pass an empty array name if none.
 # ---------------------------------------------------------------------
 configure_file_integrity_monitoring() {
   local scope="$1"
@@ -252,8 +253,9 @@ configure_file_integrity_monitoring() {
       local p
       for p in "${extra_watch[@]}"; do
         # aide.conf uses backslash as its escape char for literal spaces
-        # in a path -- confirmed live: an unescaped space in "Plex Media
-        # Server" broke the parser ("unexpected character: '/'").
+        # in a path -- confirmed live: an unescaped space in a watched
+        # path (Plex's old "Plex Media Server" dir) broke the parser
+        # ("unexpected character: '/'").
         echo "${p// /\\ } NORMAL"
       done
     } | sudo tee -a /etc/aide.conf >/dev/null
@@ -272,8 +274,9 @@ configure_file_integrity_monitoring() {
 # ---------------------------------------------------------------------
 # auditd: watch exec() from world-writable temp dirs -- exactly the
 # pattern both cryptominer campaigns in the incident used. extra_watch
-# (optional): additional paths to watch writes to, e.g. Plex's Codecs
-# dir, where the actual malicious payload got planted.
+# (optional): additional paths to watch writes to, e.g. Jellyfin's plugins
+# dir -- the incident's payload was planted in its Plex counterpart, the
+# Codecs dir.
 # ---------------------------------------------------------------------
 configure_auditd() {
   local -n extra_watch="$1"
@@ -317,7 +320,8 @@ configure_auditd() {
   # not the rules.d file above: confirmed live that auditctl's rules-FILE
   # parser is plain whitespace-tokenized with no quoting support at all
   # (neither bare nor double-quoted survives it), so a path containing a
-  # space -- e.g. Plex's own "Plex Media Server" directories -- silently
+  # space -- e.g. the "Plex Media Server" directories this was first hit
+  # with -- silently
   # corrupts the whole rule load. Passing the same path as a real argv
   # argument to auditctl directly (shell-quoted, not file-parsed) works
   # correctly; this script+service just makes that persist across boots.
@@ -628,9 +632,10 @@ EOF
 # ---------------------------------------------------------------------
 # Notify-only AUR update check -- generic, reusable per-package. The
 # official-repo auto-update timer above never touches AUR packages
-# (plex-media-server chief among them -- it was the literal entry point
-# for this incident, and it's AUR-only), so without this, "stay current"
-# silently stops applying to exactly the package that matters most.
+# (CrowdSec and its bouncer on Server now; when this was written it was
+# plex-media-server, the literal entry point for the incident), so without
+# this, "stay current" silently stops applying to exactly the internet-
+# facing software that matters most.
 # ---------------------------------------------------------------------
 configure_aur_update_check() {
   local user="$1" package="$2" label="${3:-$2}"
@@ -687,7 +692,7 @@ EOF
 
 # ---------------------------------------------------------------------
 # Jellyfin systemd sandboxing, applied as a drop-in so package upgrades
-# never reset it. Same baseline as the Plex sandbox it replaces, adapted:
+# never reset it. Same baseline as the sandbox Plex had here, adapted:
 # - ReadWritePaths lists all four of Jellyfin's dirs. /etc/jellyfin is its
 #   config dir (JELLYFIN_CONFIG_DIR in /etc/jellyfin/jellyfin.env) and it
 #   writes there -- ProtectSystem=strict without it stops it starting.
@@ -697,7 +702,7 @@ EOF
 # - ProtectHome=true: media must not live under /home. If yours does,
 #   change it to ProtectHome=read-only.
 # - Never MemoryDenyWriteExecute: Jellyfin is .NET, which JIT-compiles.
-# If Jellyfin fails to start with this, bisect it the way the Plex one
+# If Jellyfin fails to start with this, bisect it the way Plex's sandbox
 # was: drop one directive at a time, restart, check, until it runs.
 harden_jellyfin_service() {
   if ! systemctl list-unit-files jellyfin.service &>/dev/null; then

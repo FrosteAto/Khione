@@ -4,7 +4,7 @@ Setup has finished successfully.
 
 ## Updates & Notices
 
-- Replaced Spotify with Feishin (music) and Jellyfin Desktop (films and shows), both streaming from your Khione Server. See "Connect to your Khione Server" below
+- Replaced Spotify with Feishin (music) and Plex with Jellyfin Desktop (films and shows), both streaming from your Khione Server. See "Connect to your Khione Server" below
 - Discord (BetterDiscord) now auto-applies the Catppuccin Mocha theme by default, and reapplies itself after Discord's own updates — no manual setup needed
 - Discord now restarts itself automatically the first time a theme applies, so it shows up without you needing to reopen it
 - Steam is now themed through Millennium instead of AdwSteamGtk: a flat Catppuccin Mocha theme (mauve accent, JetBrains Mono) covering the library, friends list, store and community pages, applied from the very first launch
@@ -27,7 +27,7 @@ Music, films and shows stream from the Jellyfin server on your Khione Server.
 - **Music: Feishin.** Open it, choose **Jellyfin**, and enter `http://<server-ip>:8096` with your Jellyfin username and password. Then open **Settings → General → Theme** and pick **Khione Mocha** to match the rest of the desktop.
 - **Films and shows: Jellyfin Desktop.** Open it and enter the same server address. It's already themed: it shows the server's own Khione Mocha theme.
 
-Away from home, connect the VPN first and use `http://10.73.0.1:8096` instead. Both apps are pinned to the taskbar where Spotify and Plex used to be.
+Away from home, connect the VPN first and use `http://10.73.0.1:8096` instead. Both apps are pinned to the taskbar.
 
 ### Optional: tweak your theming
 
