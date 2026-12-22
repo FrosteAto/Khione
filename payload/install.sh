@@ -227,6 +227,7 @@ configure_home_assistant_dashboard "${HA_DASHBOARD_DIR_REL:+$REPO_ROOT/$HA_DASHB
 configure_ha_desktop_shortcuts "${HA_DASHBOARD_DIR_REL:+$REPO_ROOT/$HA_DASHBOARD_DIR_REL}"
 configure_host_collectors "${HA_COLLECTORS_DIR_REL:+$REPO_ROOT/$HA_COLLECTORS_DIR_REL}"
 configure_immich "${IMMICH_DIR_REL:+$REPO_ROOT/$IMMICH_DIR_REL}"
+configure_jellyfin "$ARCH_USER"
 if [[ "$SETUP_OFFSITE_BACKUP" == "true" ]]; then
   configure_backup_restic "${BACKUP_DIR_REL:+$REPO_ROOT/$BACKUP_DIR_REL}"
 fi
