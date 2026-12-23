@@ -258,30 +258,43 @@ def seerr_key():
         return None
 
 
-def set_qt_ini(path, section, values):
-    """Set keys in one section of a Qt ini file (qBittorrent.conf), keeping every other line."""
-    try:
-        with open(path) as f:
-            lines = f.read().splitlines()
-    except FileNotFoundError:
-        lines = []
-    header, out, todo, inside = f"[{section}]", [], dict(values), False
-    for line in lines:
+def set_qt_ini(text, section, values):
+    """Set keys in one section of a Qt ini file's text (qBittorrent.conf), keeping every other
+    line. A value of None removes the key."""
+    header, out, inside = f"[{section}]", [], False
+    todo = {k: v for k, v in values.items() if v is not None}
+    gone = {k for k, v in values.items() if v is None}
+    for line in text.splitlines():
         if line.startswith("[") and line.endswith("]"):
             if inside:
                 out += [f"{k}={v}" for k, v in todo.items()]
                 todo = {}
             inside = line == header
-        elif inside and "=" in line and line.split("=", 1)[0] in todo:
+        elif inside and "=" in line:
             key = line.split("=", 1)[0]
-            out.append(f"{key}={todo.pop(key)}")
-            continue
+            if key in gone:
+                continue
+            if key in todo:
+                out.append(f"{key}={todo.pop(key)}")
+                continue
         out.append(line)
     if todo:
         if not inside:
             out += ["", header] if out else [header]
         out += [f"{k}={v}" for k, v in todo.items()]
     return "\n".join(out) + "\n"
+
+
+def qbt_login_settings(text, user, password_hash):
+    """qBittorrent.conf's text with this WebUI login, and localhost let in without one (for
+    Gluetun's port-forward commands). qBittorrent 5.3 moved the WebUI settings from
+    [Preferences] WebUI\\<key> to a [WebUI] section and ignores the old keys, so write them
+    where this version reads them."""
+    login = {"Username": user, "Password_PBKDF2": password_hash, "LocalHostAuth": "false"}
+    if "[WebUI]" in text.splitlines():
+        text = set_qt_ini(text, "Preferences", {f"WebUI\\{k}": None for k in login})
+        return set_qt_ini(text, "WebUI", login)
+    return set_qt_ini(text, "Preferences", {f"WebUI\\{k}": v for k, v in login.items()})
 
 
 def qbt_password_hash(password, salt=None):
@@ -622,9 +635,13 @@ def set_up_login(qbt, bazarr, apps):
     conf = os.path.join(DATA_DIR, "qbittorrent/qBittorrent/qBittorrent.conf")
     run(compose("stop", "qbittorrent"))
     stat = os.stat(conf) if os.path.exists(conf) else None
-    write_file(conf, set_qt_ini(conf, "Preferences", {
-        "WebUI\\Username": user, "WebUI\\Password_PBKDF2": qbt_password_hash(password),
-        "WebUI\\LocalHostAuth": "false"}), 0o600, (stat.st_uid, stat.st_gid) if stat else None)
+    try:
+        with open(conf) as f:
+            text = f.read()
+    except FileNotFoundError:
+        text = ""
+    write_file(conf, qbt_login_settings(text, user, qbt_password_hash(password)), 0o600,
+               (stat.st_uid, stat.st_gid) if stat else None)
     run(compose("start", "qbittorrent"))
     wait_for("qBittorrent", APP_WAIT, qbt.up)
     if not qbt.login(user, password):

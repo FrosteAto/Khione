@@ -187,11 +187,22 @@ class FakeQbittorrent(Fake):
                       "random_port": False, "listen_port": 6881, "current_network_interface": ""}
 
     def reload(self):
-        """What qBittorrent reads from its settings file when it starts."""
-        values = dict(line.split("=", 1) for line in self.conf.read_text().splitlines() if "=" in line)
-        self.user = values.get("WebUI\\Username", "admin")
-        self.hash = values.get("WebUI\\Password_PBKDF2")
-        self.prefs["bypass_local_auth"] = values.get("WebUI\\LocalHostAuth") == "false"
+        """What qBittorrent reads from its settings file when it starts. 5.3 keeps the WebUI
+        settings in a [WebUI] section and ignores the older [Preferences] WebUI\\ keys."""
+        sections, current = {}, None
+        for line in self.conf.read_text().splitlines():
+            if line.startswith("[") and line.endswith("]"):
+                current = sections.setdefault(line[1:-1], {})
+            elif current is not None and "=" in line:
+                key, value = line.split("=", 1)
+                current[key] = value
+        if "WebUI" in sections:
+            webui = sections["WebUI"]
+        else:
+            webui = {k[6:]: v for k, v in sections.get("Preferences", {}).items() if k.startswith("WebUI\\")}
+        self.user = webui.get("Username", "admin")
+        self.hash = webui.get("Password_PBKDF2")
+        self.prefs["bypass_local_auth"] = webui.get("LocalHostAuth") == "false"
         self.sids.clear()
 
     def handle(self, method, path, query, headers, body):
@@ -551,7 +562,10 @@ class Stack:
         self.data = self.tmp / "var-lib-arr"
         conf = self.data / "qbittorrent/qBittorrent/qBittorrent.conf"
         conf.parent.mkdir(parents=True)
-        conf.write_text("[BitTorrent]\nSession\\Port=6881\n\n[Preferences]\nWebUI\\LocalHostAuth=false\nWebUI\\Port=8090\n")
+        # What qBittorrent 5.3 leaves after its first start on configure_arr's file: it moved the
+        # [Preferences] WebUI\\ keys to [WebUI].
+        conf.write_text("[BitTorrent]\nSession\\Port=6881\n\n[Meta]\nMigrationVersion=8\n\n"
+                        "[Preferences]\nGeneral\\Locale=\n\n[WebUI]\nLocalHostAuth=false\nPort=8090\n")
         (self.data / "bazarr/config").mkdir(parents=True)
         (self.data / "bazarr/config/config.yaml").write_text(
             f"analytics:\n  enabled: false\nauth:\n  apikey: {BAZARR_KEY}\n  type: null\ngeneral:\n  ip: '*'\n")
@@ -721,7 +735,8 @@ class FirstRun(unittest.TestCase):
         self.assertTrue(pbkdf2_matches(qbt.hash, DL_PASSWORD))
         conf = qbt.conf.read_text()
         self.assertIn("[BitTorrent]\nSession\\Port=6881", conf)
-        self.assertIn("WebUI\\LocalHostAuth=false", conf)
+        self.assertIn("[WebUI]\nLocalHostAuth=false\nPort=8090\nUsername=dob\nPassword_PBKDF2=", conf)
+        self.assertNotIn("WebUI\\", conf)
         downloads = self.s.media / "downloads"
         self.assertEqual({k: v["savePath"] for k, v in qbt.categories.items()},
                          {k: str(downloads / k) for k in ("shows", "films", "music")})
@@ -942,13 +957,23 @@ class Helpers(unittest.TestCase):
             self.assertIsNone(arr.parse_wireguard_key(bad), bad)
 
     def test_qt_ini_keeps_other_lines(self):
-        with tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False) as f:
-            f.write("[A]\nx=1\n\n[Preferences]\nWebUI\\Port=8090\nWebUI\\Username=old\n\n[Z]\ny=2\n")
-        self.addCleanup(os.remove, f.name)
-        out = arr.set_qt_ini(f.name, "Preferences", {"WebUI\\Username": "new", "WebUI\\LocalHostAuth": "false"})
+        text = "[A]\nx=1\n\n[Preferences]\nWebUI\\Port=8090\nWebUI\\Username=old\n\n[Z]\ny=2\n"
+        out = arr.set_qt_ini(text, "Preferences", {"WebUI\\Username": "new", "WebUI\\LocalHostAuth": "false"})
         self.assertEqual(out, "[A]\nx=1\n\n[Preferences]\nWebUI\\Port=8090\nWebUI\\Username=new\n\n"
                               "WebUI\\LocalHostAuth=false\n[Z]\ny=2\n")
-        self.assertEqual(arr.set_qt_ini(f.name + ".missing", "Preferences", {"k": "v"}), "[Preferences]\nk=v\n")
+        self.assertEqual(arr.set_qt_ini("", "Preferences", {"k": "v"}), "[Preferences]\nk=v\n")
+        self.assertEqual(arr.set_qt_ini(text, "Preferences", {"WebUI\\Username": None, "gone": None}),
+                         "[A]\nx=1\n\n[Preferences]\nWebUI\\Port=8090\n\n[Z]\ny=2\n")
+
+    def test_qbittorrent_login_goes_where_its_version_reads_it(self):
+        new = "[Preferences]\nGeneral\\Locale=\nWebUI\\Username=stale\n\n[WebUI]\nLocalHostAuth=false\n"
+        self.assertEqual(arr.qbt_login_settings(new, "dob", "HASH"),
+                         "[Preferences]\nGeneral\\Locale=\n\n[WebUI]\nLocalHostAuth=false\n"
+                         "Username=dob\nPassword_PBKDF2=HASH\n")
+        old = "[Preferences]\nWebUI\\Port=8090\n"
+        self.assertEqual(arr.qbt_login_settings(old, "dob", "HASH"),
+                         "[Preferences]\nWebUI\\Port=8090\nWebUI\\Username=dob\nWebUI\\Password_PBKDF2=HASH\n"
+                         "WebUI\\LocalHostAuth=false\n")
 
     def test_password_hash_is_qbittorrents_format(self):
         stored = arr.qbt_password_hash("hello world", salt=bytes(16))
