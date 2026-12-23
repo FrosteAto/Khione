@@ -111,6 +111,12 @@ class Compose(unittest.TestCase):
         self.assertIn('"$assets_dir/gluetun-port.sh" /etc/arr/gluetun-port.sh', function_body("configure_arr"))
         self.assertEqual(self.services["qbittorrent"]["environment"]["WEBUI_PORT"], "8090")
 
+    def test_the_apps_wait_for_qbittorrent_but_start_without_it(self):
+        self.assertIn("localhost:8090", " ".join(self.services["qbittorrent"]["healthcheck"]["test"]))
+        for app in ("sonarr", "radarr", "lidarr"):
+            self.assertEqual(self.services[app]["depends_on"],
+                             {"qbittorrent": {"condition": "service_healthy", "required": False}}, app)
+
     def test_api_keys_passed_to_the_apps(self):
         for app in ("sonarr", "radarr", "lidarr", "prowlarr"):
             self.assertEqual(self.services[app]["environment"][f"{app.upper()}__AUTH__APIKEY"], "x", app)

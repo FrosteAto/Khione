@@ -83,6 +83,15 @@ services:
     volumes:
       - /var/lib/arr/qbittorrent:/config
       - ${MEDIA_DIR}:${MEDIA_DIR}
+    # Sonarr, Radarr and Lidarr wait for this: they check qBittorrent as they start, and
+    # one that isn't up yet leaves a "can't connect" warning on their pages for 15 minutes.
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "-o", "/dev/null", "http://localhost:8090/"]
+      start_period: 30s
+      start_interval: 1s
+      interval: 30s
+      timeout: 5s
+      retries: 3
     restart: always
 
   prowlarr:
@@ -115,6 +124,10 @@ services:
 
   sonarr:
     image: lscr.io/linuxserver/sonarr:latest
+    depends_on:
+      qbittorrent:
+        condition: service_healthy
+        required: false   # start anyway if it's broken
     environment:
       PUID: ${PUID}
       PGID: ${PGID}
@@ -134,6 +147,10 @@ services:
 
   radarr:
     image: lscr.io/linuxserver/radarr:latest
+    depends_on:
+      qbittorrent:
+        condition: service_healthy
+        required: false   # start anyway if it's broken
     environment:
       PUID: ${PUID}
       PGID: ${PGID}
@@ -153,6 +170,10 @@ services:
 
   lidarr:
     image: lscr.io/linuxserver/lidarr:latest
+    depends_on:
+      qbittorrent:
+        condition: service_healthy
+        required: false   # start anyway if it's broken
     environment:
       PUID: ${PUID}
       PGID: ${PGID}
