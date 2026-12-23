@@ -176,7 +176,9 @@ class FakeQbittorrent(Fake):
         super().__init__()
         self.conf = conf
         self.user, self.temp_password, self.hash = "admin", "temporary1", None
-        # A wrong login: qBittorrent 5 answers 401, 4.x answered 200 "Fails.".
+        # As qBittorrent 5.3.1 answers (checked live): a good login is 204 with no body and a
+        # QBT_SID_<port> cookie, a wrong one 401. 4.x answered 200 "Ok." and 200 "Fails.".
+        self.good_login = (204, None)
         self.wrong_login = (401, "Unauthorized", None)
         self.sids = set()
         self.categories = {}
@@ -216,8 +218,8 @@ class FakeQbittorrent(Fake):
             if not ok:
                 return self.wrong_login
             self.sids.add("sid1")
-            return 200, "Ok.", {"Set-Cookie": "SID=sid1; HttpOnly; path=/"}
-        if "SID=sid1" not in (headers.get("Cookie") or "") or "sid1" not in self.sids:
+            return (*self.good_login, {"Set-Cookie": "QBT_SID_8090=sid1; HttpOnly; SameSite=Lax; path=/"})
+        if "QBT_SID_8090=sid1" not in (headers.get("Cookie") or "") or "sid1" not in self.sids:
             return 403, "Forbidden", None
         if path == "/api/v2/app/version":
             return 200, "v5.1.4", None
@@ -937,7 +939,7 @@ class Answers(unittest.TestCase):
 
 
 class Helpers(unittest.TestCase):
-    def test_wrong_qbittorrent_login_is_false_in_4_and_5(self):
+    def test_qbittorrent_login_replies_in_4_and_5(self):
         fake = FakeQbittorrent(None)
         fake.user, fake.temp_password = "dob", "right-one"
         url = serve(fake, self)
@@ -945,7 +947,9 @@ class Helpers(unittest.TestCase):
             for reply in ((401, "Unauthorized", None), (200, "Fails.", None)):
                 fake.wrong_login = reply
                 self.assertFalse(arr.Qbittorrent().login("dob", "wrong"), reply)
-            self.assertTrue(arr.Qbittorrent().login("dob", "right-one"))
+            for reply in ((204, None), (200, "Ok.")):
+                fake.good_login = reply
+                self.assertTrue(arr.Qbittorrent().login("dob", "right-one"), reply)
             fake.wrong_login = (403, "Your IP address has been banned", None)
             with self.assertRaises(arr.ApiError):
                 arr.Qbittorrent().login("dob", "wrong")

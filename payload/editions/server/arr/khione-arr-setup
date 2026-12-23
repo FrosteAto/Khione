@@ -587,10 +587,12 @@ class Qbittorrent(Api):
         return True
 
     def login(self, user, password):
+        """Sign in. qBittorrent 5.3 answers a good login with 204 and no body, and a wrong one
+        with 401; 4.x answered both with 200, "Ok." or "Fails."."""
         try:
-            return self.post("/auth/login", form={"username": user, "password": password}) == "Ok."
+            return self.post("/auth/login", form={"username": user, "password": password}) in ("Ok.", None)
         except ApiError as e:
-            if e.code == 401:  # a wrong login: qBittorrent 5 answers 401, 4.x answered 200 "Fails."
+            if e.code == 401:
                 return False
             raise
 
