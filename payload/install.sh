@@ -216,6 +216,7 @@ install_official_packages OFFICIAL_PACKAGES
 flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo || true
 
 section "Installing yay"
+configure_go_build_cache
 install_yay "$ARCH_USER"
 
 section "Installing AUR packages"

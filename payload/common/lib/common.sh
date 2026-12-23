@@ -47,6 +47,17 @@ install_official_packages() {
   sudo pacman -S --needed --noconfirm "${pkgs[@]}"
 }
 
+# Go's default GOPATH is a visible ~/go, and AUR builds of Go programs (yay
+# itself, crowdsec) fill it with over a gigabyte of modules. makepkg reads
+# this drop-in for every build, yay's included, so they cache in ~/.cache/go.
+configure_go_build_cache() {
+  echo "Pointing Go builds at ~/.cache/go..."
+  sudo install -Dm644 /dev/stdin /etc/makepkg.conf.d/khione-go.conf <<'EOF'
+# Khione: Go builds keep their module cache in ~/.cache/go, not a visible ~/go.
+export GOPATH="${XDG_CACHE_HOME:-$HOME/.cache}/go"
+EOF
+}
+
 install_yay() {
   local arch_user="$1"
 
