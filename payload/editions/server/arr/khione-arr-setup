@@ -1,0 +1,992 @@
+#!/usr/bin/python3 -I
+"""Set up Khione's download apps and connect them to ProtonVPN.
+
+Run it once on a new server, after Jellyfin's setup wizard. Running it again is safe: it
+skips whatever is already done, and asks again so you can change an answer. Run
+"Set Up Downloads" from KRunner, or in a terminal:
+
+    sudo khione-arr-setup
+
+1. Signs in to Jellyfin on this machine as an admin (and signs out at the end).
+2. Asks which of Jellyfin's library folders new shows, films and music go into.
+3. Asks for a ProtonVPN WireGuard key and a country.
+4. Starts the apps and checks the VPN: connected, a port forwarded, and an internet
+   address that isn't your home's. If not, it stops them again and sets up nothing else.
+5. Sets one username and password on Sonarr, Radarr, Lidarr, Prowlarr, Bazarr and
+   qBittorrent. Seerr uses your Jellyfin accounts.
+6. qBittorrent: a category per kind of download, and no seeding, so each finished
+   download can be moved straight into the library.
+7. Sonarr, Radarr and Lidarr: qBittorrent, the library folder, tidy file names, a 1080p
+   (or, for music, lossless) quality profile, and telling Jellyfin about new files.
+8. Prowlarr: FlareSolverr, and Sonarr, Radarr and Lidarr, so the sites you add reach them.
+9. Bazarr: English subtitles for new episodes and films.
+10. Seerr: your Jellyfin libraries, Sonarr and Radarr.
+11. Accepts its own changes into AIDE's baseline, but only if nothing else changed.
+"""
+import argparse
+import base64
+import hashlib
+import http.cookiejar
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+sys.path.insert(0, "/usr/local/lib/khione")
+import khione_setup as ks  # noqa: E402
+from khione_setup import Stop, ask, ask_secret, ask_yes, say  # noqa: E402
+
+JELLYFIN = os.environ.get("KHIONE_JELLYFIN_URL", "http://127.0.0.1:8096").rstrip("/")
+ARR_DIR = "/etc/arr"
+DATA_DIR = "/var/lib/arr"
+DROPIN = "/etc/systemd/system/arr.service.d/khione-media.conf"
+WANTS_LINK = "/etc/systemd/system/multi-user.target.wants/arr.service"
+
+# Where this machine reaches each app: the ports the compose file publishes.
+URLS = {
+    "gluetun": "http://127.0.0.1:8000",
+    "qbittorrent": "http://127.0.0.1:8090",
+    "prowlarr": "http://127.0.0.1:9696",
+    "sonarr": "http://127.0.0.1:8989",
+    "radarr": "http://127.0.0.1:7878",
+    "lidarr": "http://127.0.0.1:8686",
+    "bazarr": "http://127.0.0.1:6767",
+    "seerr": "http://127.0.0.1:5055",
+}
+# Where the apps reach each other: fixed addresses on the stack's network (see the compose
+# file). qBittorrent, Prowlarr and FlareSolverr live inside Gluetun's network.
+GATEWAY = "172.31.73.1"  # this machine, for Jellyfin
+GLUETUN_IP = "172.31.73.2"
+JELLYFIN_PORT = 8096
+QBT_PORT = 8090
+PROWLARR_PORT = 9696
+FLARESOLVERR = "http://localhost:8191/"
+
+# Sonarr, Radarr and Lidarr: what differs between them.
+ARRS = {
+    "sonarr": {"name": "Sonarr", "api": "/api/v3", "ip": "172.31.73.3", "port": 8989, "kind": "shows",
+               "library": "tvshows", "category": "tvCategory", "profile": "HD-1080p",
+               "naming": {"renameEpisodes": True, "replaceIllegalCharacters": True, "colonReplacementFormat": 4}},
+    "radarr": {"name": "Radarr", "api": "/api/v3", "ip": "172.31.73.4", "port": 7878, "kind": "films",
+               "library": "movies", "category": "movieCategory", "profile": "HD-1080p",
+               "naming": {"renameMovies": True, "replaceIllegalCharacters": True, "colonReplacementFormat": "smart"}},
+    "lidarr": {"name": "Lidarr", "api": "/api/v1", "ip": "172.31.73.5", "port": 8686, "kind": "music",
+               "library": "music", "category": "musicCategory", "profile": None,
+               "naming": {"renameTracks": True, "replaceIllegalCharacters": True, "colonReplacementFormat": 4}},
+}
+# Every app with its own web page gets the one login, wired or not.
+LOGIN_APPS = ["sonarr", "radarr", "lidarr", "prowlarr"]
+# Lidarr's choice of quality: its own "Lossless" profile, or a copy of "Any" that upgrades.
+LOSSLESS = "Lossless"
+ANY_UPGRADING = "Any, upgraded to lossless"
+# Subtitle providers that need no account. OpenSubtitles.com is added if you give one.
+SUBTITLE_PROVIDERS = ["embeddedsubtitles", "tvsubtitles", "yifysubtitles"]
+JELLYFIN_KEY_APP = "Khione Downloads"
+HOME_IP_URL = "https://1.1.1.1/cdn-cgi/trace"
+PROTON_KEYS_PAGE = "https://account.proton.me/u/0/vpn/WireGuard"
+DEFAULT_COUNTRY = "Netherlands"
+
+VPN_WAIT = 180
+APP_WAIT = 300
+POLL_SECONDS = 3
+
+STEPS = 11
+
+
+class ApiError(Exception):
+    def __init__(self, name, method, path, code, body):
+        super().__init__(f"{name} refused {method} {path} ({code}): {body}")
+        self.code = code
+
+
+class Unreachable(Exception):
+    def __init__(self, name, base, reason):
+        super().__init__(f"Couldn't reach {name} at {base}: {reason}")
+
+
+class Api:
+    """JSON (or form) over HTTP to one app on this machine, never through a proxy."""
+
+    def __init__(self, name, base, headers=None):
+        self.name, self.base, self.headers = name, base.rstrip("/"), dict(headers or {})
+        self.opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+    def call(self, method, path, body=None, form=None, query=None, timeout=60):
+        url = self.base + path + ("?" + urllib.parse.urlencode(query) if query else "")
+        headers = {"Accept": "application/json", **self.headers}
+        data = None
+        if body is not None:
+            data, headers["Content-Type"] = json.dumps(body).encode(), "application/json"
+        elif form is not None:
+            data = urllib.parse.urlencode(form, doseq=True).encode()
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        request = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with self.opener.open(request, timeout=timeout) as response:
+                raw = response.read().decode(errors="replace")
+        except urllib.error.HTTPError as e:
+            # The path only: a query can carry a key.
+            detail = e.read()[:300].decode(errors="replace")
+            e.close()
+            raise ApiError(self.name, method, path, e.code, detail) from None
+        except (urllib.error.URLError, OSError) as e:
+            raise Unreachable(self.name, self.base, getattr(e, "reason", e)) from None
+        if not raw.strip():
+            return None
+        try:
+            return json.loads(raw)
+        except ValueError:
+            return raw.strip()
+
+    def get(self, path, **kw):
+        return self.call("GET", path, **kw)
+
+    def post(self, path, body=None, **kw):
+        return self.call("POST", path, body=body, **kw)
+
+    def put(self, path, body=None, **kw):
+        return self.call("PUT", path, body=body, **kw)
+
+
+def heading(number, title):
+    print(f"\n[{number}/{STEPS}] {title}")
+
+
+def compose(*args):
+    return ["docker", "compose", "-f", os.path.join(ARR_DIR, "docker-compose.yml"), *args]
+
+
+def run(command, **kw):
+    return subprocess.run(command, capture_output=True, text=True, check=False, **kw)
+
+
+def wait_for(what, seconds, check):
+    """Call check() until it returns something truthy; Stop after seconds."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            result = check()
+        except (ApiError, Unreachable, OSError, ValueError, KeyError):
+            result = None
+        if result:
+            return result
+        if time.monotonic() > deadline:
+            raise Stop(f"{what} didn't answer within {seconds // 60} minutes. Its log: "
+                       f"sudo docker compose -f {ARR_DIR}/docker-compose.yml logs --tail 50")
+        time.sleep(POLL_SECONDS)
+
+
+# --- files --------------------------------------------------------------------------------
+
+def write_file(path, text, mode=0o600, owner=None):
+    """Write path in one step, keeping mode (and owner, given as (uid, gid))."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.khione-tmp"
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "w") as f:
+        f.write(text)
+    os.chmod(tmp, mode)
+    if owner is not None:
+        os.chown(tmp, *owner)
+    os.replace(tmp, path)
+
+
+def read_env():
+    values = {}
+    with open(os.path.join(ARR_DIR, ".env")) as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                values[key.strip()] = value.strip()
+    return values
+
+
+def write_env(updates):
+    """Set keys in /etc/arr/.env, keeping everything else. Returns whether anything changed."""
+    path = os.path.join(ARR_DIR, ".env")
+    current = read_env()
+    if all(current.get(k) == v for k, v in updates.items()):
+        return False
+    with open(path) as f:
+        lines = f.read().splitlines()
+    out, seen = [], set()
+    for line in lines:
+        key = line.split("=", 1)[0].strip() if "=" in line and not line.lstrip().startswith("#") else None
+        if key in updates:
+            out.append(f"{key}={updates[key]}")
+            seen.add(key)
+        else:
+            out.append(line)
+    out += [f"{k}={v}" for k, v in updates.items() if k not in seen]
+    write_file(path, "\n".join(out) + "\n")
+    return True
+
+
+def gluetun_key():
+    with open(os.path.join(ARR_DIR, "gluetun-auth.toml")) as f:
+        match = re.search(r'apikey\s*=\s*"([^"]+)"', f.read())
+    if not match:
+        raise Stop(f"No control-server key in {ARR_DIR}/gluetun-auth.toml. Re-run Khione's installer step configure_arr.")
+    return match.group(1)
+
+
+def bazarr_key():
+    """Bazarr writes its API key to config.yaml on first start: auth: / apikey: ..."""
+    path = os.path.join(DATA_DIR, "bazarr/config/config.yaml")
+    try:
+        with open(path) as f:
+            text = f.read()
+    except FileNotFoundError:
+        return None
+    match = re.search(r"^auth:\s*\n(?:[ \t]+.*\n)*?[ \t]+apikey:\s*['\"]?([0-9A-Za-z]+)", text, re.M)
+    return match.group(1) if match else None
+
+
+def seerr_key():
+    try:
+        with open(os.path.join(DATA_DIR, "seerr/settings.json")) as f:
+            return json.load(f)["main"]["apiKey"] or None
+    except (FileNotFoundError, ValueError, KeyError):
+        return None
+
+
+def set_qt_ini(path, section, values):
+    """Set keys in one section of a Qt ini file (qBittorrent.conf), keeping every other line."""
+    try:
+        with open(path) as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        lines = []
+    header, out, todo, inside = f"[{section}]", [], dict(values), False
+    for line in lines:
+        if line.startswith("[") and line.endswith("]"):
+            if inside:
+                out += [f"{k}={v}" for k, v in todo.items()]
+                todo = {}
+            inside = line == header
+        elif inside and "=" in line and line.split("=", 1)[0] in todo:
+            key = line.split("=", 1)[0]
+            out.append(f"{key}={todo.pop(key)}")
+            continue
+        out.append(line)
+    if todo:
+        if not inside:
+            out += ["", header] if out else [header]
+        out += [f"{k}={v}" for k, v in todo.items()]
+    return "\n".join(out) + "\n"
+
+
+def qbt_password_hash(password, salt=None):
+    """qBittorrent's WebUI\\Password_PBKDF2: PBKDF2-SHA512, 100000 rounds, 16-byte salt, 64-byte key."""
+    salt = salt or os.urandom(16)
+    key = hashlib.pbkdf2_hmac("sha512", password.encode(), salt, 100000, 64)
+    return f'"@ByteArray({base64.b64encode(salt).decode()}:{base64.b64encode(key).decode()})"'
+
+
+# --- providers (download clients, connections, Prowlarr apps and proxies) -----------------
+
+SECRET_PRIVACY = {"password", "apiKey"}
+
+
+def apply_fields(item, fields, extra, force_secrets):
+    """Set item's fields and top-level keys. Returns whether a non-secret value changed.
+
+    Secret fields (passwords, API keys) come back masked, so they can't be compared: they're
+    set when something else changed or force_secrets is on, and left alone otherwise.
+    """
+    by_name = {f["name"]: f for f in item.get("fields", [])}
+    missing = [name for name in fields if name not in by_name]
+    if missing:
+        raise Stop(f"{item.get('implementation')} has no setting called {', '.join(missing)}. "
+                   "The app may have changed; tell Khione's maintainer.")
+    changed = any(item.get(k) != v for k, v in extra.items())
+    changed |= any(by_name[n].get("value") != v for n, v in fields.items()
+                   if by_name[n].get("privacy") not in SECRET_PRIVACY)
+    item.update(extra)
+    for name, value in fields.items():
+        if by_name[name].get("privacy") not in SECRET_PRIVACY or changed or force_secrets:
+            by_name[name]["value"] = value
+    return changed or force_secrets
+
+
+def ensure_provider(api, kind, name, implementation, fields, extra=None, force_secrets=False, events=None):
+    """Make one provider (download client, connection, app, proxy) look like this. By name."""
+    extra = dict(extra or {})
+    existing = next((p for p in api.get(f"/{kind}") if p.get("name") == name), None)
+    if existing is None:
+        schema = next((s for s in api.get(f"/{kind}/schema") if s.get("implementation") == implementation), None)
+        if schema is None:
+            raise Stop(f"{api.name} has no {implementation}. The app may have changed; tell Khione's maintainer.")
+        item = dict(schema, name=name)
+        item.pop("id", None)
+        if events:
+            extra.update(events(item))
+        apply_fields(item, fields, extra, True)
+        api.post(f"/{kind}", item)
+        return "added"
+    item = json.loads(json.dumps(existing))
+    if events:
+        extra.update(events(item))
+    if apply_fields(item, fields, extra, force_secrets):
+        api.put(f"/{kind}/{existing['id']}", item)
+        return "updated"
+    return "already set up"
+
+
+def library_events(item):
+    """Every event that adds, renames or removes a file, so Jellyfin hears about each one."""
+    return {key: True for key in item if key.startswith("on") and item.get("supportsO" + key[1:])
+            and re.search(r"Download|Upgrade|Rename|Import|Delete", key)}
+
+
+# --- steps ----------------------------------------------------------------------------------
+
+def mount_point(path):
+    path = os.path.realpath(path)
+    while not os.path.ismount(path):
+        path = os.path.dirname(path)
+    return path
+
+
+def library_folders(jf):
+    folders = {"tvshows": [], "movies": [], "music": []}
+    for library in jf.call("GET", "/Library/VirtualFolders") or []:
+        if library.get("CollectionType") in folders:
+            folders[library["CollectionType"]] += library.get("Locations") or []
+    return folders
+
+
+def current_root(app):
+    """The app's root folder if it's already running and has one, else ""."""
+    try:
+        roots = arr_api(app).get("/rootfolder", timeout=5)
+    except (ApiError, Unreachable):
+        return ""
+    return roots[0]["path"] if roots else ""
+
+
+def choose_folder(app, candidates):
+    a = ARRS[app]
+    current = current_root(app)
+    say("")
+    if candidates:
+        say(f"Jellyfin's {a['kind']} folders:")
+        for number, folder in enumerate(candidates, 1):
+            say(f"  {number}. {folder}")
+        default = str(candidates.index(current) + 1) if current in candidates else (current or "1")
+        prompt = f"Where should {a['name']} put new {a['kind']}? A number, another folder, or \"none\""
+    else:
+        say(f"Jellyfin has no {a['kind']} library yet. Add one in Jellyfin for {a['name']} to fill,")
+        say(f"or give a folder now and add it to Jellyfin later.")
+        default = current or "none"
+        prompt = f"Folder for new {a['kind']}, or \"none\" to leave {a['name']} for later"
+    while True:
+        answer = ask(prompt, default)
+        if answer.lower() == "none":
+            return None
+        if answer.isdigit() and 1 <= int(answer) <= len(candidates):
+            return candidates[int(answer) - 1]
+        if answer.startswith("/") and os.path.isdir(answer):
+            return answer.rstrip("/") or "/"
+        say("Give a number from the list, a folder that exists (starting with /), or \"none\".")
+
+
+def set_up_folders(jf, notes):
+    folders = library_folders(jf)
+    chosen = {}
+    for app, a in ARRS.items():
+        folder = choose_folder(app, folders[a["library"]])
+        if folder:
+            chosen[app] = folder
+        else:
+            notes.append(f"{a['name']}: not set up (no folder for {a['kind']}). Run this again once you have one.")
+    if not chosen:
+        raise Stop("No folders picked, so there's nothing for the download apps to fill.")
+    mounts = {mount_point(f) for f in chosen.values()}
+    if len(mounts) > 1:
+        raise Stop(f"Those folders are on different drives ({', '.join(sorted(mounts))}). Downloads move into the "
+                   "library instantly only on the same drive, so pick folders on one drive and run this again.")
+    media = mounts.pop()
+    if media == "/":
+        # Not the whole system drive: the folder the libraries share.
+        media = os.path.commonpath([os.path.dirname(f) for f in chosen.values()])
+        if media == "/":
+            raise Stop("Keep your media in a folder of its own (like /mnt/media/Shows and /mnt/media/Films), "
+                       "then run this again.")
+    downloads = os.path.join(media, "downloads")
+    for app, folder in chosen.items():
+        if downloads == folder or downloads.startswith(folder.rstrip("/") + "/"):
+            raise Stop(f"{ARRS[app]['name']}'s folder {folder} is the whole drive, so Jellyfin would see the downloads "
+                       f"folder too. Give {ARRS[app]['kind']} a folder of their own, then run this again.")
+    env = read_env()
+    owner = (int(env.get("PUID", 1000)), int(env.get("PGID", 1000)))
+    for kind in ("shows", "films", "music"):
+        path = os.path.join(downloads, kind)
+        os.makedirs(path, exist_ok=True)
+        try:
+            os.chown(path, *owner)
+        except PermissionError:
+            pass  # exFAT: every file already belongs to the user the drive is mounted for
+    say(f"Downloads go to {downloads}, on the same drive as the library.")
+    changed = write_env({"MEDIA_DIR": media})
+    dropin = ("[Unit]\n# Written by Set Up Downloads: start the download apps only once the media drive\n"
+              f"# is mounted, so nothing lands on the system drive if it isn't.\nRequiresMountsFor={media}\n")
+    try:
+        with open(DROPIN) as f:
+            same = f.read() == dropin
+    except FileNotFoundError:
+        same = False
+    if not same:
+        write_file(DROPIN, dropin, 0o644)
+        run(["systemctl", "daemon-reload"])
+        changed = True
+    return chosen, downloads, changed
+
+
+def parse_wireguard_key(text):
+    """The private key from a pasted key or a whole PrivateKey = ... line, or None."""
+    value = text.strip().split("=", 1)[1].strip() if text.strip().lower().startswith("privatekey") else text.strip()
+    try:
+        return value if len(base64.b64decode(value, validate=True)) == 32 else None
+    except ValueError:
+        return None
+
+
+def set_up_proton():
+    env = read_env()
+    key = env.get("WIREGUARD_PRIVATE_KEY", "")
+    if not (key and ask_yes("Keep the ProtonVPN key you gave before?")):
+        say("Make a WireGuard key for this server, about 2 minutes:")
+        say(f"  1. Open {PROTON_KEYS_PAGE} and sign in")
+        say("  2. Name the key (like \"khione-downloads\") and pick GNU/Linux")
+        say("  3. Turn on NAT-PMP (Port Forwarding)")
+        say("  4. Pick any server marked P2P, then Create")
+        say("  5. Copy the PrivateKey line from the config it shows")
+        for _ in range(3):
+            key = parse_wireguard_key(ask_secret("WireGuard PrivateKey"))
+            if key:
+                break
+            say("That isn't a WireGuard private key: it's 44 characters ending in =.")
+        else:
+            raise Stop("No WireGuard key, so nothing was started.")
+    say("Gluetun picks the fastest P2P server in the countries you name. The nearest is usually fastest.")
+    while True:
+        country = ask("Countries (comma-separated)", env.get("SERVER_COUNTRIES") or DEFAULT_COUNTRY)
+        if re.fullmatch(r"[A-Za-z][A-Za-z .'-]*(,\s*[A-Za-z][A-Za-z .'-]*)*", country):
+            break
+        say("Country names in English, like Netherlands or United Kingdom.")
+    return write_env({"WIREGUARD_PRIVATE_KEY": key, "SERVER_COUNTRIES": country})
+
+
+def home_ip():
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(HOME_IP_URL, timeout=15) as response:
+            text = response.read().decode(errors="replace")
+    except (urllib.error.URLError, OSError):
+        return None
+    match = re.search(r"^ip=(\S+)$", text, re.M)
+    return match.group(1) if match else None
+
+
+def stop_stack(why):
+    say("Gluetun's last messages:")
+    for line in run(compose("logs", "--no-color", "--tail", "20", "gluetun")).stdout.splitlines()[-20:]:
+        say(f"  {line}")
+    run(["systemctl", "disable", "--now", "arr.service"])
+    raise Stop(f"{why}\nThe download apps are stopped again, and nothing else was set up.")
+
+
+def start_and_check_vpn(changed):
+    active = run(["systemctl", "is-active", "--quiet", "arr.service"]).returncode == 0
+    if not active:
+        say("Downloading the apps (about 2 GB the first time)...")
+        subprocess.run(compose("pull", "--quiet"), check=False)
+    run(["systemctl", "enable", "arr.service"])
+    action = "restart" if active and changed else None if active else "start"
+    if action:
+        result = run(["systemctl", action, "arr.service"])
+        if result.returncode != 0:
+            stop_stack(f"arr.service didn't {action}: {result.stderr.strip()}")
+    say("Waiting for the VPN...")
+    gluetun = Api("Gluetun", URLS["gluetun"], {"X-API-Key": gluetun_key()})
+
+    def connected():
+        if gluetun.get("/v1/vpn/status", timeout=10).get("status") != "running":
+            return None
+        port = gluetun.get("/v1/portforward", timeout=10).get("port") or 0
+        public = gluetun.get("/v1/publicip/ip", timeout=10)
+        return (port, public) if port and public.get("public_ip") else None
+
+    try:
+        port, public = wait_for("Gluetun", VPN_WAIT, connected)
+    except Stop:
+        stop_stack(f"The VPN didn't connect within {VPN_WAIT // 60} minutes. Check the key and the country, "
+                   "and that the key has NAT-PMP (Port Forwarding) on.")
+    home = home_ip()
+    if home is None:
+        stop_stack("Couldn't look up your home's internet address to compare with the VPN's.")
+    if home == public["public_ip"]:
+        stop_stack("The apps' internet address is your home's, so the VPN isn't in the way.")
+    where = ", ".join(x for x in (public.get("city"), public.get("country")) if x) or "the VPN"
+    say(f"Connected through {where}; port {port} forwarded. Your home address stays hidden.")
+    return gluetun, port
+
+
+def arr_api(app):
+    env = read_env()
+    if app == "prowlarr":
+        return Api("Prowlarr", URLS["prowlarr"] + "/api/v1", {"X-Api-Key": env["PROWLARR_API_KEY"]})
+    a = ARRS[app]
+    return Api(a["name"], URLS[app] + a["api"], {"X-Api-Key": env[f"{app.upper()}_API_KEY"]})
+
+
+def wait_for_apps(apps):
+    for app in apps:
+        api = arr_api(app)
+        wait_for(api.name, APP_WAIT, lambda api=api: api.get("/system/status", timeout=10))
+
+
+class Qbittorrent(Api):
+    def __init__(self):
+        super().__init__("qBittorrent", URLS["qbittorrent"] + "/api/v2")
+
+    def up(self):
+        try:
+            self.get("/app/version", timeout=10)
+        except ApiError as e:
+            return e.code in (401, 403)  # answering, just not signed in
+        return True
+
+    def login(self, user, password):
+        return self.post("/auth/login", form={"username": user, "password": password}) == "Ok."
+
+
+def bazarr_api():
+    key = wait_for("Bazarr", APP_WAIT, bazarr_key)
+    api = Api("Bazarr", URLS["bazarr"] + "/api", {"X-API-KEY": key})
+    wait_for("Bazarr", APP_WAIT, lambda: api.get("/system/settings", timeout=10))
+    return api
+
+
+def login_in_use(qbt, bazarr, apps, user, password):
+    if not qbt.login(user, password):
+        return False
+    for app in apps:
+        host = arr_api(app).get("/config/host")
+        if host.get("authenticationMethod") != "forms" or host.get("username") != user:
+            return False
+    auth = bazarr.get("/system/settings").get("auth", {})
+    return auth.get("type") == "form" and auth.get("username") == user
+
+
+def set_up_login(qbt, bazarr, apps):
+    current = arr_api("sonarr").get("/config/host").get("username") or os.environ.get("SUDO_USER", "")
+    say("One username and password for every download app's web page (Seerr uses your Jellyfin")
+    say("accounts instead).")
+    user = ask("Username", current)
+    password = ask_secret("Password")
+    if login_in_use(qbt, bazarr, apps, user, password):
+        say("That's the login they already use.")
+        return user, password, False
+    for _ in range(3):
+        if len(password) >= 8 and ask_secret("Password again") == password:
+            break
+        say("At least 8 characters, typed the same twice." if len(password) < 8 else "Those didn't match.")
+        password = ask_secret("Password")
+    else:
+        raise Stop("No new password, so the logins are unchanged.")
+
+    # qBittorrent keeps its login in its settings file, so set it there while it's stopped:
+    # that works whatever the old password was.
+    conf = os.path.join(DATA_DIR, "qbittorrent/qBittorrent/qBittorrent.conf")
+    run(compose("stop", "qbittorrent"))
+    stat = os.stat(conf) if os.path.exists(conf) else None
+    write_file(conf, set_qt_ini(conf, "Preferences", {
+        "WebUI\\Username": user, "WebUI\\Password_PBKDF2": qbt_password_hash(password),
+        "WebUI\\LocalHostAuth": "false"}), 0o600, (stat.st_uid, stat.st_gid) if stat else None)
+    run(compose("start", "qbittorrent"))
+    wait_for("qBittorrent", APP_WAIT, qbt.up)
+    if not qbt.login(user, password):
+        raise Stop("qBittorrent didn't accept the new login. Its log: "
+                   f"sudo docker compose -f {ARR_DIR}/docker-compose.yml logs qbittorrent")
+    for app in apps:
+        api = arr_api(app)
+        host = api.get("/config/host")
+        host.update(authenticationMethod="forms", authenticationRequired="enabled",
+                    username=user, password=password, passwordConfirmation=password)
+        api.put(f"/config/host/{host['id']}", host)
+    bazarr.post("/system/settings", form={"settings-auth-type": "form", "settings-auth-username": user,
+                                          "settings-auth-password": password})
+    say(f"Login set on {', '.join(ARRS[a]['name'] if a in ARRS else 'Prowlarr' for a in apps)}, Bazarr and qBittorrent.")
+    return user, password, True
+
+
+def set_up_qbittorrent(qbt, downloads, port):
+    categories = qbt.get("/torrents/categories") or {}
+    for kind in ("shows", "films", "music"):
+        path = os.path.join(downloads, kind)
+        if kind not in categories:
+            qbt.post("/torrents/createCategory", form={"category": kind, "savePath": path})
+        elif categories[kind].get("savePath", "").rstrip("/") != path:
+            qbt.post("/torrents/editCategory", form={"category": kind, "savePath": path})
+    wanted = {
+        "save_path": downloads, "temp_path_enabled": False,
+        # Each category's save path applies only with automatic torrent management.
+        "auto_tmm_enabled": True, "torrent_changed_tmm_enabled": True, "category_changed_tmm_enabled": True,
+        # No seeding: stop each torrent as it finishes, so Sonarr and co. can move it.
+        "max_ratio_enabled": True, "max_ratio": 0, "max_ratio_act": 0, "max_seeding_time_enabled": False,
+        # Gluetun's port command signs in from localhost.
+        "bypass_local_auth": True,
+        "upnp": False, "random_port": False, "listen_port": port, "current_network_interface": "tun0",
+    }
+    prefs = qbt.get("/app/preferences")
+    changes = {k: v for k, v in wanted.items() if prefs.get(k) != v}
+    if changes:
+        qbt.post("/app/setPreferences", form={"json": json.dumps(changes)})
+    say(f"Categories shows, films and music; finished downloads stop at once; listening on port {port}."
+        if changes else "Already set up.")
+
+
+def jellyfin_key(jf):
+    def find():
+        items = (jf.call("GET", "/Auth/Keys") or {}).get("Items") or []
+        return next((k["AccessToken"] for k in items if k.get("AppName") == JELLYFIN_KEY_APP), None)
+    key = find()
+    if key:
+        return key, False
+    jf.call("POST", "/Auth/Keys", query={"app": JELLYFIN_KEY_APP})
+    key = find()
+    if not key:
+        raise Stop("Jellyfin didn't make an API key for the download apps.")
+    return key, True
+
+
+def flac_cutoff(profile):
+    """The id Lidarr's cutoff takes for FLAC: its group's id, or its own."""
+    for item in profile["items"]:
+        if item.get("quality", {}).get("name") == "FLAC":
+            return item["quality"]["id"]
+        if any(sub.get("quality", {}).get("name") == "FLAC" for sub in item.get("items") or []):
+            return item["id"]
+    raise Stop("Lidarr's Any profile has no FLAC. The app may have changed; tell Khione's maintainer.")
+
+
+def lidarr_profile(api, lossless):
+    profiles = api.get("/qualityprofile")
+    if lossless:
+        return next(p["id"] for p in profiles if p["name"] == LOSSLESS)
+    existing = next((p for p in profiles if p["name"] == ANY_UPGRADING), None)
+    if existing:
+        return existing["id"]
+    profile = json.loads(json.dumps(next(p for p in profiles if p["name"] == "Any")))
+    profile.pop("id")
+    profile.update(name=ANY_UPGRADING, upgradeAllowed=True, cutoff=flac_cutoff(profile))
+    return api.post("/qualityprofile", profile)["id"]
+
+
+def ask_lidarr_quality(api, root):
+    profiles = {p["id"]: p["name"] for p in api.get("/qualityprofile")}
+    current = profiles.get(root.get("defaultQualityProfileId")) if root else None
+    say("Music quality for Lidarr:")
+    say("  1. Lossless only (FLAC): fewer releases, waits for lossless")
+    say("  2. Any quality now, upgraded to lossless when it turns up")
+    while True:
+        answer = ask("Which?", "1" if current == LOSSLESS else "2")
+        if answer in ("1", "2"):
+            return answer == "1"
+
+
+def set_up_arr(app, folder, user, password, jf_key, force_secrets):
+    a = ARRS[app]
+    api = arr_api(app)
+    result = ensure_provider(api, "downloadclient", "qBittorrent", "QBittorrent",
+                             {"host": GLUETUN_IP, "port": QBT_PORT, "useSsl": False, "username": user,
+                              "password": password, a["category"]: a["kind"]},
+                             {"enable": True, "removeCompletedDownloads": True, "removeFailedDownloads": True},
+                             force_secrets)
+    say(f"qBittorrent: {result}")
+
+    roots = api.get("/rootfolder")
+    root = next((r for r in roots if r["path"].rstrip("/") == folder.rstrip("/")), None)
+    if app == "lidarr":
+        lossless = ask_lidarr_quality(api, root)
+        profile_id = lidarr_profile(api, lossless)
+        metadata_id = next(p["id"] for p in api.get("/metadataprofile") if p["name"] == "Standard")
+        wanted = {"name": os.path.basename(folder) or "Music", "path": folder, "defaultMetadataProfileId": metadata_id,
+                  "defaultQualityProfileId": profile_id, "defaultMonitorOption": "all",
+                  "defaultNewItemMonitorOption": "all", "defaultTags": []}
+        if root is None:
+            api.post("/rootfolder", wanted)
+            say(f"Library folder {folder}: added")
+        elif any(root.get(k) != v for k, v in wanted.items() if k not in ("name", "path")):
+            api.put(f"/rootfolder/{root['id']}", dict(root, **{k: v for k, v in wanted.items() if k != "name"}))
+            say(f"Library folder {folder}: updated")
+        else:
+            say(f"Library folder {folder}: already set up")
+    elif root is None:
+        api.post("/rootfolder", {"path": folder})
+        say(f"Library folder {folder}: added")
+    else:
+        say(f"Library folder {folder}: already set up")
+
+    naming = api.get("/config/naming")
+    if any(naming.get(k) != v for k, v in a["naming"].items()):
+        api.put(f"/config/naming/{naming['id']}", dict(naming, **a["naming"]))
+        say("File names: tidied, with characters the drive can't store replaced")
+
+    result = ensure_provider(api, "notification", "Jellyfin", "MediaBrowser",
+                             {"host": GATEWAY, "port": JELLYFIN_PORT, "useSsl": False, "apiKey": jf_key,
+                              "notify": False, "updateLibrary": True},
+                             force_secrets=force_secrets, events=library_events)
+    say(f"Tells Jellyfin about new files: {result}")
+
+
+def set_up_prowlarr(apps):
+    api = arr_api("prowlarr")
+    env = read_env()
+    tags = api.get("/tag")
+    tag = next((t for t in tags if t["label"] == "flaresolverr"), None) or api.post("/tag", {"label": "flaresolverr"})
+    result = ensure_provider(api, "indexerProxy", "FlareSolverr", "FlareSolverr",
+                             {"host": FLARESOLVERR, "requestTimeout": 60}, {"tags": [tag["id"]]})
+    say(f"FlareSolverr: {result} (for sites behind Cloudflare: give them the flaresolverr tag)")
+    for app in apps:
+        a = ARRS[app]
+        result = ensure_provider(api, "applications", a["name"], a["name"],
+                                 {"prowlarrUrl": f"http://{GLUETUN_IP}:{PROWLARR_PORT}",
+                                  "baseUrl": f"http://{a['ip']}:{a['port']}", "apiKey": env[f"{app.upper()}_API_KEY"]},
+                                 {"syncLevel": "fullSync"})
+        say(f"{a['name']}: {result}")
+
+
+def set_up_bazarr(bazarr, apps, notes):
+    env = read_env()
+    settings = bazarr.get("/system/settings")
+    form = {}
+
+    def want(section, key, value):
+        current = settings.get(section, {}).get(key)
+        if current != value:
+            form[f"settings-{section}-{key}"] = value
+
+    profiles = bazarr.get("/system/languages/profiles") or []
+    profile_id = profiles[0]["profileId"] if profiles else 1
+    for app, kind in (("sonarr", "serie"), ("radarr", "movie")):
+        if app not in apps:
+            continue
+        a = ARRS[app]
+        want("general", f"use_{app}", True)
+        want(app, "ip", a["ip"])
+        want(app, "port", a["port"])
+        want(app, "base_url", "/")
+        want(app, "ssl", False)
+        want(app, "apikey", env[f"{app.upper()}_API_KEY"])
+        want("general", f"{kind}_default_enabled", True)
+        want("general", f"{kind}_default_profile", profile_id)
+    providers = list(settings.get("general", {}).get("enabled_providers") or [])
+    wanted_providers = providers + [p for p in SUBTITLE_PROVIDERS if p not in providers]
+    if "opensubtitlescom" not in providers:
+        say("Optional: an OpenSubtitles.com account finds many more subtitles (free at opensubtitles.com).")
+        os_user = ask("OpenSubtitles.com username, or Enter to skip")
+        if os_user:
+            want("opensubtitlescom", "username", os_user)
+            form["settings-opensubtitlescom-password"] = ask_secret("OpenSubtitles.com password")
+            wanted_providers.append("opensubtitlescom")
+    if wanted_providers != providers:
+        form["settings-general-enabled_providers"] = wanted_providers
+    if not profiles:
+        form["languages-enabled"] = "en"
+        form["languages-profiles"] = json.dumps([{
+            "profileId": 1, "name": "English", "cutoff": None, "mustContain": [], "mustNotContain": [],
+            "originalFormat": None, "tag": None,
+            "items": [{"id": 1, "language": "en", "audio_exclude": "False", "audio_only_include": "False",
+                       "hi": "False", "forced": "False"}]}])
+    if not form:
+        say("Already set up.")
+        return
+    bazarr.post("/system/settings", form={k: (("true" if v else "false") if isinstance(v, bool) else v)
+                                          for k, v in form.items()})
+    say("English subtitles for new episodes and films" + (" (with OpenSubtitles.com)" if "opensubtitlescom"
+                                                          in wanted_providers else "") + ".")
+    if "opensubtitlescom" not in wanted_providers:
+        notes.append("Bazarr: add an OpenSubtitles.com account in Settings > Providers for more subtitles.")
+
+
+def set_up_seerr(jf_user, jf_password, apps, roots, notes):
+    public = Api("Seerr", URLS["seerr"] + "/api/v1")
+    status = wait_for("Seerr", APP_WAIT, lambda: public.get("/settings/public", timeout=10))
+    key = wait_for("Seerr", APP_WAIT, seerr_key)
+    seerr = Api("Seerr", URLS["seerr"] + "/api/v1", {"X-Api-Key": key})
+    try:
+        signed_in = bool(seerr.get("/settings/jellyfin").get("ip"))
+    except ApiError as e:
+        if e.code not in (401, 403):
+            raise
+        signed_in = False  # no admin yet: the key only works once one exists
+    if not signed_in:
+        public.post("/auth/jellyfin", {"username": jf_user["Name"], "password": jf_password, "hostname": GATEWAY,
+                                       "port": JELLYFIN_PORT, "useSsl": False, "urlBase": "", "serverType": 2})
+        say(f"Signed in with {jf_user['Name']}: that's Seerr's admin now.")
+    libraries = seerr.get("/settings/jellyfin/library") or []
+    if not libraries or not all(lib.get("enabled") for lib in libraries):
+        for lib in seerr.post("/settings/jellyfin/library/sync") or []:
+            if not lib.get("enabled"):
+                seerr.put(f"/settings/jellyfin/library/{lib['id']}", {"enabled": True})
+        say("Jellyfin libraries imported.")
+    env = read_env()
+    for app in ("sonarr", "radarr"):
+        if app not in apps:
+            continue
+        a = ARRS[app]
+        profile = next(p for p in arr_api(app).get("/qualityprofile") if p["name"] == a["profile"])
+        wanted = {"name": a["name"], "hostname": a["ip"], "port": a["port"], "apiKey": env[f"{app.upper()}_API_KEY"],
+                  "useSsl": False, "baseUrl": "", "activeProfileId": profile["id"], "activeProfileName": profile["name"],
+                  "activeDirectory": roots[app], "tags": [], "is4k": False, "isDefault": True,
+                  "externalUrl": ks.guess_address(a["port"]), "syncEnabled": True, "preventSearch": False,
+                  "tagRequests": False, "overrideRule": []}
+        if app == "sonarr":
+            wanted.update(seriesType="standard", animeSeriesType="anime", activeAnimeProfileId=profile["id"],
+                          activeAnimeProfileName=profile["name"], activeAnimeDirectory=roots[app],
+                          enableSeasonFolders=True, monitorNewItems="all")
+        else:
+            wanted["minimumAvailability"] = "released"
+        existing = next((s for s in seerr.get(f"/settings/{app}") or [] if s.get("hostname") == a["ip"]), None)
+        if existing is None:
+            seerr.post(f"/settings/{app}", wanted)
+            say(f"{a['name']}: added")
+        elif any(existing.get(k) != v for k, v in wanted.items()):
+            seerr.put(f"/settings/{app}/{existing['id']}", dict(existing, **wanted))
+            say(f"{a['name']}: updated")
+        else:
+            say(f"{a['name']}: already set up")
+    if not status.get("initialized"):
+        seerr.post("/settings/initialize")
+    if "sonarr" not in apps or "radarr" not in apps:
+        notes.append("Seerr: requests for shows or films need Sonarr or Radarr set up.")
+
+
+def made_by_us(path):
+    """Whether path is one this command changes: /etc/arr, and arr.service's drop-in and enable link."""
+    dropin_dir = os.path.dirname(DROPIN)
+    return (path == ARR_DIR or path.startswith(ARR_DIR + "/") or path == dropin_dir
+            or path.startswith(dropin_dir + "/") or path == WANTS_LINK)
+
+
+def addresses(apps):
+    pages = [("Seerr", 5055, "requests; sign in with Jellyfin")]
+    pages += [(ARRS[a]["name"], ARRS[a]["port"], ARRS[a]["kind"]) for a in ARRS if a in apps]
+    pages += [("Prowlarr", PROWLARR_PORT, "torrent sites"), ("qBittorrent", QBT_PORT, "downloads"),
+              ("Bazarr", 6767, "subtitles")]
+    return [(name, ks.guess_address(port) or f"http://<server>:{port}", what) for name, port, what in pages]
+
+
+def run_steps(jf, notes):
+    info = ks.wait_until_up(jf, 60)
+    if not info.get("StartupWizardCompleted"):
+        raise Stop(f"Finish Jellyfin's setup wizard first: open {ks.guess_address(8096) or 'http://<server-ip>:8096'}"
+                   " in a browser, create your admin account and add your libraries. Then run this again.")
+    heading(1, "Sign in to Jellyfin")
+    me, jf_password = ks.sign_in(jf)
+
+    heading(2, "Folders")
+    roots, downloads, folders_changed = set_up_folders(jf, notes)
+    apps = list(roots)
+
+    heading(3, "ProtonVPN")
+    proton_changed = set_up_proton()
+
+    heading(4, "Start the apps and check the VPN")
+    _, port = start_and_check_vpn(folders_changed or proton_changed)
+
+    heading(5, "One login")
+    qbt = Qbittorrent()
+    wait_for("qBittorrent", APP_WAIT, qbt.up)
+    wait_for_apps(LOGIN_APPS)
+    bazarr = bazarr_api()
+    user, password, login_changed = set_up_login(qbt, bazarr, LOGIN_APPS)
+
+    heading(6, "qBittorrent")
+    set_up_qbittorrent(qbt, downloads, port)
+
+    heading(7, "Sonarr, Radarr and Lidarr")
+    jf_key, key_new = jellyfin_key(jf)
+    for app in apps:
+        say(f"{ARRS[app]['name']}:")
+        set_up_arr(app, roots[app], user, password, jf_key, login_changed or key_new)
+
+    heading(8, "Prowlarr")
+    set_up_prowlarr(apps)
+
+    heading(9, "Bazarr")
+    set_up_bazarr(bazarr, apps, notes)
+
+    heading(10, "Seerr")
+    set_up_seerr(me, jf_password, apps, roots, notes)
+    return apps
+
+
+def set_up():
+    jf = ks.Jellyfin(JELLYFIN, "khione-arr-setup")
+    notes = []
+    try:
+        apps = run_steps(jf, notes)
+    except Stop as e:
+        print(f"\n{e}")
+        return 1
+    except KeyboardInterrupt:
+        print("\n\nStopped. What's done so far is kept; run this again to finish.")
+        return 130
+    except (ApiError, Unreachable) as e:
+        print(f"\n{e}")
+        return 1
+    except urllib.error.HTTPError as e:
+        print(f"\nJellyfin refused {urllib.parse.urlsplit(e.url).path} ({e.code}): "
+              f"{e.read()[:300].decode(errors='replace')}")
+        return 1
+    except urllib.error.URLError as e:
+        print(f"\nCouldn't reach Jellyfin: {e.reason}")
+        return 1
+    except OSError as e:
+        print(f"\nStopped: {e}")
+        return 1
+    finally:
+        jf.sign_out()
+
+    heading(11, "AIDE baseline")
+    ks.accept_aide_baseline("khione-arr-setup", made_by_us, "Set Up Downloads' settings")
+
+    print("\nDone. The download apps' pages, from home or over the VPN:")
+    for name, url, what in addresses(apps):
+        say(f"{name:<12} {url:<26} {what}")
+    print("\nStill to do:")
+    say("1. Add torrent sites in Prowlarr: Indexers > Add Indexer. Give sites behind Cloudflare the")
+    say("   flaresolverr tag. Prowlarr hands them to Sonarr, Radarr and Lidarr by itself.")
+    say("2. Optional: show Sonarr, Radarr and Lidarr what you already have, on their Library Import")
+    say("   pages, so they don't download it again.")
+    for note in notes:
+        say(note)
+    return 0
+
+
+def main():
+    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
+    if os.geteuid() != 0:
+        os.execvp("sudo", ["sudo", sys.argv[0], *sys.argv[1:]])
+    try:
+        return set_up()
+    finally:
+        # Launched from KRunner, the terminal closes when this exits, so pause first.
+        try:
+            input("\nPress Enter to close: ")
+        except (EOFError, KeyboardInterrupt):
+            print()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
