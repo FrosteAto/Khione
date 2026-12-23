@@ -108,7 +108,7 @@ Enough local tooling for hands-on debugging - terminal, file manager, text edito
 
 **Security Hardening**
 
-Server Edition opts into a full hardening pass: a default-deny firewall scoped to LAN where it can be, fail2ban and CrowdSec watching for abuse, file-integrity and audit monitoring, locked-down SSH/PAM/sysctl defaults, a hardened Docker daemon, gated auto-updates that won't apply a security fix silently, and Quad9 DNS filtering for known-malicious domains. See the architecture diagram below for how it all fits together.
+Server Edition opts into a full hardening pass: a default-deny firewall scoped to LAN where it can be, fail2ban and CrowdSec watching for abuse, file-integrity and audit monitoring, locked-down SSH/PAM/sysctl defaults, a hardened Docker daemon, gated auto-updates that won't apply a security fix silently, and Quad9 DNS filtering for known-malicious domains. See the architecture charts below for how it all fits together.
 
 <br>
 
@@ -120,6 +120,10 @@ Server Edition opts into a full hardening pass: a default-deny firewall scoped t
 
 <h3 align="center">Server Architecture Overview</h3>
 
+**Getting in, and what's there**
+
+Everything reaches the server through the same front door. Numbers are ports.
+
 ```mermaid
 %%{init: {"theme": "base", "fontFamily": "Helvetica Neue, Helvetica, Arial, sans-serif", "themeVariables": {
   "fontFamily": "Helvetica Neue, Helvetica, Arial, sans-serif",
@@ -130,89 +134,221 @@ Server Edition opts into a full hardening pass: a default-deny firewall scoped t
   "lineColor": "#8a9a5b",
   "titleColor": "#283618",
   "edgeLabelBackground": "#f5eed8"
-}, "flowchart": {"nodeSpacing": 18, "rankSpacing": 26, "wrappingWidth": 600, "padding": 12, "subGraphTitleMargin": {"top": 6, "bottom": 10}}}}%%
+}, "flowchart": {"nodeSpacing": 16, "rankSpacing": 30, "wrappingWidth": 600, "padding": 10, "subGraphTitleMargin": {"top": 6, "bottom": 10}}}}%%
 flowchart TD
-    DEVICES("<b>Your phone + laptop</b><br/>away from home, encrypted WireGuard tunnel")
-    INTERNET("<b>Internet</b>")
-    ROUTER("<b>Home router</b><br/>192.168.1.0/24 LAN, forwards 51820/udp")
+    AWAY("<b>Away from home</b><br/>your own phones + laptops")
+    ROUTER("<b>Home router</b><br/>forwards only 51820/udp")
+    HOME("<b>At home</b><br/>anything on your network")
 
-    subgraph EDGE["<b>NETWORK EDGE</b>"]
-        UFW("<b>ufw</b> - denies incoming by default<br/>Open to anywhere: 22/tcp (rate-limited), 51820/udp, 1900/udp, 5353/udp<br/>LAN + VPN only: 80, 8096, 7359/udp, 9090, 137-139, 445, 8123, 2283,<br/>8090, 9696, 8989, 7878, 8686, 6767, 5055")
-        WG("<b>WireGuard VPN</b><br/>known devices only, then<br/>same access as the LAN")
-        F2B("<b>fail2ban</b><br/>bans repeat failures<br/>on SSH + Cockpit")
-        CSBOUNCER("<b>CrowdSec</b><br/>blocks known-bad IPs<br/>through nftables")
+    subgraph DOOR["<b>FRONT DOOR</b>"]
+        direction TB
+        WG("<b>WireGuard</b> :51820<br/>known devices only,<br/>then same as home")
+        UFW("<b>ufw</b><br/>closed by default,<br/>home + VPN only")
+        LOCK("<b>Docker lockdown</b><br/>same for containers,<br/>which skip ufw")
+        CROWDSEC("<b>CrowdSec</b><br/>drops known<br/>attackers")
+        F2B("<b>fail2ban</b><br/>bans failed SSH +<br/>Cockpit logins")
     end
 
-    subgraph HOST["<b>HOST HARDENING</b>"]
-        SSHD("<b>sshd</b><br/>no root, 3 tries,<br/>key-only once set up")
+    START("<b>Start page</b> :80<br/>links to every page below, with a live dot showing whether each one answers")
+
+    subgraph MEDIA["<b>WATCH, LISTEN + PHOTOS</b>"]
+        direction TB
+        JELLYFIN("<b>Jellyfin</b> :8096<br/>films, shows and music")
+        IMMICH("<b>Immich</b> :2283<br/>photos + phone backup")
+        IMMICHPARTS("<b>Immich's helpers</b><br/>machine learning, Postgres, Valkey")
+    end
+
+    subgraph DOWNLOADS["<b>DOWNLOADS</b>"]
+        direction TB
+        SEERR("<b>Seerr</b> :5055<br/>requests")
+        SONARR("<b>Sonarr</b> :8989<br/>shows")
+        RADARR("<b>Radarr</b> :7878<br/>films")
+        LIDARR("<b>Lidarr</b> :8686<br/>music")
+        BAZARR("<b>Bazarr</b> :6767<br/>subtitles")
+        PROWLARR("<b>Prowlarr</b> :9696<br/>torrent sites")
+        QBIT("<b>qBittorrent</b> :8090<br/>torrents")
+        FLARE("<b>FlareSolverr</b><br/>Cloudflare checks")
+        GLUETUN("<b>Gluetun</b><br/>ProtonVPN kill switch")
+        SEERR ~~~ PROWLARR
+        SONARR ~~~ QBIT
+        RADARR ~~~ FLARE
+        LIDARR ~~~ GLUETUN
+        BAZARR ~~~ GLUETUN
+    end
+
+    subgraph SMART["<b>SMART HOME</b>"]
+        direction TB
+        HA("<b>Home Assistant</b> :8123<br/>smart home, Zigbee-ready")
+        PANELS("<b>Khione Dashboard</b>, inside it<br/>Weather, Home, Plants, Meals,<br/>Recipes, Security, TODO")
+        COLLECTORS("<b>9 small collectors</b><br/>feed it news, health,<br/>updates and security")
+    end
+
+    subgraph ADMIN["<b>FILES + ADMIN</b>"]
+        direction TB
+        SAMBA("<b>Samba</b> :445<br/>shared folders")
+        NAMES("<b>Avahi + wsdd</b><br/>find it by name")
+        COCKPIT("<b>Cockpit</b> :9090<br/>disks, RAID, shares")
+        SSH("<b>SSH</b> :22<br/>rate-limited")
+    end
+
+    AWAY ==> ROUTER ==> DOOR
+    HOME ==> DOOR
+    DOOR ==> START === MEDIA === DOWNLOADS === SMART === ADMIN
+
+    classDef outside fill:#f5eed8,stroke:#704d2c,color:#704d2c,stroke-width:1px,stroke-dasharray: 4 3;
+    classDef network fill:#d8f0f5,stroke:#40c4db,color:#1c5a66,stroke-width:1.5px;
+    classDef service fill:#e1f0d2,stroke:#8bb862,color:#3c5424,stroke-width:1.5px;
+    class AWAY,ROUTER,HOME outside
+    class WG,UFW,LOCK,CROWDSEC,F2B network
+    class START,JELLYFIN,IMMICH,IMMICHPARTS,SEERR,SONARR,RADARR,LIDARR,BAZARR,PROWLARR,QBIT,FLARE,GLUETUN,HA,PANELS,COLLECTORS,SAMBA,NAMES,COCKPIT,SSH service
+    style DOOR fill:#f1fafc,stroke:#40c4db,color:#1c5a66,rx:10,ry:10
+    style MEDIA fill:#f4faee,stroke:#8bb862,color:#3c5424,rx:10,ry:10
+    style DOWNLOADS fill:#f4faee,stroke:#8bb862,color:#3c5424,rx:10,ry:10
+    style SMART fill:#f4faee,stroke:#8bb862,color:#3c5424,rx:10,ry:10
+    style ADMIN fill:#f4faee,stroke:#8bb862,color:#3c5424,rx:10,ry:10
+```
+
+**From asking for something to watching it**
+
+```mermaid
+%%{init: {"theme": "base", "fontFamily": "Helvetica Neue, Helvetica, Arial, sans-serif", "themeVariables": {
+  "fontFamily": "Helvetica Neue, Helvetica, Arial, sans-serif",
+  "fontSize": "14px",
+  "primaryColor": "#f5eed8",
+  "primaryTextColor": "#283618",
+  "primaryBorderColor": "#8bb862",
+  "lineColor": "#8a9a5b",
+  "titleColor": "#283618",
+  "edgeLabelBackground": "#f5eed8"
+}, "flowchart": {"nodeSpacing": 16, "rankSpacing": 30, "wrappingWidth": 600, "padding": 10, "subGraphTitleMargin": {"top": 6, "bottom": 10}}}}%%
+flowchart TD
+    subgraph ASK["<b>1. ASK FOR IT</b>"]
+        direction TB
+        SEERR("<b>Seerr</b><br/>anyone with a Jellyfin login<br/>asks for a show or film")
+        YOU("<b>You</b><br/>add a show, film or artist<br/>in the app itself")
+    end
+
+    subgraph FIND["<b>2. LOOK OUT FOR IT</b>"]
+        direction TB
+        SONARR("<b>Sonarr</b><br/>shows")
+        RADARR("<b>Radarr</b><br/>films")
+        LIDARR("<b>Lidarr</b><br/>music")
+    end
+
+    subgraph FETCH["<b>3. FETCH IT, BEHIND GLUETUN'S KILL SWITCH</b>"]
+        direction TB
+        PROWLARR("<b>Prowlarr</b><br/>searches torrent sites")
+        FLARE("<b>FlareSolverr</b><br/>handles Cloudflare checks")
+        QBIT("<b>qBittorrent</b><br/>downloads, then stops sharing")
+    end
+
+    subgraph FILE["<b>4. FILE IT, ON THE MEDIA DRIVE</b>"]
+        direction TB
+        MOVE("<b>Sonarr, Radarr, Lidarr</b><br/>rename it and move it<br/>into your library")
+        BAZARR("<b>Bazarr</b><br/>adds English subtitles")
+    end
+
+    JELLYFIN("<b>5. WATCH IT IN JELLYFIN</b><br/>on a TV, phone or laptop, at home or over the VPN")
+    PROTON("<b>ProtonVPN</b><br/>the only way out: if it drops,<br/>these three have no internet")
+    SITES("<b>Torrent sites + peers</b><br/>never see your home address")
+    TRACK("<b>Trakt + MyAnimeList</b><br/>note what you watched, if you link them")
+
+    ASK ==> FIND ==> FETCH ==> FILE ==> JELLYFIN
+    FETCH <--> PROTON <--> SITES
+    JELLYFIN -.-> TRACK
+
+    classDef outside fill:#f5eed8,stroke:#704d2c,color:#704d2c,stroke-width:1px,stroke-dasharray: 4 3;
+    classDef network fill:#d8f0f5,stroke:#40c4db,color:#1c5a66,stroke-width:1.5px;
+    classDef service fill:#e1f0d2,stroke:#8bb862,color:#3c5424,stroke-width:1.5px;
+    class YOU,PROTON,SITES,TRACK outside
+    class PROWLARR,FLARE,QBIT network
+    class SEERR,SONARR,RADARR,LIDARR,MOVE,BAZARR,JELLYFIN service
+    style FETCH fill:#f1fafc,stroke:#40c4db,color:#1c5a66,rx:10,ry:10
+    style ASK fill:#f4faee,stroke:#8bb862,color:#3c5424,rx:10,ry:10
+    style FIND fill:#f4faee,stroke:#8bb862,color:#3c5424,rx:10,ry:10
+    style FILE fill:#f4faee,stroke:#8bb862,color:#3c5424,rx:10,ry:10
+```
+
+**Keeping it safe, current and backed up**
+
+```mermaid
+%%{init: {"theme": "base", "fontFamily": "Helvetica Neue, Helvetica, Arial, sans-serif", "themeVariables": {
+  "fontFamily": "Helvetica Neue, Helvetica, Arial, sans-serif",
+  "fontSize": "14px",
+  "primaryColor": "#f5eed8",
+  "primaryTextColor": "#283618",
+  "primaryBorderColor": "#8bb862",
+  "lineColor": "#8a9a5b",
+  "titleColor": "#283618",
+  "edgeLabelBackground": "#f5eed8"
+}, "flowchart": {"nodeSpacing": 16, "rankSpacing": 30, "wrappingWidth": 600, "padding": 10, "subGraphTitleMargin": {"top": 6, "bottom": 10}}}}%%
+flowchart TD
+    subgraph LOCKED["<b>LOCKED DOWN</b>"]
+        direction TB
+        SSHD("<b>sshd</b><br/>no root, 3 tries,<br/>keys once set up")
         PAM("<b>pam_faillock</b><br/>5 failed logins =<br/>15 min lockout")
-        SYSCTL("<b>sysctl</b><br/>kptr_restrict, rp_filter,<br/>ptrace_scope...")
-        DOCKERD("<b>Docker daemon</b><br/>no-new-privileges,<br/>icc off, log limits")
+        SYSCTL("<b>sysctl</b><br/>kernel<br/>hardening")
+        DOCKERD("<b>Docker daemon</b><br/>no new privileges,<br/>log limits")
+        SANDBOX("<b>Jellyfin sandbox</b><br/>writes only to<br/>its own folders")
     end
 
-    subgraph SERVICES["<b>SERVICES</b>"]
-        START("<b>Start page</b> :80<br/>links to everything,<br/>live status dots")
-        HA("<b>Home Assistant</b> :8123<br/>Docker + Zigbee dongle")
-        IMMICH("<b>Immich</b> :2283<br/>Docker, own firewall rule")
-        JELLYFIN("<b>Jellyfin</b> :8096<br/>sandboxed by systemd")
-        DASH("<b>Khione Dashboard</b><br/>7 HA panels + live status")
-        COCKPIT("<b>Cockpit</b> :9090<br/>admin web UI")
-        SAMBA("<b>Samba + wsdd</b> :445<br/>file sharing")
-        DOWNLOADS("<b>Downloads</b><br/>Sonarr, Radarr, Lidarr, Bazarr,<br/>Seerr :5055, in Docker")
-        KILLSWITCH("<b>Gluetun kill switch</b><br/>qBittorrent + Prowlarr reach the<br/>internet only through ProtonVPN")
-        %% invisible links, only there to keep two tidy rows
-        HA ~~~ DASH
-        IMMICH ~~~ COCKPIT
-        JELLYFIN ~~~ SAMBA
-        DOWNLOADS ~~~ KILLSWITCH
-        DASH ~~~ START
+    subgraph WATCHED["<b>WATCHED</b>"]
+        direction TB
+        AIDE("<b>AIDE</b><br/>changed system<br/>files, daily")
+        AUDITD("<b>auditd</b><br/>programs in temp folders,<br/>Jellyfin plugins")
+        ARCHAUDIT("<b>arch-audit</b><br/>known security<br/>holes, daily")
+        NETWATCH("<b>khione-netwatch</b><br/>odd outgoing<br/>connections")
+        NETNOISE("<b>khione-netnoise</b><br/>blocked attempts<br/>to get in")
+        HEALTH("<b>Disks + temps</b><br/>space, SMART<br/>health, heat")
+        APPS("<b>khione-downloads</b><br/>the download apps<br/>and their VPN")
+        BANS("<b>khione-security</b><br/>are the guards up,<br/>and who's banned")
+        AIDE ~~~ NETNOISE
+        AUDITD ~~~ HEALTH
+        ARCHAUDIT ~~~ APPS
+        NETWATCH ~~~ BANS
     end
 
-    subgraph WATCH["<b>MONITORING</b>"]
-        AIDE("<b>AIDE</b><br/>daily check for<br/>changed files")
-        AUDITD("<b>auditd</b><br/>watches Jellyfin plugins<br/>+ temp dirs")
-        NETWATCH("<b>khione-netwatch</b><br/>flags odd outbound<br/>connections")
-        ARCHAUDIT("<b>arch-audit</b><br/>flags Critical +<br/>High CVEs")
-    end
+    DASH("<b>Khione Dashboard</b><br/>Home and Security pages, with buttons to update,<br/>accept file changes or shut down in an emergency")
 
-    subgraph UPKEEP["<b>PATCHING + BACKUPS</b>"]
-        PACTIMER("<b>pacman -Syu + informant</b><br/>daily, held back until<br/>Arch News is read")
-        AURCHECK("<b>CrowdSec AUR check</b><br/>notifies only, never<br/>updates by itself")
-        CONTAINERS("<b>Nightly container updates</b><br/>Immich + the download apps,<br/>results on the dashboard")
-        BACKUP("<b>restic</b><br/>daily off-site backup of<br/>/etc, HA, Immich, Jellyfin,<br/>download apps, Samba")
+    subgraph UPKEEP["<b>KEPT CURRENT + BACKED UP</b>"]
+        direction TB
+        PACMAN("<b>System updates</b><br/>daily, held until<br/>Arch News is read")
+        CONTAINERS("<b>Container updates</b><br/>nightly: Immich +<br/>download apps")
+        AUR("<b>CrowdSec updates</b><br/>checked daily,<br/>applied by you")
+        DDNS("<b>khione-ddns</b><br/>home address,<br/>every 5 minutes")
+        ARRSITES("<b>khione-arr-sites</b><br/>re-adds torrent sites<br/>the apps refused")
+        RESTIC("<b>restic</b><br/>daily: /etc, Home Assistant, Immich, Jellyfin,<br/>download apps' settings, shared folders")
+        ETCKEEPER("<b>etckeeper</b><br/>a history of every<br/>change to /etc")
+        PACMAN & CONTAINERS ~~~ RESTIC
+        AUR ~~~ ETCKEEPER
+        DDNS ~~~ ARRSITES
     end
 
     subgraph OUT["<b>OUTSIDE SERVICES</b>"]
-        DUCKDNS("<b>DuckDNS</b><br/>tracks the home IP<br/>for the VPN")
-        QUAD9("<b>Quad9 DNS</b> 9.9.9.9<br/>blocks malicious<br/>domains")
-        CS_CLOUD("<b>CrowdSec API</b><br/>shared blocklist,<br/>pull-only")
-        RSYNCNET("<b>rsync.net</b><br/>encrypted backup<br/>storage")
-        PROTON("<b>ProtonVPN</b><br/>WireGuard, P2P servers,<br/>port forwarding")
+        direction TB
+        RSYNCNET("<b>rsync.net</b><br/>holds the encrypted<br/>backups")
+        DUCKDNS("<b>DuckDNS</b><br/>the VPN's name, so<br/>devices find home")
+        QUAD9("<b>Quad9 DNS</b><br/>blocks malicious<br/>domains")
+        CSAPI("<b>CrowdSec API</b><br/>shared blocklist,<br/>pull-only")
     end
 
-    DEVICES ==> INTERNET ==> ROUTER ==> EDGE
-    UFW ==> WG
-    UFW --> F2B
-    UFW --> CSBOUNCER
-    EDGE --> HOST --> SERVICES --> WATCH --> UPKEEP -.-> OUT
+    LOCKED -- "if something still gets through" --> WATCHED
+    WATCHED -- "every result goes to" --> DASH
+    DASH <-- "buttons + results" --> UPKEEP
+    UPKEEP -- "with help from" --> OUT
 
-    %% Khione palette, reusing the real dashboard's own category colours
-    %% (network=blue, security/hardening=purple, services=green, patching=yellow)
-    classDef external fill:#f5eed8,stroke:#704d2c,color:#704d2c,stroke-width:1px,stroke-dasharray: 4 3;
-    classDef edgeNode fill:#d8f0f5,stroke:#40c4db,color:#1c5a66,stroke-width:1.5px;
-    classDef hostNode fill:#e6defa,stroke:#5d4799,color:#3d2e63,stroke-width:1.5px;
-    classDef servicesNode fill:#e1f0d2,stroke:#8bb862,color:#3c5424,stroke-width:1.5px;
-    classDef watchNode fill:#f6e6b8,stroke:#c9a23d,color:#6b5420,stroke-width:1.5px;
-    class DEVICES,INTERNET,ROUTER,DUCKDNS,QUAD9,CS_CLOUD,RSYNCNET,PROTON external
-    class UFW,WG,F2B,CSBOUNCER edgeNode
-    class SSHD,PAM,SYSCTL,DOCKERD hostNode
-    class JELLYFIN,HA,IMMICH,SAMBA,COCKPIT,DASH,DOWNLOADS,KILLSWITCH,START servicesNode
-    class AIDE,AUDITD,NETWATCH,ARCHAUDIT,PACTIMER,AURCHECK,CONTAINERS,BACKUP watchNode
-
-    style EDGE fill:#f1fafc,stroke:#40c4db,color:#1c5a66,rx:10,ry:10
-    style HOST fill:#f6f3fd,stroke:#5d4799,color:#3d2e63,rx:10,ry:10
-    style SERVICES fill:#f4faee,stroke:#8bb862,color:#3c5424,rx:10,ry:10
-    style WATCH fill:#fdf8e8,stroke:#c9a23d,color:#6b5420,rx:10,ry:10
+    classDef locked fill:#e6defa,stroke:#5d4799,color:#3d2e63,stroke-width:1.5px;
+    classDef network fill:#d8f0f5,stroke:#40c4db,color:#1c5a66,stroke-width:1.5px;
+    classDef service fill:#e1f0d2,stroke:#8bb862,color:#3c5424,stroke-width:1.5px;
+    classDef upkeep fill:#f6e6b8,stroke:#c9a23d,color:#6b5420,stroke-width:1.5px;
+    classDef outside fill:#f5eed8,stroke:#704d2c,color:#704d2c,stroke-width:1px,stroke-dasharray: 4 3;
+    class SSHD,PAM,SYSCTL,DOCKERD,SANDBOX locked
+    class AIDE,AUDITD,ARCHAUDIT,NETWATCH,NETNOISE,HEALTH,APPS,BANS network
+    class DASH service
+    class PACMAN,AUR,CONTAINERS,ARRSITES,DDNS,RESTIC,ETCKEEPER upkeep
+    class RSYNCNET,DUCKDNS,QUAD9,CSAPI outside
+    style LOCKED fill:#f6f3fd,stroke:#5d4799,color:#3d2e63,rx:10,ry:10
+    style WATCHED fill:#f1fafc,stroke:#40c4db,color:#1c5a66,rx:10,ry:10
     style UPKEEP fill:#fdf8e8,stroke:#c9a23d,color:#6b5420,rx:10,ry:10
     style OUT fill:#fefae0,stroke:#704d2c,color:#704d2c,rx:10,ry:10
 ```
