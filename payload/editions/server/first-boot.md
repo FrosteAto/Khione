@@ -125,6 +125,8 @@ Then:
 1. **Add torrent sites in Prowlarr:** Indexers → Add Indexer. Public sites need no account. Give a site behind Cloudflare the `flaresolverr` tag. Prowlarr hands the sites to Sonarr, Radarr and Lidarr by itself.
 2. **Optional: show Sonarr and Radarr what you already have,** so they don't download it again: Series → Library Import in Sonarr, and Movies → Library Import in Radarr. Lidarr adds the artists in your music folder by itself, which can take a few hours on a big library. It watches only the albums you already have, plus new releases from those artists.
 
+If Sonarr, Radarr or Lidarr can't find something, search for it in Prowlarr yourself (Search in its menu) and press the download button on a result. It goes to qBittorrent, and the right app imports it, or asks you what it is under Activity → Queue.
+
 The pages, from home or over the VPN (`10.73.0.1`):
 
 | App | Address | For |

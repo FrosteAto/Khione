@@ -67,15 +67,16 @@ QBT_PORT = 8090
 PROWLARR_PORT = 9696
 FLARESOLVERR = "http://localhost:8191/"
 
-# Sonarr, Radarr and Lidarr: what differs between them.
+# Sonarr, Radarr and Lidarr: what differs between them. "newznab" is the number torrent
+# searches use for shows, films or music.
 ARRS = {
-    "sonarr": {"name": "Sonarr", "api": "/api/v3", "ip": "172.31.73.3", "port": 8989, "kind": "shows",
+    "sonarr": {"name": "Sonarr", "api": "/api/v3", "ip": "172.31.73.3", "port": 8989, "kind": "shows", "newznab": 5000,
                "library": "tvshows", "category": "tvCategory", "profile": "HD-1080p",
                "naming": {"renameEpisodes": True, "replaceIllegalCharacters": True, "colonReplacementFormat": 4}},
-    "radarr": {"name": "Radarr", "api": "/api/v3", "ip": "172.31.73.4", "port": 7878, "kind": "films",
+    "radarr": {"name": "Radarr", "api": "/api/v3", "ip": "172.31.73.4", "port": 7878, "kind": "films", "newznab": 2000,
                "library": "movies", "category": "movieCategory", "profile": "HD-1080p",
                "naming": {"renameMovies": True, "replaceIllegalCharacters": True, "colonReplacementFormat": "smart"}},
-    "lidarr": {"name": "Lidarr", "api": "/api/v1", "ip": "172.31.73.5", "port": 8686, "kind": "music",
+    "lidarr": {"name": "Lidarr", "api": "/api/v1", "ip": "172.31.73.5", "port": 8686, "kind": "music", "newznab": 3000,
                "library": "music", "category": "musicCategory", "profile": None,
                "naming": {"renameTracks": True, "replaceIllegalCharacters": True, "colonReplacementFormat": 4}},
 }
@@ -792,6 +793,13 @@ def set_up_prowlarr(apps):
     result = ensure_provider(api, "indexerProxy", "FlareSolverr", "FlareSolverr",
                              {"host": FLARESOLVERR, "requestTimeout": 60}, {"tags": [tag["id"]]})
     say(f"FlareSolverr: {result} (for sites behind Cloudflare: give them the flaresolverr tag)")
+    # For what you search for in Prowlarr itself. It shares qBittorrent's network, and
+    # qBittorrent skips its login for localhost, so this needs no password. Each kind goes in
+    # the category its app watches, so the app imports it.
+    result = ensure_provider(api, "downloadclient", "qBittorrent", "QBittorrent", {"host": "127.0.0.1", "port": QBT_PORT},
+                             {"enable": True, "categories": [{"clientCategory": ARRS[app]["kind"], "categories": [ARRS[app]["newznab"]]}
+                                                             for app in apps]})
+    say(f"qBittorrent: {result} (for what you search for in Prowlarr itself)")
     for app in apps:
         a = ARRS[app]
         result = ensure_provider(api, "applications", a["name"], a["name"],

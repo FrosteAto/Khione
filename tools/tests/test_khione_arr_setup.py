@@ -303,6 +303,10 @@ class FakeArr(Fake):
             self.schema["indexerProxy"] = [provider("FlareSolverr", [field("host", "http://localhost:8191/"),
                                                                      field("requestTimeout", 60)]),
                                            provider("Http", [field("host"), field("port", 8080)])]
+            self.schema["downloadclient"] = [
+                provider("QBittorrent", [field("host", "localhost"), field("port", 8080), field("username"),
+                                         field("password", "", "password"), field("category", "prowlarr")],
+                         enable=True, protocol="torrent", priority=1, categories=[], supportsCategories=True)]
         else:
             self.schema["downloadclient"] = [
                 provider("QBittorrent", QBT_FIELDS + [field(category, f"{app}-default")], enable=True,
@@ -807,6 +811,16 @@ class FirstRun(unittest.TestCase):
             self.assertEqual(values(item)["baseUrl"], f"http://{address}")
             self.assertEqual(values(item)["apiKey"], KEYS[app.lower()])
 
+    def test_prowlarrs_own_searches_go_to_qbittorrent(self):
+        client = self.s.arrs["prowlarr"].provider("downloadclient", "qBittorrent")
+        self.assertEqual((values(client)["host"], values(client)["port"], client["enable"]), ("127.0.0.1", 8090, True))
+        # qBittorrent skips its login for localhost, so there's no password here to go stale.
+        self.assertFalse(values(client)["username"] or values(client)["password"])
+        # In the category each app watches, so it picks up what's downloaded.
+        self.assertEqual(client["categories"], [{"clientCategory": "shows", "categories": [5000]},
+                                                {"clientCategory": "films", "categories": [2000]},
+                                                {"clientCategory": "music", "categories": [3000]}])
+
     def test_bazarr_english_subtitles_from_sonarr_and_radarr(self):
         b = self.s.bazarr.settings
         self.assertTrue(b["general"]["use_sonarr"] and b["general"]["use_radarr"])
@@ -925,6 +939,8 @@ class Answers(unittest.TestCase):
         self.assertEqual(s.arrs["lidarr"].host["authenticationMethod"], "forms")
         self.assertIsNone(s.arrs["prowlarr"].provider("applications", "Lidarr"))
         self.assertIsNotNone(s.arrs["prowlarr"].provider("applications", "Sonarr"))
+        self.assertEqual([c["clientCategory"] for c in s.arrs["prowlarr"].provider("downloadclient", "qBittorrent")["categories"]],
+                         ["shows", "films"])
 
     def test_short_or_mismatched_passwords_are_asked_again(self):
         s = Stack(self)
