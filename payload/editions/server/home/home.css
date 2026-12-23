@@ -1,0 +1,227 @@
+/* The Server's start page. Exact Catppuccin Mocha, as the rest of Khione uses it: mauve
+   accent, crust chrome, mantle panels, base content, surface0 and up for lines. */
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/JetBrainsMono-Regular.subset.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 700 800;
+  font-display: swap;
+  src: url("fonts/JetBrainsMono-Bold.subset.woff2") format("woff2");
+}
+
+:root {
+  color-scheme: dark;
+  --crust: #11111b;
+  --mantle: #181825;
+  --base: #1e1e2e;
+  --surface0: #313244;
+  --surface1: #45475a;
+  --overlay0: #6c7086;
+  --overlay1: #7f849c;
+  --subtext0: #a6adc8;
+  --text: #cdd6f4;
+  --mauve: #cba6f7;
+  --lavender: #b4befe;
+  --green: #a6e3a1;
+  --red: #f38ba8;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  background: var(--base);
+  color: var(--text);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+}
+
+header {
+  background: var(--crust);
+  border-bottom: 1px solid var(--surface0);
+}
+header .in {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: 90rem;
+  margin: 0 auto;
+  padding: 14px 24px;
+}
+header img { display: block; }
+h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -.5px;
+}
+.host {
+  margin-left: auto;
+  color: var(--overlay1);
+  font-size: 13px;
+}
+
+main {
+  max-width: 90rem;
+  margin: 0 auto;
+  padding: 28px 24px 36px;
+}
+.win {
+  overflow: hidden;
+  background: var(--mantle);
+  border: 1px solid var(--surface0);
+  border-radius: 8px;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 16px;
+  background: var(--crust);
+  border-bottom: 1px solid var(--surface0);
+  color: var(--overlay1);
+  font-size: 12px;
+}
+.where { flex: 1; }
+.btns {
+  color: var(--overlay0);
+  letter-spacing: 8px;
+}
+.body { padding: 20px 24px 26px; }
+.prompt {
+  margin: 0 0 6px;
+  color: var(--overlay1);
+  font-size: 12px;
+}
+.ps { color: var(--mauve); }
+
+.groups {
+  columns: 24rem;
+  column-gap: 40px;
+}
+.group {
+  break-inside: avoid;
+  margin-bottom: 10px;
+  padding-top: 14px;
+}
+h2 {
+  margin: 0 0 10px;
+  padding-bottom: 6px;
+  border-bottom: 2px solid var(--surface0);
+  font-size: 20px;
+  font-weight: 800;
+}
+.hash {
+  margin-right: 10px;
+  color: var(--mauve);
+}
+.unset {
+  margin: 0;
+  padding: 5px 0;
+  color: var(--subtext0);
+  font-size: 15px;
+}
+.unset strong { color: var(--text); }
+
+.row {
+  display: grid;
+  grid-template-columns: 12px 9.5rem 1fr auto;
+  gap: 12px;
+  align-items: baseline;
+  padding: 5px 0;
+  font-size: 15px;
+}
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--overlay0);
+  transform: translateY(-1px);
+}
+.dot.up { background: var(--green); }
+.dot.down { background: var(--red); }
+.dot.none { background: transparent; }
+.name {
+  color: var(--mauve);
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-color: rgba(203, 166, 247, .35);
+  text-underline-offset: 3px;
+}
+.name:hover, .name:focus-visible { color: var(--lavender); }
+.name.plain {
+  color: var(--text);
+  text-decoration: none;
+}
+.desc {
+  color: var(--subtext0);
+  overflow-wrap: anywhere;
+}
+.port {
+  color: var(--overlay0);
+  font-size: 12px;
+}
+code {
+  padding: 0 4px;
+  background: var(--surface0);
+  border-radius: 3px;
+  color: var(--text);
+  font: inherit;
+  white-space: nowrap;
+}
+.copy {
+  margin-left: 6px;
+  padding: 1px 6px;
+  background: none;
+  border: 1px solid var(--surface1);
+  border-radius: 4px;
+  color: var(--subtext0);
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+}
+.copy:hover { color: var(--text); }
+a:focus-visible, .copy:focus-visible {
+  outline: 2px solid var(--mauve);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+footer {
+  max-width: 90rem;
+  margin: 0 auto;
+  padding: 0 24px 18px;
+  color: var(--overlay0);
+  font-size: 12px;
+}
+
+/* Phones: one column, with descriptions under the names. */
+@media (max-width: 40rem) {
+  header .in { padding: 12px 16px; }
+  h1 { font-size: 19px; }
+  .host { display: none; }
+  main { padding: 16px 12px 20px; }
+  .body { padding: 12px 14px 16px; }
+  .groups { columns: auto; }
+  h2 { font-size: 17px; }
+  .row { grid-template-columns: 12px 1fr auto; font-size: 14px; }
+  .row .port { grid-column: 3; grid-row: 1; }
+  .row .desc {
+    grid-column: 2 / 4;
+    grid-row: 2;
+    margin-top: -8px;
+    font-size: 12.5px;
+  }
+}
+
+/* Off screen, only there for a moment while copying. */
+.copybox {
+  position: fixed;
+  top: 0;
+  left: -100vw;
+}

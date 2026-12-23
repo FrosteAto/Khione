@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<!-- The Server's start page, served on port 80 by khione-home.service and installed by
+     configure_landing_page in payload/common/lib/common.sh, which fills in @USER@ and
+     @HOSTNAME@.
+
+     To add a service, add a row: khione-home-status checks whatever rows it finds here.
+     data-scheme is http, https or tcp; a row with no data-port isn't checked. -->
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Khione Server</title>
+<link rel="icon" type="image/png" href="server-badge.png">
+<link rel="stylesheet" href="home.css">
+<script src="home.js" defer></script>
+</head>
+<body data-host="@HOSTNAME@.local">
+<header>
+  <div class="in">
+    <img src="server-badge.png" alt="" width="44" height="44">
+    <h1>Khione Server</h1>
+    <span class="host">@HOSTNAME@.local</span>
+  </div>
+</header>
+<main>
+  <div class="win">
+    <div class="bar"><span class="where">@USER@@@HOSTNAME@: ~</span><span class="btns" aria-hidden="true">– ▫ ×</span></div>
+    <div class="body">
+      <p class="prompt"><span class="ps">$</span> ls services/<span id="status" role="status"></span></p>
+      <div class="groups">
+        <section class="group">
+          <h2><span class="hash">#</span>Watch &amp; listen</h2>
+          <div class="row" data-id="jellyfin" data-port="8096" data-scheme="http">
+            <span class="dot"></span>
+            <a class="name" href="http://@HOSTNAME@.local:8096/">Jellyfin</a>
+            <span class="desc">Films, shows and music</span>
+            <span class="port">:8096</span>
+          </div>
+        </section>
+        <section class="group">
+          <h2><span class="hash">#</span>Photos</h2>
+          <div class="row" data-id="immich" data-port="2283" data-scheme="http">
+            <span class="dot"></span>
+            <a class="name" href="http://@HOSTNAME@.local:2283/">Immich</a>
+            <span class="desc">Photo library and phone backup</span>
+            <span class="port">:2283</span>
+          </div>
+        </section>
+        <section class="group">
+          <h2><span class="hash">#</span>Home</h2>
+          <div class="row" data-id="homeassistant" data-port="8123" data-scheme="http">
+            <span class="dot"></span>
+            <a class="name" href="http://@HOSTNAME@.local:8123/">Home Assistant</a>
+            <span class="desc">Smart home and the Server dashboard</span>
+            <span class="port">:8123</span>
+          </div>
+        </section>
+        <section class="group" data-group="downloads">
+          <h2><span class="hash">#</span>Downloads</h2>
+          <p class="unset" hidden>Not set up yet: run <strong>Set Up Downloads</strong> from the Server's app menu.</p>
+          <div class="row" data-id="seerr" data-port="5055" data-scheme="http">
+            <span class="dot"></span>
+            <a class="name" href="http://@HOSTNAME@.local:5055/">Seerr</a>
+            <span class="desc">Ask for something new to watch</span>
+            <span class="port">:5055</span>
+          </div>
+          <div class="row" data-id="sonarr" data-port="8989" data-scheme="http">
+            <span class="dot"></span>
+            <a class="name" href="http://@HOSTNAME@.local:8989/">Sonarr</a>
+            <span class="desc">Shows</span>
+            <span class="port">:8989</span>
+          </div>
+          <div class="row" data-id="radarr" data-port="7878" data-scheme="http">
+            <span class="dot"></span>
+            <a class="name" href="http://@HOSTNAME@.local:7878/">Radarr</a>
+            <span class="desc">Films</span>
+            <span class="port">:7878</span>
+          </div>
+          <div class="row" data-id="lidarr" data-port="8686" data-scheme="http">
+            <span class="dot"></span>
+            <a class="name" href="http://@HOSTNAME@.local:8686/">Lidarr</a>
+            <span class="desc">Music</span>
+            <span class="port">:8686</span>
+          </div>
+          <div class="row" data-id="prowlarr" data-port="9696" data-scheme="http">
+            <span class="dot"></span>
+            <a class="name" href="http://@HOSTNAME@.local:9696/">Prowlarr</a>
+            <span class="desc">Indexers</span>
+            <span class="port">:9696</span>
+          </div>
+          <div class="row" data-id="bazarr" data-port="6767" data-scheme="http">
+            <span class="dot"></span>
+            <a class="name" href="http://@HOSTNAME@.local:6767/">Bazarr</a>
+            <span class="desc">Subtitles</span>
+            <span class="port">:6767</span>
+          </div>
+          <div class="row" data-id="qbittorrent" data-port="8090" data-scheme="http">
+            <span class="dot"></span>
+            <a class="name" href="http://@HOSTNAME@.local:8090/">qBittorrent</a>
+            <span class="desc">Torrents, behind the VPN</span>
+            <span class="port">:8090</span>
+          </div>
+        </section>
+        <section class="group">
+          <h2><span class="hash">#</span>Server</h2>
+          <div class="row" data-id="cockpit" data-port="9090" data-scheme="https">
+            <span class="dot"></span>
+            <a class="name" href="https://@HOSTNAME@.local:9090/">Cockpit</a>
+            <span class="desc">System admin, disks and file sharing</span>
+            <span class="port">:9090</span>
+          </div>
+          <div class="row" data-id="files" data-port="445" data-scheme="tcp">
+            <span class="dot"></span>
+            <a class="name" href="smb://@HOSTNAME@.local/">File share</a>
+            <span class="desc"><span id="share">smb://@HOSTNAME@.local</span> <button type="button" class="copy" data-copy="share">copy</button></span>
+            <span class="port"></span>
+          </div>
+          <div class="row">
+            <span class="dot none"></span>
+            <span class="name plain">VPN</span>
+            <span class="desc">Add a phone or laptop: <code>khione-vpn-add-device</code></span>
+            <span class="port"></span>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+</main>
+<footer>Khione · status refreshes every minute</footer>
+</body>
+</html>

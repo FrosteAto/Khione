@@ -11,6 +11,7 @@ OFFICIAL_PACKAGES=(
   python python-markdown python-pip python-pipx
   openssh
   avahi nss-mdns
+  darkhttpd  # serves the start page (khione-home.service)
   noto-fonts noto-fonts-cjk noto-fonts-emoji ttf-dejavu ttf-jetbrains-mono
   samba cockpit smartmontools
   pacman-contrib
@@ -55,6 +56,8 @@ SERVICES_ENABLE=(
   khione-patching.timer khione-patching.service
   khione-netnoise.timer khione-netnoise.service
   khione-downloads.timer khione-downloads.service
+  khione-home.service   # the start page, on port 80
+  khione-home-status.timer khione-home-status.service
   khione-action-update-official.path
   khione-action-update-aur.path
   khione-action-aide-accept.path
@@ -82,6 +85,7 @@ FIREWALL_RULES=( 22/tcp 1900/udp 5353/udp 51820/udp )
 # incident happened, and none of these services has a reason to be
 # internet-facing. From outside the house, reach them through WireGuard.
 FIREWALL_RULES_LAN=(
+  80/tcp          # Khione start page
   8096/tcp        # Jellyfin web UI + API
   7359/udp        # Jellyfin client auto-discovery
   9090/tcp        # Cockpit web UI
@@ -129,6 +133,8 @@ IMMICH_DIR_REL="editions/server/immich"
 # Gluetun (the ProtonVPN kill switch). See configure_arr() in common.sh.
 ARR_DIR_REL="editions/server/arr"
 JELLYFIN_THEME_DIR_REL="editions/server/jellyfin-theme"
+# The start page on port 80. Also uses the Jellyfin theme's fonts.
+LANDING_PAGE_DIR_REL="editions/server/home"
 JELLYFIN_PLUGINS_TOOL_REL="editions/server/jellyfin-plugins/khione-jellyfin-plugins"
 # Shared by the setup commands above and below (prompts, Jellyfin sign-in, AIDE).
 SETUP_LIB_REL="editions/server/lib/khione_setup.py"

@@ -1,0 +1,107 @@
+#!/usr/bin/python3 -I
+"""Checks which of the Server's services answer, for the start page's dots.
+
+khione-home-status.timer runs this every minute. The list of services is the start page
+itself: every row with a data-id and a data-port. Each is asked over loopback, and the result
+goes to /run/khione-home/status.json, which khione-home.service shows as status/status.json.
+Anybody on the home network can read that file, so it only ever says up or down.
+"""
+import concurrent.futures
+import http.client
+import json
+import os
+import socket
+import ssl
+import subprocess
+import sys
+import time
+from html.parser import HTMLParser
+
+PAGE = "/usr/share/khione-home/index.html"
+OUT_DIR = "/run/khione-home"
+HOST = "127.0.0.1"
+TIMEOUT = 3
+
+
+class Rows(HTMLParser):
+    """Collects (id, scheme, port) from every element with a data-id and a data-port."""
+
+    def __init__(self):
+        super().__init__()
+        self.found = []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if a.get("data-id") and a.get("data-port"):
+            self.found.append((a["data-id"], a.get("data-scheme"), int(a["data-port"])))
+
+
+def read_rows():
+    rows = Rows()
+    with open(PAGE, encoding="utf-8") as page:
+        rows.feed(page.read())
+    if not rows.found:
+        raise ValueError(f"no services in {PAGE}")
+    for name, scheme, _ in rows.found:
+        if scheme not in ("http", "https", "tcp"):
+            raise ValueError(f"{name}: unknown data-scheme {scheme!r}")
+    return rows.found
+
+
+def answers(scheme, port):
+    """Any reply at all counts: a login page or an error still means the service is there."""
+    try:
+        if scheme == "tcp":
+            socket.create_connection((HOST, port), timeout=TIMEOUT).close()
+            return True
+        if scheme == "https":
+            # Cockpit's certificate is self-signed, and this never leaves the machine.
+            context = ssl.create_default_context()
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+            connection = http.client.HTTPSConnection(HOST, port, timeout=TIMEOUT, context=context)
+        else:
+            connection = http.client.HTTPConnection(HOST, port, timeout=TIMEOUT)
+        try:
+            connection.request("GET", "/")
+            connection.getresponse()
+            return True
+        finally:
+            connection.close()
+    except (OSError, http.client.HTTPException):
+        return False
+
+
+def downloads_set_up():
+    """Set Up Downloads turns arr.service on; until then its services aren't expected."""
+    try:
+        return subprocess.run(["systemctl", "is-enabled", "--quiet", "arr.service"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    except OSError:
+        return False
+
+
+def main():
+    try:
+        rows = read_rows()
+    except (OSError, ValueError) as error:
+        print(f"khione-home-status: {error}", file=sys.stderr)
+        return 1
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(rows)) as pool:
+        up = list(pool.map(lambda row: answers(row[1], row[2]), rows))
+    status = {
+        "checked_at": int(time.time()),
+        "downloads": downloads_set_up(),
+        "services": {row[0]: "up" if ok else "down" for row, ok in zip(rows, up)},
+    }
+    # Swapped into place, so the page never reads half a file.
+    target = os.path.join(OUT_DIR, "status.json")
+    with open(target + ".tmp", "w", encoding="utf-8") as out:
+        json.dump(status, out)
+    os.chmod(target + ".tmp", 0o644)
+    os.replace(target + ".tmp", target)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

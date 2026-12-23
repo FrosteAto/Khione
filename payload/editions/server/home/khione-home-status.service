@@ -1,0 +1,37 @@
+[Unit]
+Description=Check which services answer, for the Khione start page
+After=network.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/khione-home-status
+TimeoutStartSec=30s
+
+User=khione-home-status
+Group=khione-home-status
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/run/khione-home
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+# It only ever asks this machine.
+IPAddressDeny=any
+IPAddressAllow=localhost
+# AF_UNIX is for `systemctl is-enabled`.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

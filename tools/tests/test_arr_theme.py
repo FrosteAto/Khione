@@ -120,7 +120,7 @@ class Seerr(unittest.TestCase):
 
     def test_dark_text_on_solid_fills_only(self):
         rule = re.search(r":is\(([^)]*)\):not\(", self.run_script()).group(1).split(",")
-        # Not .sm\\:bg-green-500: it's only green on wide screens.
+        # Not .sm\:bg-green-500: it's only green on wide screens.
         self.assertEqual(set(rule), {".bg-indigo-600", ".bg-red-600\\/80"})
 
     def test_running_again_changes_nothing(self):

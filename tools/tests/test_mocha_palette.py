@@ -19,11 +19,12 @@ FILES = [
     "payload/editions/server/jellyfin-theme/base.css",
     "payload/editions/server/arr/theme/servarr.css",
     "payload/editions/server/arr/theme/bazarr.css",
+    "payload/editions/server/home/home.css",
     "payload/editions/desktop/dotfiles/config/feishin/Themes/khione-mocha.json",
     "payload/editions/desktop/dotfiles/config/feishin/Themes/khione-mocha.css",
 ]
 HEX = re.compile(r"#[0-9a-fA-F]{6}\b")
-TRIPLET = re.compile(r"(\d{1,3})[ ,]+(\d{1,3})[ ,]+(\d{1,3})")  # rgba(r, g, b, a) and "r g b"
+TRIPLET = re.compile(r"\b(\d{1,3})[ ,]+(\d{1,3})[ ,]+(\d{1,3})\b(?!\.)")  # rgba(r, g, b, a) and "r g b", not "0 0 6px"
 
 
 class MochaOnly(unittest.TestCase):

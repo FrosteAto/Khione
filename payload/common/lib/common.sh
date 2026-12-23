@@ -534,6 +534,45 @@ Categories=System;
 EOF
 }
 
+# The Server's start page: darkhttpd serves /usr/share/khione-home on port
+# 80, to the home network and the VPN only (FIREWALL_RULES_LAN). A
+# one-minute timer checks which services answer and writes the page's
+# status file to /run/khione-home. The page is the list of services: a new
+# row in its index.html is all it takes to add one.
+configure_landing_page() {
+  local page_dir="$1"
+  local fonts_dir="$2"
+  local user="$3"
+  if [[ -z "$page_dir" ]]; then
+    echo "No landing page for this mode, skipping."
+    return 0
+  fi
+  if [[ ! -f "$page_dir/index.html" ]]; then
+    echo "ERROR: landing page not found: $page_dir/index.html"
+    return 1
+  fi
+  echo "Installing the start page..."
+
+  local dest=/usr/share/khione-home
+  sudo install -d -m755 "$dest" "$dest/fonts" "$dest/status"
+  sudo install -m644 "$page_dir"/{home.css,home.js,server-badge.png} "$dest/"
+  sudo install -m644 "$fonts_dir"/{JetBrainsMono-Regular.subset.woff2,JetBrainsMono-Bold.subset.woff2,OFL.txt} "$dest/fonts/"
+  # @USER@ first: "@USER@@@HOSTNAME@" has to come out as user@hostname.
+  local host
+  host="$(head -n1 /etc/hostname 2>/dev/null | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+  sed -e "s/@USER@/$user/g" -e "s/@HOSTNAME@/${host:-khione-svr}/g" "$page_dir/index.html" |
+    sudo install -m644 /dev/stdin "$dest/index.html"
+
+  sudo install -Dm755 "$page_dir/khione-home-status" /usr/local/bin/khione-home-status
+  sudo install -m644 "$page_dir"/{khione-home.service,khione-home-status.service,khione-home-status.timer} /etc/systemd/system/
+  sudo install -Dm644 "$page_dir/khione-home.sysusers" /etc/sysusers.d/khione-home.conf
+  sudo install -Dm644 "$page_dir/khione-home.tmpfiles" /etc/tmpfiles.d/khione-home.conf
+  sudo systemd-sysusers /etc/sysusers.d/khione-home.conf
+  # /run belongs to the running system, and at boot this happens by itself.
+  in_chroot || sudo systemd-tmpfiles --create /etc/tmpfiles.d/khione-home.conf
+  systemctl_live daemon-reload
+}
+
 # Khione Mocha theme for Jellyfin's web client. The recolour engine is
 # the Steam theme's generate.py, so both themes map colours identically.
 # Runs once here; the pacman hook re-runs it after every jellyfin-web,
