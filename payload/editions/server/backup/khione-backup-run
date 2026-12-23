@@ -95,6 +95,13 @@ done < <(testparm -s 2>/dev/null | sed -n 's/^\[\(.*\)\]$/\1/p' | grep -vixE 'gl
 # /var/lib/jellyfin holds users, playlists and play history -- for music
 # streamed from Jellyfin, that's the library's state.
 SOURCES=(/etc "$PKGLIST_DIR" /var/lib/immich/library /var/lib/hass /var/lib/jellyfin)
+# The download apps' settings and databases (what's wanted, what's been
+# fetched). Their posters (MediaCover) are re-downloadable, logs aren't needed.
+arr_excludes=()
+if [[ -d /var/lib/arr ]]; then
+  SOURCES+=(/var/lib/arr)
+  arr_excludes=(--exclude '/var/lib/arr/*/MediaCover' --exclude '/var/lib/arr/*/logs' --exclude '/var/lib/arr/seerr/cache')
+fi
 if [[ "${#samba_paths[@]}" -gt 0 ]]; then
   SOURCES+=("${samba_paths[@]}")
 fi
@@ -104,7 +111,7 @@ echo "khione-backup-run: sources: ${SOURCES[*]}" | systemd-cat -t khione-backup 
 # big to pay for off-site and re-downloadable anyway: sudo touch /mnt/media/.nobackup
 # Jellyfin's metadata/ (posters, album art) is re-downloadable and
 # transcodes/ is scratch space, so both are skipped.
-summary="$(restic -o sftp.command="$SFTP_CMD" backup "${SOURCES[@]}" --exclude-caches --exclude-if-present .nobackup --exclude /var/lib/jellyfin/metadata --exclude /var/lib/jellyfin/transcodes "${jellyfin_excludes[@]}" --tag khione-daily --json 2>"$CONF_DIR/.last-error" | tail -n1)"
+summary="$(restic -o sftp.command="$SFTP_CMD" backup "${SOURCES[@]}" --exclude-caches --exclude-if-present .nobackup --exclude /var/lib/jellyfin/metadata --exclude /var/lib/jellyfin/transcodes "${jellyfin_excludes[@]}" "${arr_excludes[@]}" --tag khione-daily --json 2>"$CONF_DIR/.last-error" | tail -n1)"
 backup_rc=$?
 
 success=false

@@ -89,6 +89,12 @@ FIREWALL_RULES_LAN=(
   2283/tcp        # Immich web UI -- Immich's own docs say never expose this directly
 )
 
+# Docker publishes container ports past ufw (see configure_docker_port_lockdown
+# in common.sh), so these are kept to the LAN and VPN in DOCKER-USER instead:
+# Immich, then the download apps (qBittorrent, Prowlarr, Sonarr, Radarr,
+# Lidarr, Bazarr, Seerr).
+DOCKER_LAN_PORTS=( 2283 8090 9696 8989 7878 8686 6767 5055 )
+
 # VPN devices get the same access as the LAN (FIREWALL_RULES_LAN above), and
 # the server is always .1. See configure_vpn() in common.sh.
 VPN_SUBNET="10.73.0.0/24"
@@ -117,6 +123,9 @@ HA_DASHBOARD_DIR_REL="editions/server/ha-dashboard"
 HA_COLLECTORS_DIR_REL="editions/server/ha-dashboard/collectors"
 HA_PANELS_DIR_REL="editions/server/ha-dashboard/panels"
 IMMICH_DIR_REL="editions/server/immich"
+# Sonarr, Radarr, Lidarr, Prowlarr, qBittorrent, Bazarr and Seerr behind
+# Gluetun (the ProtonVPN kill switch). See configure_arr() in common.sh.
+ARR_DIR_REL="editions/server/arr"
 JELLYFIN_THEME_DIR_REL="editions/server/jellyfin-theme"
 JELLYFIN_PLUGINS_TOOL_REL="editions/server/jellyfin-plugins/khione-jellyfin-plugins"
 # Shared by the setup commands above and below (prompts, Jellyfin sign-in, AIDE).

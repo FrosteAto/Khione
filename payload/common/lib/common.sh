@@ -591,10 +591,10 @@ configure_jellyfin_theme() {
 # on a later re-run of this installer would lock the existing database
 # out of its own data. IMMICH_VERSION is deliberately left unset so the
 # compose file's own `${IMMICH_VERSION:-release}` fallback applies,
-# matching this project's existing HA convention of tracking the
-# latest stable image rather than pinning a version (see
-# home-assistant.service's `:stable` tag and its manual-update comment,
-# mirrored below rather than building a second update mechanism).
+# tracking the latest stable image rather than pinning a version, as
+# home-assistant.service's `:stable` tag does. Unlike HA, Immich updates
+# itself: khione-containers-update pulls new images nightly and restarts
+# immich.service when one changed.
 #
 # Needs a working Docker bridge network (immich-server <-> redis <->
 # postgres all talk over it) -- unlike every other container in this
@@ -656,8 +656,177 @@ RestartSec=10
 # straight to `up` since docker compose only pulls what's missing.
 TimeoutStartSec=900
 WorkingDirectory=/etc/immich
-# To update Immich: cd /etc/immich && docker compose pull
-# then systemctl restart immich (same manual-update pattern as HA).
+# Updated nightly by khione-containers-update.timer. To hold Immich on
+# one version, set IMMICH_VERSION=vX.Y.Z in /etc/immich/.env.
+ExecStart=/usr/bin/docker compose up --remove-orphans
+ExecStop=/usr/bin/docker compose down
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl_live daemon-reload
+}
+
+# ---------------------------------------------------------------------
+# Docker publishes container ports through its own iptables chains, so
+# ufw's LAN-only rules never see that traffic. Confirmed live with Immich:
+# Docker's DOCKER chain ACCEPTs forwarded traffic from 0.0.0.0/0, and
+# DOCKER-USER -- the chain Docker leaves for user rules, checked before
+# its own -- ships empty, so a published port is reachable from the
+# internet whatever ufw says. This sends every Docker-published web port
+# (ports_array) through one chain that lets in the LAN, WireGuard devices
+# and containers talking to each other (they arrive on Docker's bridges:
+# Sonarr reaches qBittorrent on 8090 that way), and drops the rest.
+# Docker recreates DOCKER-USER on every boot, so a oneshot service
+# re-applies it. Replaces khione-immich-docker-user-lockdown, which
+# covered Immich's 2283 only.
+# ---------------------------------------------------------------------
+configure_docker_port_lockdown() {
+  local -n lockdown_ports="$1"
+  if ((${#lockdown_ports[@]} == 0)); then
+    echo "No Docker-published ports for this mode, skipping the DOCKER-USER lockdown."
+    return 0
+  fi
+  local ports
+  ports="$(IFS=,; echo "${lockdown_ports[*]}")"
+  echo "Keeping Docker-published ports $ports to the LAN and VPN..."
+  sudo install -Dm755 /dev/stdin /usr/local/bin/khione-docker-user-lockdown <<'EOF'
+#!/bin/bash
+# Usage: khione-docker-user-lockdown PORT[,PORT...]  (up to 15 ports)
+set -euo pipefail
+ports="$1"
+iface="$(ip -4 route show default 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="dev") print $(i+1)}' | head -1)"
+subnet="$(ip -4 route list scope link dev "$iface" 2>/dev/null | awk '{print $1; exit}')"
+if [[ -z "$subnet" ]]; then
+  echo "khione-docker-user-lockdown: couldn't detect a LAN subnet, not touching DOCKER-USER." >&2
+  exit 1
+fi
+iptables -N KHIONE-DOCKER-LAN 2>/dev/null || iptables -F KHIONE-DOCKER-LAN
+iptables -A KHIONE-DOCKER-LAN -i wg0 -j RETURN       # VPN devices: only known keys get in
+iptables -A KHIONE-DOCKER-LAN -i docker0 -j RETURN   # containers talking to each other
+iptables -A KHIONE-DOCKER-LAN -i br-+ -j RETURN  # (Docker names its networks br-<id>)
+iptables -A KHIONE-DOCKER-LAN -s "$subnet" -j RETURN # the LAN
+iptables -A KHIONE-DOCKER-LAN -j DROP
+iptables -C DOCKER-USER -p tcp -m multiport --dports "$ports" -j KHIONE-DOCKER-LAN 2>/dev/null || \
+  iptables -I DOCKER-USER -p tcp -m multiport --dports "$ports" -j KHIONE-DOCKER-LAN
+# The Immich-only rule this replaced, if it's still loaded from before.
+iptables -D DOCKER-USER ! -i wg0 -p tcp --dport 2283 ! -s "$subnet" -j DROP 2>/dev/null || true
+EOF
+  sudo tee /etc/systemd/system/khione-docker-user-lockdown.service >/dev/null <<EOF
+[Unit]
+Description=Keep Docker-published web ports to the LAN and VPN (DOCKER-USER, not ufw)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/khione-docker-user-lockdown $ports
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  if [[ -f /etc/systemd/system/khione-immich-docker-user-lockdown.service ]]; then
+    sudo systemctl disable --now khione-immich-docker-user-lockdown.service 2>/dev/null || true
+    sudo rm -f /etc/systemd/system/khione-immich-docker-user-lockdown.service \
+      /usr/local/bin/khione-immich-docker-user-lockdown
+  fi
+  systemctl_live daemon-reload
+  sudo systemctl enable khione-docker-user-lockdown.service
+  systemctl_live restart khione-docker-user-lockdown.service
+}
+
+# ---------------------------------------------------------------------
+# The download apps: Sonarr, Radarr, Lidarr, Prowlarr, qBittorrent,
+# Bazarr and Seerr, one docker compose stack behind Gluetun, the ProtonVPN
+# kill switch (see the compose file's header). Same shape as
+# configure_immich: compose file in /etc/arr, secrets in /etc/arr/.env,
+# generated once and never regenerated (the apps keep the API keys in
+# their databases), data in /var/lib/arr. Nothing is asked here. The
+# stack can't start without a ProtonVPN key, so arr.service is installed
+# but left off: khione-arr-setup ("Set Up Downloads" in KRunner) asks for
+# the key and the media folders, starts it and wires the apps together.
+#
+# /var/lib/arr is 700 root, as /var/lib/immich is: other local accounts
+# have no business reading the apps' databases or API keys. Each app's
+# folder belongs to 1000:1000, the PUID/PGID the linuxserver.io images
+# drop to (and the only owner an exFAT media drive offers).
+# ---------------------------------------------------------------------
+configure_arr() {
+  local assets_dir="$1"
+  if [[ -z "$assets_dir" ]]; then
+    echo "No download apps for this mode, skipping."
+    return 0
+  fi
+  if [[ ! -f "$assets_dir/docker-compose.yml" ]]; then
+    echo "ERROR: download apps' docker-compose.yml not found: $assets_dir/docker-compose.yml"
+    return 1
+  fi
+  echo "Installing the download apps (docker compose, behind Gluetun)..."
+
+  sudo install -d -m755 /etc/arr
+  sudo install -Dm644 "$assets_dir/docker-compose.yml" /etc/arr/docker-compose.yml
+
+  if [[ ! -f /etc/arr/.env ]]; then
+    echo "Generating /etc/arr/.env (one-time: the apps keep these API keys)..."
+    local app
+    {
+      echo "# Managed by Khione: configure_arr (payload/common/lib/common.sh) writes this once,"
+      echo "# and Set Up Downloads (khione-arr-setup) fills in the empty lines."
+      echo "TZ=Europe/London"
+      echo "PUID=1000"
+      echo "PGID=1000"
+      echo "MEDIA_DIR="
+      echo "WIREGUARD_PRIVATE_KEY="
+      echo "SERVER_COUNTRIES="
+      for app in SONARR RADARR LIDARR PROWLARR; do
+        printf '%s_API_KEY=%s\n' "$app" "$(openssl rand -hex 16)"
+      done
+    } | sudo install -m600 /dev/stdin /etc/arr/.env
+  fi
+
+  # Gluetun's control server answers only these read-only questions, and
+  # only with this key: the dashboard and Set Up Downloads ask them.
+  if [[ ! -f /etc/arr/gluetun-auth.toml ]]; then
+    {
+      echo "# Who may ask Gluetun's control server (127.0.0.1:8000) what. Managed by Khione."
+      echo "[[roles]]"
+      echo 'name = "khione"'
+      echo 'routes = ["GET /v1/vpn/status", "GET /v1/publicip/ip", "GET /v1/portforward"]'
+      echo 'auth = "apikey"'
+      printf 'apikey = "%s"\n' "$(openssl rand -hex 16)"
+    } | sudo install -m600 /dev/stdin /etc/arr/gluetun-auth.toml
+  fi
+
+  sudo install -d -m700 /var/lib/arr
+  local dir
+  for dir in qbittorrent prowlarr sonarr radarr lidarr bazarr seerr; do
+    sudo install -d -m700 -o 1000 -g 1000 "/var/lib/arr/$dir"
+  done
+  # Gluetun's port-forwarding command needs qBittorrent to skip its login
+  # for localhost from the very first start. qBittorrent keeps its own
+  # defaults for everything else; Set Up Downloads sets the rest.
+  local qbt_conf=/var/lib/arr/qbittorrent/qBittorrent/qBittorrent.conf
+  if [[ ! -f "$qbt_conf" ]]; then
+    sudo install -d -m700 -o 1000 -g 1000 "$(dirname "$qbt_conf")"
+    printf '[Preferences]\nWebUI\\LocalHostAuth=false\nWebUI\\Port=8090\n' |
+      sudo install -m600 -o 1000 -g 1000 /dev/stdin "$qbt_conf"
+  fi
+
+  sudo tee /etc/systemd/system/arr.service >/dev/null <<'EOF'
+[Unit]
+Description=Download apps behind the ProtonVPN kill switch (containerised, via docker compose)
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Restart=always
+RestartSec=10
+# The first start pulls about 2GB of images; later starts go straight to `up`.
+TimeoutStartSec=900
+WorkingDirectory=/etc/arr
+# Updated nightly by khione-containers-update.timer. Set Up Downloads
+# enables this unit and adds RequiresMountsFor= for the media drive.
 ExecStart=/usr/bin/docker compose up --remove-orphans
 ExecStop=/usr/bin/docker compose down
 
@@ -666,47 +835,26 @@ WantedBy=multi-user.target
 EOF
   systemctl_live daemon-reload
 
-  # ufw's LAN-only rule above governs the host's own INPUT chain -- it does
-  # NOT apply to Immich's traffic at all, because `ports: ['2283:2283']` in
-  # the compose file publishes via Docker's bridge network, which DNATs
-  # and FORWARDs into the container. Confirmed live: Docker's own DOCKER
-  # chain unconditionally ACCEPTs that forwarded traffic from 0.0.0.0/0,
-  # and DOCKER-USER -- the chain Docker reserves specifically for user
-  # overrides, checked before its own rules -- ships empty. Without this,
-  # Immich is reachable from outside the LAN regardless of the ufw rule
-  # above. This is new to this project: Jellyfin is a native process (no
-  # Docker involved) and HA uses --network=host (no DNAT/bridge involved
-  # either), so neither one ever hit this. Docker recreates DOCKER-USER
-  # empty on every boot, so this needs its own persistent service rather
-  # than a one-off `iptables -I`.
-  sudo install -Dm755 /dev/stdin /usr/local/bin/khione-immich-docker-user-lockdown <<'EOF'
-#!/bin/bash
-set -euo pipefail
-iface="$(ip -4 route show default 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="dev") print $(i+1)}' | head -1)"
-subnet="$(ip -4 route list scope link dev "$iface" 2>/dev/null | awk '{print $1; exit}')"
-if [[ -z "$subnet" ]]; then
-  echo "khione-immich-docker-user-lockdown: couldn't detect a LAN subnet, not touching DOCKER-USER." >&2
-  exit 1
-fi
-# wg0 is exempt: only known VPN devices can send anything through it.
-iptables -C DOCKER-USER ! -i wg0 -p tcp --dport 2283 ! -s "$subnet" -j DROP 2>/dev/null || \
-  iptables -I DOCKER-USER ! -i wg0 -p tcp --dport 2283 ! -s "$subnet" -j DROP
-EOF
-  sudo tee /etc/systemd/system/khione-immich-docker-user-lockdown.service >/dev/null <<'EOF'
-[Unit]
-Description=Restrict Immich's Docker-published port to the LAN and VPN (DOCKER-USER, not ufw)
-After=docker.service
-Requires=docker.service
+  # Sonarr, Radarr, Lidarr and Seerr reach Jellyfin, which runs on the
+  # host, at the stack network's gateway. ufw drops that by default.
+  if command -v ufw &>/dev/null; then
+    sudo ufw allow from 172.31.73.0/24 to any port 8096 proto tcp comment 'download apps to Jellyfin'
+  fi
 
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/khione-immich-docker-user-lockdown
-
-[Install]
-WantedBy=multi-user.target
+  if [[ -f "$assets_dir/khione-arr-setup" ]]; then
+    sudo install -Dm755 "$assets_dir/khione-arr-setup" /usr/local/bin/khione-arr-setup
+    # Same Terminal=true KRunner-launchable pattern as khione-jellyfin-plugins.desktop.
+    sudo tee /usr/share/applications/khione-arr-setup.desktop >/dev/null <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Set Up Downloads
+Comment=Connect ProtonVPN and wire Sonarr, Radarr, Lidarr, Prowlarr, qBittorrent, Bazarr and Seerr together
+Icon=folder-download
+Exec=/usr/local/bin/khione-arr-setup
+Terminal=true
+Categories=System;
 EOF
-  systemctl_live daemon-reload
-  sudo systemctl enable --now khione-immich-docker-user-lockdown.service
+  fi
 }
 
 # ---------------------------------------------------------------------

@@ -1,0 +1,201 @@
+#
+# Khione's download apps, installed by configure_arr() in
+# payload/common/lib/common.sh and run by arr.service. Every ${...} comes
+# from the .env next to this file: the installer generates it once, and
+# Set Up Downloads (khione-arr-setup) fills in the ProtonVPN key.
+#
+# The kill switch: qBittorrent, Prowlarr and FlareSolverr have no network
+# of their own. They share Gluetun's, so they reach the internet only
+# through the ProtonVPN tunnel, and not at all if Gluetun stops.
+#
+# Inside Gluetun's network, names resolve through Gluetun's own DNS, which
+# doesn't know container names, so every container has a fixed address:
+#   172.31.73.1  the server itself (Jellyfin, 8096)
+#   172.31.73.2  gluetun: qBittorrent 8090, Prowlarr 9696, FlareSolverr 8191
+#   172.31.73.3  sonarr 8989     172.31.73.4  radarr 7878
+#   172.31.73.5  lidarr 8686     172.31.73.6  bazarr 6767
+#   172.31.73.7  seerr 5055
+#
+# MEDIA_DIR is the drive holding Jellyfin's libraries, mounted at the same
+# path inside the containers. Downloads go to MEDIA_DIR/downloads, so once a
+# torrent finishes, moving it into the library is a rename on the same drive.
+#
+# Docker publishes ports past ufw, so khione-docker-user-lockdown keeps
+# every web port here to the LAN and the WireGuard VPN.
+#
+
+name: arr
+
+services:
+  gluetun:
+    image: qmcgaw/gluetun:latest
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      TZ: ${TZ}
+      VPN_SERVICE_PROVIDER: protonvpn
+      VPN_TYPE: wireguard
+      WIREGUARD_PRIVATE_KEY: ${WIREGUARD_PRIVATE_KEY}
+      SERVER_COUNTRIES: ${SERVER_COUNTRIES}
+      # Only Proton's P2P servers, which forward a port (NAT-PMP) so peers can connect in.
+      PORT_FORWARD_ONLY: "on"
+      VPN_PORT_FORWARDING: "on"
+      VPN_INTERFACE: tun0
+      # Gluetun's own qBittorrent example, on port 8090: tell qBittorrent the
+      # forwarded port each time the tunnel comes up, and reset it when it goes
+      # down so qBittorrent listens again after a reconnect. Works because
+      # qBittorrent skips its login for localhost (WebUI\LocalHostAuth=false).
+      VPN_PORT_FORWARDING_UP_COMMAND: >-
+        /bin/sh -c 'wget -O- -nv --retry-connrefused --post-data "json={\"listen_port\":{{PORT}},\"current_network_interface\":\"{{VPN_INTERFACE}}\",\"random_port\":false,\"upnp\":false}" http://127.0.0.1:8090/api/v2/app/setPreferences'
+      VPN_PORT_FORWARDING_DOWN_COMMAND: >-
+        /bin/sh -c 'wget -O- -nv --retry-connrefused --post-data "json={\"listen_port\":0,\"current_network_interface\":\"lo\"}" http://127.0.0.1:8090/api/v2/app/setPreferences'
+      # qBittorrent's and Prowlarr's web pages.
+      FIREWALL_INPUT_PORTS: "8090,9696"
+      # So Prowlarr can reach Sonarr, Radarr and Lidarr to hand them indexers.
+      FIREWALL_OUTBOUND_SUBNETS: 172.31.73.0/24
+      HTTP_CONTROL_SERVER_ADDRESS: ":8000"
+    volumes:
+      # Who may ask Gluetun what: read-only status for the dashboard and Set Up Downloads.
+      - ./gluetun-auth.toml:/gluetun/auth/config.toml:ro
+    ports:
+      - '8090:8090'              # qBittorrent
+      - '9696:9696'              # Prowlarr
+      - '127.0.0.1:8000:8000'    # Gluetun's control server, this machine only
+    networks:
+      arr:
+        ipv4_address: 172.31.73.2
+    restart: always
+
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    network_mode: service:gluetun
+    depends_on:
+      gluetun:
+        condition: service_healthy
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+      TZ: ${TZ}
+      WEBUI_PORT: 8090
+    volumes:
+      - /var/lib/arr/qbittorrent:/config
+      - ${MEDIA_DIR}:${MEDIA_DIR}
+    restart: always
+
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    network_mode: service:gluetun
+    depends_on:
+      gluetun:
+        condition: service_healthy
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+      TZ: ${TZ}
+      PROWLARR__AUTH__APIKEY: ${PROWLARR_API_KEY}
+    volumes:
+      - /var/lib/arr/prowlarr:/config
+    restart: always
+
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    network_mode: service:gluetun
+    depends_on:
+      gluetun:
+        condition: service_healthy
+    environment:
+      TZ: ${TZ}
+      LOG_LEVEL: info
+    restart: always
+
+  sonarr:
+    image: lscr.io/linuxserver/sonarr:latest
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+      TZ: ${TZ}
+      SONARR__AUTH__APIKEY: ${SONARR_API_KEY}
+    volumes:
+      - /var/lib/arr/sonarr:/config
+      - ${MEDIA_DIR}:${MEDIA_DIR}
+    ports:
+      - '8989:8989'
+    networks:
+      arr:
+        ipv4_address: 172.31.73.3
+    restart: always
+
+  radarr:
+    image: lscr.io/linuxserver/radarr:latest
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+      TZ: ${TZ}
+      RADARR__AUTH__APIKEY: ${RADARR_API_KEY}
+    volumes:
+      - /var/lib/arr/radarr:/config
+      - ${MEDIA_DIR}:${MEDIA_DIR}
+    ports:
+      - '7878:7878'
+    networks:
+      arr:
+        ipv4_address: 172.31.73.4
+    restart: always
+
+  lidarr:
+    image: lscr.io/linuxserver/lidarr:latest
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+      TZ: ${TZ}
+      LIDARR__AUTH__APIKEY: ${LIDARR_API_KEY}
+    volumes:
+      - /var/lib/arr/lidarr:/config
+      - ${MEDIA_DIR}:${MEDIA_DIR}
+    ports:
+      - '8686:8686'
+    networks:
+      arr:
+        ipv4_address: 172.31.73.5
+    restart: always
+
+  bazarr:
+    image: lscr.io/linuxserver/bazarr:latest
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+      TZ: ${TZ}
+    volumes:
+      - /var/lib/arr/bazarr:/config
+      # Subtitles go next to the episodes and films.
+      - ${MEDIA_DIR}:${MEDIA_DIR}
+    ports:
+      - '6767:6767'
+    networks:
+      arr:
+        ipv4_address: 172.31.73.6
+    restart: always
+
+  seerr:
+    image: ghcr.io/seerr-team/seerr:latest
+    init: true
+    environment:
+      TZ: ${TZ}
+      LOG_LEVEL: info
+    volumes:
+      - /var/lib/arr/seerr:/app/config
+    ports:
+      - '5055:5055'
+    networks:
+      arr:
+        ipv4_address: 172.31.73.7
+    restart: always
+
+networks:
+  arr:
+    ipam:
+      config:
+        - subnet: 172.31.73.0/24
+          gateway: 172.31.73.1

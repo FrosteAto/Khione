@@ -151,6 +151,9 @@ fi
 if ! declare -p AUR_UPDATE_CHECKS >/dev/null 2>&1; then
   AUR_UPDATE_CHECKS=()
 fi
+if ! declare -p DOCKER_LAN_PORTS >/dev/null 2>&1; then
+  DOCKER_LAN_PORTS=()
+fi
 SETUP_SECURITY_HARDENING="${SETUP_SECURITY_HARDENING:-false}"
 FIM_SCOPE="${FIM_SCOPE:-full}"
 GPU_DRIVERS_32BIT="${GPU_DRIVERS_32BIT:-false}"
@@ -175,6 +178,7 @@ HA_COLLECTORS_DIR_REL="${HA_COLLECTORS_DIR_REL:-}"
 HA_PANELS_DIR_REL="${HA_PANELS_DIR_REL:-}"
 JELLYFIN_THEME_DIR_REL="${JELLYFIN_THEME_DIR_REL:-}"
 JELLYFIN_PLUGINS_TOOL_REL="${JELLYFIN_PLUGINS_TOOL_REL:-}"
+ARR_DIR_REL="${ARR_DIR_REL:-}"
 SETUP_LIB_REL="${SETUP_LIB_REL:-}"
 MOCHA_ENGINE_FILE="${MOCHA_ENGINE_FILE:-$REPO_ROOT/editions/desktop/dotfiles/local/share/Steam/millennium/themes/khione-mocha/generate.py}"
 SETUP_OFFSITE_BACKUP="${SETUP_OFFSITE_BACKUP:-false}"
@@ -235,6 +239,8 @@ configure_home_assistant_dashboard "${HA_DASHBOARD_DIR_REL:+$REPO_ROOT/$HA_DASHB
 configure_ha_desktop_shortcuts "${HA_DASHBOARD_DIR_REL:+$REPO_ROOT/$HA_DASHBOARD_DIR_REL}"
 configure_host_collectors "${HA_COLLECTORS_DIR_REL:+$REPO_ROOT/$HA_COLLECTORS_DIR_REL}"
 configure_immich "${IMMICH_DIR_REL:+$REPO_ROOT/$IMMICH_DIR_REL}"
+configure_arr "${ARR_DIR_REL:+$REPO_ROOT/$ARR_DIR_REL}"
+configure_docker_port_lockdown DOCKER_LAN_PORTS
 configure_jellyfin "$ARCH_USER"
 configure_jellyfin_theme "${JELLYFIN_THEME_DIR_REL:+$REPO_ROOT/$JELLYFIN_THEME_DIR_REL}" "$MOCHA_ENGINE_FILE"
 configure_setup_lib "${SETUP_LIB_REL:+$REPO_ROOT/$SETUP_LIB_REL}"
