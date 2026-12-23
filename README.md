@@ -76,7 +76,7 @@ Khione Server is, as the name implies, a server-focused edition. It is a lean pr
 
 **Media**
 
-Jellyfin is installed and enabled from first boot, from the official repos, so it updates with the rest of the system. Point it at a library for films, shows and your own music, with free hardware transcoding. It's LAN + VPN only, and its web player is themed in Catppuccin Mocha to match Khione Desktop.
+Jellyfin is installed and enabled from first boot, from the official repos, so it updates with the rest of the system. Point it at a library for films, shows and your own music, with free hardware transcoding. It's LAN + VPN only, and its web player is themed in Catppuccin Mocha to match Khione Desktop. One command, `khione-jellyfin-plugins`, adds Trakt and MyAnimeList sync, Skip Intro buttons, and anime metadata from TheTVDB and AniList.
 
 **Photos**
 
@@ -272,11 +272,10 @@ ULW still has a colour coded theme made to look as close to the KDE - based flav
 
 <h2 align="center">Roadmap</h2>
 
-1. Jellyfin plugins: Trakt and MyAnimeList sync, intro skipping, and anime metadata
-2. Arr stack, anime included, with its downloads routed through ProtonVPN behind a kill switch that cuts them off if the VPN drops
-3. Server landing page: one hub linking to every service (Jellyfin, Immich, Cockpit, Home Assistant, etc.)
-4. Music production revamp: Bitwig Studio by default, with Bottles as an easy VST manager: one bottle per plugin suite (Miku is one of them), and the FL Studio installer moved into its own bottle
-5. Move the VPN address off DuckDNS and onto my own domain (e.g. with deSEC)
+1. Arr stack, anime included, with its downloads routed through ProtonVPN behind a kill switch that cuts them off if the VPN drops
+2. Server landing page: one hub linking to every service (Jellyfin, Immich, Cockpit, Home Assistant, etc.)
+3. Music production revamp: Bitwig Studio by default, with Bottles as an easy VST manager: one bottle per plugin suite (Miku is one of them), and the FL Studio installer moved into its own bottle
+4. Move the VPN address off DuckDNS and onto my own domain (e.g. with deSEC)
 
 ---
 

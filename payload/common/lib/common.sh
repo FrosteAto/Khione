@@ -435,6 +435,24 @@ configure_jellyfin() {
   sudo install -d -m750 -o jellyfin -g jellyfin /var/lib/jellyfin/plugins
 }
 
+# khione-jellyfin-plugins: installs and sets up Trakt, TheTVDB, AniList,
+# Ani-Sync (MyAnimeList) and Intro Skipper. It can't run here: it signs in
+# with the admin account the setup wizard creates on first boot, so this
+# only installs the command and first-boot.md says when to run it.
+configure_jellyfin_plugins_tool() {
+  local tool_file="$1"
+  if [[ -z "$tool_file" ]]; then
+    echo "No Jellyfin plugins command for this mode, skipping."
+    return 0
+  fi
+  if ! pacman -Q jellyfin-server &>/dev/null; then
+    echo "jellyfin-server not installed, skipping the Jellyfin plugins command."
+    return 0
+  fi
+  echo "Installing khione-jellyfin-plugins..."
+  sudo install -Dm755 "$tool_file" /usr/local/bin/khione-jellyfin-plugins
+}
+
 # Khione Mocha theme for Jellyfin's web client. The recolour engine is
 # the Steam theme's generate.py, so both themes map colours identically.
 # Runs once here; the pacman hook re-runs it after every jellyfin-web,

@@ -1,0 +1,616 @@
+#!/usr/bin/python3 -I
+"""Install and set up Khione's Jellyfin plugins.
+
+Run it once after Jellyfin's setup wizard. Running it again is safe: it skips whatever is
+already done.
+
+    sudo khione-jellyfin-plugins
+
+1. Signs in to Jellyfin on this machine as an admin, and signs out again at the end.
+2. Adds the Ani-Sync and Intro Skipper plugin repositories.
+3. Installs Trakt, TheTVDB, AniList, Ani-Sync and Intro Skipper, then restarts Jellyfin.
+4. Asks which libraries hold anime, puts TheTVDB and AniList first in their metadata order,
+   and fills in the metadata they're missing.
+5. Sets up Ani-Sync and links your MyAnimeList account (you sign in to MAL in your browser).
+6. Links Trakt (you enter a code at trakt.tv/activate), with collection sync off.
+7. Accepts its own changes into AIDE's baseline (the plugins, their settings and the
+   repository list), but only if nothing else on the system changed.
+"""
+import argparse
+import getpass
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+JELLYFIN = os.environ.get("KHIONE_JELLYFIN_URL", "http://127.0.0.1:8096").rstrip("/")
+
+REPOS = {
+    "Ani-Sync": "https://raw.githubusercontent.com/vosmiic/jellyfin-ani-sync/master/manifest.json",
+    # Serves a different manifest per Jellyfin version, picked by the User-Agent Jellyfin sends.
+    "Intro Skipper": "https://intro-skipper.org/manifest.json",
+}
+
+TRAKT = "4fe3201ed6ae4f2e8917e12bda571281"
+TVDB = "a677c0dafac54cde941a7134223f14c8"
+ANILIST = "1bd2288444be40f3ad95fc4a7834ba2c"
+ANISYNC = "c78f11cf93e644238c42d2c255b70e47"
+INTRO_SKIPPER = "c83d86bba1e04c35a113e2101cf4ee6b"
+PLUGINS = {
+    TRAKT: "Trakt",
+    TVDB: "TheTVDB",
+    ANILIST: "AniList",
+    ANISYNC: "Ani-Sync",
+    INTRO_SKIPPER: "Intro Skipper",
+}
+
+# Metadata fetchers put first in anime libraries. TheTVDB numbers seasons the way Sonarr does
+# and gives Ani-Sync its most reliable MAL matches for series; AniList matches films best.
+ANIME_FETCHERS = {"tvshows": ["TheTVDB", "AniList"], "movies": ["AniList"]}
+FETCHER_PLUGIN = {"TheTVDB": TVDB, "AniList": ANILIST}
+KIND = {"tvshows": "shows", "movies": "films"}
+
+# Ani-Sync's sign-in links stay valid this long. The plugin treats an unset value as "already
+# expired", and its own settings page fills in a whole day.
+LINK_EXPIRY_MINUTES = 30
+
+PLUGIN_DIR = "/var/lib/jellyfin/plugins"
+# Where Jellyfin keeps its list of plugin repositories (plugin settings live in PLUGIN_DIR).
+SYSTEM_XML = "/etc/jellyfin/system.xml"
+AIDE_DB = "/var/lib/aide/aide.db.gz"
+AIDE_NEW_DB = "/var/lib/aide/aide.db.new.gz"
+AIDE_REPORT_DIR = "/var/log"
+AIDE_SECTION_RE = re.compile(r"^(Added|Removed|Changed) entries:$")
+AIDE_ENTRY_RE = re.compile(r"^\S[^:]*: (/.*)$")
+
+STEPS = 7
+
+
+class Stop(Exception):
+    """A problem the person running this can fix; the message says how."""
+
+
+class Jellyfin:
+    """Just enough of the Jellyfin API, on this machine only."""
+
+    def __init__(self, base):
+        self.base = base
+        self.token = None
+        # Never through a proxy: this only talks to 127.0.0.1.
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def call(self, method, path, query=None, body=None, timeout=60):
+        url = self.base + path
+        if query:
+            url += "?" + urllib.parse.urlencode(query)
+        auth = (f'MediaBrowser Client="Khione", Device="{socket.gethostname()}", '
+                f'DeviceId="khione-jellyfin-plugins", Version="1.0"')
+        if self.token:
+            auth += f', Token="{self.token}"'
+        headers = {"Authorization": auth, "Accept": "application/json"}
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(url, data=data, headers=headers, method=method)
+        with self.opener.open(request, timeout=timeout) as response:
+            raw = response.read()
+        return json.loads(raw) if raw.strip() else None
+
+    def sign_out(self):
+        if self.token:
+            try:
+                self.call("POST", "/Sessions/Logout", timeout=10)
+            except (urllib.error.URLError, OSError):
+                pass
+            self.token = None
+
+
+def guid(value):
+    """Jellyfin writes GUIDs without dashes; manifests write them with."""
+    return (value or "").replace("-", "").lower()
+
+
+def heading(number, title):
+    print(f"\n[{number}/{STEPS}] {title}")
+
+
+def say(message=""):
+    print(f"    {message}" if message else "")
+
+
+def ask(prompt, default=""):
+    suffix = f" [{default}]" if default else ""
+    try:
+        answer = input(f"    {prompt}{suffix}: ").strip()
+    except EOFError:
+        raise Stop("This needs answers typed in a terminal.") from None
+    return answer or default
+
+
+def ask_yes(prompt, default=True):
+    answer = ask(f"{prompt} ({'Y/n' if default else 'y/N'})").lower()
+    return default if not answer else answer.startswith("y")
+
+
+def ask_secret(prompt):
+    try:
+        return getpass.getpass(f"    {prompt} (hidden): ").strip()
+    except EOFError:
+        raise Stop("This needs answers typed in a terminal.") from None
+
+
+def pick_numbers(question, count, default):
+    """Ask for numbers from a list of count items. Returns them 0-based; "none" gives []."""
+    while True:
+        answer = ask(f'{question} Numbers separated by spaces, or "none"', default)
+        if answer.lower() == "none":
+            return []
+        try:
+            picks = sorted({int(n) for n in answer.replace(",", " ").split()})
+        except ValueError:
+            picks = []
+        if picks and all(1 <= n <= count for n in picks):
+            return [n - 1 for n in picks]
+        say('Type numbers from the list, like "1 3", or "none".')
+
+
+def wait_until_up(jf, seconds):
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            return jf.call("GET", "/System/Info/Public", timeout=10)
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            if isinstance(e, urllib.error.HTTPError):
+                e.close()
+            if time.monotonic() > deadline:
+                raise Stop(f"Jellyfin isn't answering at {jf.base}. Check: systemctl status jellyfin") from None
+            time.sleep(2)
+
+
+def sign_in(jf):
+    # Jellyfin locks an admin out after 5 wrong passwords, so stop well before that.
+    for _ in range(3):
+        name = ask("Jellyfin admin username")
+        password = ask_secret("Password")
+        try:
+            result = jf.call("POST", "/Users/AuthenticateByName", body={"Username": name, "Pw": password})
+        except urllib.error.HTTPError as e:
+            if e.code not in (400, 401, 403):
+                raise
+            e.close()
+            say("Jellyfin didn't accept that username and password.")
+            continue
+        jf.token = result["AccessToken"]
+        user = result["User"]
+        if user["Policy"]["IsAdministrator"]:
+            say(f"Signed in as {user['Name']}.")
+            return user
+        jf.sign_out()
+        say(f"{user['Name']} isn't an administrator. Sign in with an admin account.")
+    raise Stop("No admin sign-in after three tries, so nothing was changed.")
+
+
+def add_repos(jf):
+    repos = jf.call("GET", "/Repositories") or []
+    changed = False
+    for name, url in REPOS.items():
+        existing = next((r for r in repos if (r.get("Url") or "").rstrip("/").lower() == url.lower()), None)
+        if existing is None:
+            repos.append({"Name": name, "Url": url, "Enabled": True})
+            changed = True
+            say(f"{name}: added")
+        elif not existing.get("Enabled", True):
+            existing["Enabled"] = True
+            changed = True
+            say(f"{name}: turned back on")
+        else:
+            say(f"{name}: already there")
+    if changed:
+        jf.call("POST", "/Repositories", body=repos)
+
+
+def install_plugins(jf):
+    """Install whichever plugins are missing. Returns True when Jellyfin must restart."""
+    installed = {guid(p["Id"]): p for p in jf.call("GET", "/Plugins")}
+    restart = False
+    for plugin_id, name in PLUGINS.items():
+        if plugin_id in installed:
+            say(f"{name}: already installed ({installed[plugin_id]['Version']})")
+            restart = restart or installed[plugin_id]["Status"] == "Restart"
+    missing = [p for p in PLUGINS if p not in installed]
+    if not missing:
+        return restart
+    say("Fetching the plugin lists...")
+    packages = {guid(p["guid"]): p for p in jf.call("GET", "/Packages", timeout=180)}
+    for plugin_id in missing:
+        name, package = PLUGINS[plugin_id], packages.get(plugin_id)
+        if package is None:
+            say(f"{name}: not in any plugin repository, skipped. See Dashboard > Plugins > Repositories.")
+            continue
+        try:
+            jf.call("POST", f"/Packages/Installed/{urllib.parse.quote(package['name'])}",
+                    query={"assemblyGuid": package["guid"]}, timeout=600)
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+            e.close()
+            say(f"{name}: no version for this Jellyfin yet, skipped.")
+            continue
+        say(f"{name}: installed")
+        restart = True
+    return restart
+
+
+def active_plugins(jf):
+    plugins = {guid(p["Id"]): p for p in jf.call("GET", "/Plugins")}
+    active = set()
+    for plugin_id, name in PLUGINS.items():
+        status = plugins.get(plugin_id, {}).get("Status")
+        if status == "Active":
+            active.add(plugin_id)
+        elif status:
+            say(f"{name} is '{status}' instead of running. See Dashboard > Plugins.")
+    return active
+
+
+def looks_like_anime(folder):
+    if "anime" in folder["Name"].lower():
+        return True
+    type_options = (folder.get("LibraryOptions") or {}).get("TypeOptions") or []
+    return any("AniList" in (t.get("MetadataFetchers") or []) for t in type_options)
+
+
+def choose_anime_libraries(jf):
+    folders = [f for f in jf.call("GET", "/Library/VirtualFolders") if f.get("CollectionType") in ANIME_FETCHERS]
+    if not folders:
+        say("No shows or films libraries yet. Add them in Jellyfin, then run this again.")
+        return []
+    say("Your shows and films libraries:")
+    for number, folder in enumerate(folders, 1):
+        say(f"  {number}. {folder['Name']} ({KIND[folder['CollectionType']]})")
+    default = " ".join(str(n) for n, f in enumerate(folders, 1) if looks_like_anime(f)) or "none"
+    return [folders[i] for i in pick_numbers("Which of these hold anime?", len(folders), default)]
+
+
+def put_fetchers_first(options, available, preferred):
+    """Enable the preferred metadata fetchers in a library and move them to the front.
+
+    options is the library's LibraryOptions and available is Jellyfin's AvailableOptions for
+    its content type. Changes options in place; returns True if anything changed.
+    """
+    type_options = options.setdefault("TypeOptions", [])
+    changed = False
+    for offer in available["TypeOptions"]:
+        names = [f["Name"] for f in offer["MetadataFetchers"]]
+        first = [n for n in preferred if n in names]
+        if not first:
+            continue
+        current = next((t for t in type_options if t.get("Type") == offer["Type"]), None)
+        if current is None:
+            # Same defaults Jellyfin's own library editor starts a type with.
+            current = {
+                "Type": offer["Type"],
+                "MetadataFetchers": [f["Name"] for f in offer["MetadataFetchers"] if f["DefaultEnabled"]],
+                "MetadataFetcherOrder": names,
+                "ImageFetchers": [f["Name"] for f in offer["ImageFetchers"] if f["DefaultEnabled"]],
+                "ImageFetcherOrder": [f["Name"] for f in offer["ImageFetchers"]],
+                "ImageOptions": offer.get("DefaultImageOptions") or [],
+            }
+            type_options.append(current)
+            changed = True
+        enabled = current.get("MetadataFetchers") or []
+        order = current.get("MetadataFetcherOrder") or []
+        new_enabled = first + [n for n in enabled if n not in first]
+        new_order = first + [n for n in order if n not in first] + [n for n in names if n not in first and n not in order]
+        if new_enabled != enabled or new_order != order:
+            current["MetadataFetchers"], current["MetadataFetcherOrder"] = new_enabled, new_order
+            changed = True
+    return changed
+
+
+def set_up_anime_libraries(jf, libraries, active):
+    for library in libraries:
+        content_type = library["CollectionType"]
+        preferred = [n for n in ANIME_FETCHERS[content_type] if FETCHER_PLUGIN[n] in active]
+        if not preferred:
+            continue
+        available = jf.call("GET", "/Libraries/AvailableOptions",
+                            query={"libraryContentType": content_type, "isNewLibrary": "false"})
+        options = library["LibraryOptions"]
+        if not put_fetchers_first(options, available, preferred):
+            say(f"{library['Name']}: already set up")
+            continue
+        jf.call("POST", "/Library/VirtualFolders/LibraryOptions", body={"Id": library["ItemId"], "LibraryOptions": options})
+        # The same as "Search for missing metadata": keeps what's there, adds what's missing.
+        jf.call("POST", f"/Items/{library['ItemId']}/Refresh", query={
+            "metadataRefreshMode": "FullRefresh", "imageRefreshMode": "Default",
+            "replaceAllMetadata": "false", "replaceAllImages": "false", "regenerateTrickplay": "false"})
+        say(f"{library['Name']}: {' then '.join(preferred)} first. Filling in missing metadata in the background.")
+
+
+def choose_users(users, me, service):
+    if len(users) == 1:
+        return users
+    say(f"Jellyfin users who can link {service}:")
+    for number, user in enumerate(users, 1):
+        say(f"  {number}. {user['Name']}")
+    mine = next((n for n, u in enumerate(users, 1) if guid(u["Id"]) == guid(me["Id"])), 1)
+    return [users[i] for i in pick_numbers("Which ones?", len(users), str(mine))]
+
+
+def guess_address():
+    """http://<VPN address>:<port>, or the LAN address when there's no VPN."""
+    port = urllib.parse.urlsplit(JELLYFIN).port or 8096
+    for command, pattern in ((["ip", "-4", "-o", "addr", "show", "dev", "wg0"], r"inet (\d+\.\d+\.\d+\.\d+)"),
+                             (["ip", "-4", "route", "get", "1.1.1.1"], r"src (\d+\.\d+\.\d+\.\d+)")):
+        try:
+            output = subprocess.run(command, capture_output=True, text=True, check=False).stdout
+        except OSError:
+            continue
+        match = re.search(pattern, output)
+        if match:
+            return f"http://{match.group(1)}:{port}"
+    return ""
+
+
+def ask_address():
+    say("Ani-Sync needs the address your browser uses for Jellyfin: MyAnimeList sends you back")
+    say("there after you sign in. Use the VPN address if you'll link from away from home.")
+    while True:
+        answer = ask("Jellyfin address", guess_address()).rstrip("/")
+        if re.fullmatch(r"https?://[A-Za-z0-9.\-]+(:\d+)?", answer):
+            return answer
+        say("Give it as http://address:port, like http://10.73.0.1:8096")
+
+
+def mal_linked(config, user):
+    entry = next((u for u in config.get("UserConfig") or [] if guid(u.get("UserId")) == guid(user["Id"])), None)
+    return bool(entry and any(a.get("Name") == "Mal" and a.get("AccessToken") for a in entry.get("UserApiAuth") or []))
+
+
+def set_up_anisync(jf, me, users, libraries, notes):
+    path = f"/Plugins/{ANISYNC}/Configuration"
+    if not libraries:
+        say("No anime libraries picked, so MyAnimeList sync stays off: on every library, Ani-Sync")
+        say("would try to match non-anime shows to MAL. Run this again once you have one.")
+        notes.append("MyAnimeList: not set up (no anime library yet).")
+        return
+    config = jf.call("GET", path)
+    saved = json.dumps(config, sort_keys=True)
+    mal = next((a for a in config.get("ProviderApiAuth") or [] if a.get("Name") == "Mal" and a.get("ClientId")), None)
+    if mal is None:
+        if not ask_yes("Set up MyAnimeList sync now?"):
+            notes.append("MyAnimeList: skipped. Run this again to set it up.")
+            return
+        address = ask_address()
+        say("")
+        say("MyAnimeList needs an API app of your own. It's a one-time step, about 3 minutes:")
+        say("  1. Open https://myanimelist.net/apiconfig and click Create ID")
+        say("  2. App Type: web")
+        say(f"  3. App Redirect URL: {address}/AniSync/authCallback")
+        say(f"  4. Homepage URL: {address}")
+        say("  5. Fill in the other fields however you like, then submit")
+        say("  6. Copy the app's Client ID and Client Secret into here")
+        client_id = ask("Client ID")
+        secret = ask_secret("Client Secret")
+        if not client_id or not secret:
+            notes.append("MyAnimeList: skipped (it needs both the Client ID and the Secret).")
+            return
+        mal = {"Name": "Mal", "ClientId": client_id, "ClientSecret": secret}
+        config["ProviderApiAuth"] = [a for a in config.get("ProviderApiAuth") or [] if a.get("Name") != "Mal"] + [mal]
+        config["callbackUrl"] = address
+    elif not config.get("callbackUrl"):
+        say("Use the address in your MAL app's App Redirect URL, without /AniSync/authCallback.")
+        config["callbackUrl"] = ask_address()
+    if not config.get("authenticationLinkExpireTimeMinutes"):
+        config["authenticationLinkExpireTimeMinutes"] = LINK_EXPIRY_MINUTES
+
+    entries = config.get("UserConfig") or []
+    config["UserConfig"] = entries
+    mine = next((e for e in entries if guid(e.get("UserId")) == guid(me["Id"])), None)
+    say("Only update anime already on your MAL list (Watching, Plan to Watch or Completed)?")
+    say("Yes is safer: a show matched to the wrong MAL entry can't add a stray entry to your")
+    say("list. No also adds anime you start that aren't on your list yet.")
+    list_only = ask_yes("Only anime already on my list", mine.get("PlanToWatchOnly", True) if mine else True)
+    chosen = choose_users(users, me, "MyAnimeList")
+    library_ids = [library["ItemId"] for library in libraries]
+    for user in chosen:
+        entry = next((e for e in entries if guid(e.get("UserId")) == guid(user["Id"])), None)
+        if entry is None:
+            entry = {"UserId": user["Id"], "UserApiAuth": [], "KeyPairs": [],
+                     "RewatchCompleted": True, "OnlyTaggedSeries": False}
+            entries.append(entry)
+        # An empty list means every library, and leaving it out stops Ani-Sync syncing at all.
+        entry["LibraryToCheck"] = library_ids
+        entry["PlanToWatchOnly"] = list_only
+    if json.dumps(config, sort_keys=True) != saved:
+        jf.call("POST", path, body=config)
+
+    for user in chosen:
+        if mal_linked(config, user):
+            say(f"{user['Name']}: already linked to MyAnimeList")
+            continue
+        link = jf.call("GET", "/AniSync/buildAuthorizeRequestUrl", query={
+            "provider": "Mal", "clientId": mal["ClientId"], "clientSecret": mal["ClientSecret"],
+            "url": config["callbackUrl"], "user": user["Id"]})
+        say(f"Link {user['Name']}: open this, sign in to {user['Name']}'s MyAnimeList account and click Allow:")
+        print(f"\n{link}\n")
+        ask("Press Enter once the page says \"Success! Received access token!\"")
+        if mal_linked(jf.call("GET", path), user):
+            say(f"{user['Name']}: linked to MyAnimeList")
+        else:
+            say(f"{user['Name']}: not linked yet. Run this again for a new link.")
+            notes.append(f"MyAnimeList: {user['Name']} isn't linked. Run this again for a new link.")
+
+
+def set_up_trakt(jf, me, users, notes):
+    path = f"/Plugins/{TRAKT}/Configuration"
+    for user in choose_users(users, me, "Trakt"):
+        config = jf.call("GET", path)
+        entry = next((t for t in config.get("TraktUsers") or [] if guid(t.get("LinkedMbUserId")) == guid(user["Id"])), None)
+        if entry and entry.get("AccessToken"):
+            say(f"{user['Name']}: already linked to Trakt")
+            continue
+        if not ask_yes(f"Link {user['Name']} to a Trakt account now?"):
+            notes.append(f"Trakt: {user['Name']} skipped. Run this again to link.")
+            continue
+        code = jf.call("POST", f"/Trakt/Users/{user['Id']}/Authorize")["userCode"]
+        say(f"Open https://trakt.tv/activate, sign in and enter this code: {code}")
+        say("Waiting for Trakt (the code works for 10 minutes)...")
+        # Jellyfin holds this request open until Trakt confirms the code or it expires.
+        if not jf.call("GET", f"/Trakt/Users/{user['Id']}/PollAuthorizationStatus", timeout=900).get("isAuthorized"):
+            say("Trakt didn't confirm the code in time.")
+            notes.append(f"Trakt: {user['Name']} isn't linked. Run this again for a new code.")
+            continue
+        # Only on a new link, so a collection sync someone turned back on stays on.
+        config = jf.call("GET", path)
+        entry = next((t for t in config.get("TraktUsers") or [] if guid(t.get("LinkedMbUserId")) == guid(user["Id"])), None)
+        if entry is not None:
+            entry["SynchronizeCollections"] = False
+            jf.call("POST", path, body=config)
+        say(f"{user['Name']}: linked to Trakt. Watch history syncs both ways; collection sync is off,")
+        say("since free Trakt accounts have tight limits. Turn it on in the plugin's settings if you pay.")
+
+
+def aide_changed_paths(report):
+    """Paths in an AIDE report's Added, Removed and Changed entries lists."""
+    paths, in_entries = [], False
+    for line in report.splitlines():
+        if AIDE_SECTION_RE.match(line):
+            in_entries = True
+        elif line.startswith(("Detailed information about changes", "The attributes of the")):
+            break
+        elif in_entries:
+            match = AIDE_ENTRY_RE.match(line)
+            if match:
+                paths.append(match.group(1))
+    return paths
+
+
+def made_by_us(path):
+    """Whether path is one this script changes: plugins, their settings, the repository list."""
+    return (path == PLUGIN_DIR or path.startswith(PLUGIN_DIR + "/")
+            or path in (SYSTEM_XML, os.path.dirname(SYSTEM_XML)))
+
+
+def accept_aide_baseline():
+    if shutil.which("aide") is None:
+        say("AIDE isn't installed, so there's nothing to accept.")
+        return
+    say("Checking for changes (about a minute)...")
+    result = subprocess.run(["aide", "--update"], capture_output=True, text=True, check=False)
+    report = os.path.join(AIDE_REPORT_DIR, f"khione-jellyfin-plugins-aide-{time.strftime('%F')}.log")
+    with os.fdopen(os.open(report, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(result.stdout + result.stderr)
+    paths = aide_changed_paths(result.stdout)
+    outside = [p for p in paths if not made_by_us(p)]
+    accept = 0 < result.returncode <= 7 and paths and not outside
+    if accept:
+        os.replace(AIDE_NEW_DB, AIDE_DB)
+        # Re-run the daily check against the new baseline, so the Security dashboard shows clean.
+        subprocess.run(["systemctl", "start", "--no-block", "aidecheck.service"], check=False)
+    elif os.path.exists(AIDE_NEW_DB):
+        os.remove(AIDE_NEW_DB)
+    # 0 = nothing changed, 1-7 = which kinds of change it found, higher = AIDE itself failed.
+    if result.returncode == 0:
+        say("Nothing changed, so there's nothing to accept.")
+    elif result.returncode > 7:
+        say(f"AIDE failed (exit {result.returncode}), so the baseline is unchanged. See {report}")
+    elif accept:
+        say(f"Accepted {len(paths)} changes, all from the plugins and their settings. Report: {report}")
+    elif outside:
+        places = ", ".join(sorted({"/" + p.split("/")[1] for p in outside}))
+        say(f"AIDE also found {len(outside)} changes this didn't make (in {places}),")
+        say("so the baseline is unchanged. Look them over on the Security dashboard and accept them")
+        say(f"there if they're yours. Report: {report}")
+    else:
+        say(f"Couldn't read AIDE's report, so the baseline is unchanged. See {report}")
+
+
+def run(jf, notes):
+    info = wait_until_up(jf, 60)
+    if not info.get("StartupWizardCompleted"):
+        raise Stop(f"Finish Jellyfin's setup wizard first: open {guess_address() or 'http://<server-ip>:8096'}"
+                   " in a browser, create your admin account and add your libraries. Then run this again.")
+
+    heading(1, f"Sign in to Jellyfin {info.get('Version', '')}".rstrip())
+    me = sign_in(jf)
+
+    heading(2, "Plugin repositories")
+    add_repos(jf)
+
+    heading(3, "Plugins")
+    if install_plugins(jf):
+        say("Restarting Jellyfin to load them...")
+        subprocess.run(["systemctl", "restart", "jellyfin.service"], check=True)
+        wait_until_up(jf, 180)
+    active = active_plugins(jf)
+
+    heading(4, "Anime libraries")
+    libraries = choose_anime_libraries(jf)
+    set_up_anime_libraries(jf, libraries, active)
+
+    users = [u for u in jf.call("GET", "/Users") if not u["Policy"]["IsDisabled"]]
+    heading(5, "MyAnimeList (Ani-Sync)")
+    if ANISYNC in active:
+        set_up_anisync(jf, me, users, libraries, notes)
+    else:
+        say("Ani-Sync isn't running, skipped.")
+        notes.append("MyAnimeList: Ani-Sync isn't running. See Dashboard > Plugins.")
+
+    heading(6, "Trakt")
+    if TRAKT in active:
+        set_up_trakt(jf, me, users, notes)
+    else:
+        say("The Trakt plugin isn't running, skipped.")
+        notes.append("Trakt: the plugin isn't running. See Dashboard > Plugins.")
+
+    if INTRO_SKIPPER in active:
+        notes.append("Intro Skipper: finds intros and credits in new episodes as they're added, and in")
+        notes.append("  the rest overnight. The player then offers Skip Intro and Skip Credits.")
+
+
+def main():
+    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
+    if os.geteuid() != 0:
+        os.execvp("sudo", ["sudo", sys.argv[0], *sys.argv[1:]])
+    jf = Jellyfin(JELLYFIN)
+    notes = []
+    try:
+        run(jf, notes)
+    except Stop as e:
+        print(f"\n{e}")
+        return 1
+    except KeyboardInterrupt:
+        print("\n\nStopped. What's done so far is kept; run this again to finish.")
+        return 130
+    except urllib.error.HTTPError as e:
+        # The path only: some queries carry a client secret.
+        print(f"\nJellyfin refused {urllib.parse.urlsplit(e.url).path} ({e.code}): "
+              f"{e.read()[:300].decode(errors='replace')}")
+        return 1
+    except (urllib.error.URLError, OSError) as e:
+        print(f"\nCouldn't reach Jellyfin: {e}")
+        return 1
+    finally:
+        jf.sign_out()
+
+    heading(7, "AIDE baseline")
+    accept_aide_baseline()
+
+    print("\nDone.")
+    for note in notes:
+        say(note)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
