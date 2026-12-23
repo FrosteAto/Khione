@@ -25,8 +25,6 @@ OFFICIAL_PACKAGES=(
   qrencode            # khione-vpn-add-device shows phone configs as a QR code
   jellyfin-server     # media server; official repo, so the daily news-gated update covers it
   jellyfin-web        # its web UI on :8096 (pulls jellyfin-ffmpeg in as a dependency)
-  intel-media-driver  # VA-API for Intel iGPUs (Broadwell+), so Jellyfin can hardware-transcode;
-                      # jellyfin-ffmpeg only lists it as an optional dependency
 )
 
 AUR_PACKAGES=(

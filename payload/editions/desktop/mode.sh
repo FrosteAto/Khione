@@ -18,10 +18,13 @@ OFFICIAL_PACKAGES=(
   wine wine-mono wine-gecko winetricks 7zip
   realtime-privileges
   lib32-pipewire lib32-libpulse lib32-alsa-lib lib32-alsa-plugins
-  vulkan-radeon lib32-vulkan-radeon xf86-video-amdgpu
   gimp inkscape carla ark qbittorrent prismlauncher protontricks kamoso
   arch-audit informant audit
 )
+
+# The installer adds graphics drivers for the GPU it finds; Steam's 32-bit games need
+# the 32-bit Vulkan driver as well.
+GPU_DRIVERS_32BIT=true
 
 AUR_PACKAGES=(
   discord betterdiscord-installer-bin betterdiscordctl visual-studio-code-bin

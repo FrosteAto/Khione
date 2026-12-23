@@ -79,7 +79,7 @@ Drives formatted exFAT or NTFS have no Unix groups, so skip the commands above f
 
 Once your libraries are in, add Khione's plugins: Trakt and MyAnimeList sync, Skip Intro buttons, and anime metadata. Run **"Set Up Jellyfin Plugins"** from KRunner and answer its questions. It takes about 10 minutes, most of it creating a MyAnimeList API app. Running it again is safe: it skips whatever is already done.
 
-For hardware transcoding, open your profile icon → **Dashboard** → **Playback** → **Transcoding** (it's the admin Dashboard, not your own Settings → Playback; direct link: `http://<server-ip>:8096/web/#/dashboard/playback/transcoding`). Set **Hardware acceleration** to **Video Acceleration API (VAAPI)**, the VA-API device to `/dev/dri/renderD128`, tick the codecs under **Enable hardware decoding for**, and save. Khione installs Intel's VA-API driver.
+For hardware transcoding, open your profile icon → **Dashboard** → **Playback** → **Transcoding** (it's the admin Dashboard, not your own Settings → Playback; direct link: `http://<server-ip>:8096/web/#/dashboard/playback/transcoding`). Set **Hardware acceleration** to **Video Acceleration API (VAAPI)**, the VA-API device to `/dev/dri/renderD128`, tick the codecs under **Enable hardware decoding for**, and save. Khione installs the VA-API driver for your Intel or AMD GPU.
 
 Jellyfin can't write into your media folders (its sandbox keeps them read-only), so leave "Save artwork into media folders" off in each library's settings.
 

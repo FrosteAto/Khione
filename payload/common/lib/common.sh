@@ -41,6 +41,51 @@ enable_multilib() {
   fi
 }
 
+# Graphics drivers for the GPUs in this machine, one package name per line. Mesa already
+# covers OpenGL; these add Vulkan, hardware video decoding (VA-API: AMD's ships in Mesa,
+# Intel's is intel-media-driver, which Jellyfin's transcoding also uses) and AMD's X11
+# driver. Two GPUs get both sets. Reads sysfs, so it works in the installer's chroot.
+gpu_driver_packages() {
+  local with_32bit="${1:-false}" pci_dir="${KHIONE_PCI_DIR:-/sys/bus/pci/devices}"
+  local dev amd=false intel=false nvidia=false
+  for dev in "$pci_dir"/*; do
+    [[ -r "$dev/class" && -r "$dev/vendor" ]] || continue
+    [[ "$(<"$dev/class")" == 0x03* ]] || continue  # display controllers only
+    case "$(<"$dev/vendor")" in
+      0x1002) amd=true ;;
+      0x8086) intel=true ;;
+      0x10de) nvidia=true ;;
+    esac
+  done
+
+  local pkgs=() found=()
+  if $amd; then
+    found+=(AMD)
+    pkgs+=(vulkan-radeon xf86-video-amdgpu)
+    if $with_32bit; then pkgs+=(lib32-vulkan-radeon); fi
+  fi
+  if $intel; then
+    found+=(Intel)
+    pkgs+=(vulkan-intel intel-media-driver)
+    if $with_32bit; then pkgs+=(lib32-vulkan-intel); fi
+  fi
+  if $nvidia; then
+    found+=(NVIDIA)
+    pkgs+=(vulkan-nouveau)
+    if $with_32bit; then pkgs+=(lib32-vulkan-nouveau); fi
+  fi
+
+  if ((${#found[@]} == 0)); then
+    echo "Graphics: no AMD, Intel or NVIDIA GPU found, so Mesa's defaults only." >&2
+    return 0
+  fi
+  echo "Graphics: ${found[*]}, so installing ${pkgs[*]}." >&2
+  if $nvidia; then
+    echo "Graphics: NVIDIA gets the open nouveau driver; Khione doesn't set up NVIDIA's own yet." >&2
+  fi
+  printf '%s\n' "${pkgs[@]}"
+}
+
 install_official_packages() {
   local -n pkgs="$1"
   echo "Installing official packages..."

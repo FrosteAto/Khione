@@ -153,6 +153,7 @@ if ! declare -p AUR_UPDATE_CHECKS >/dev/null 2>&1; then
 fi
 SETUP_SECURITY_HARDENING="${SETUP_SECURITY_HARDENING:-false}"
 FIM_SCOPE="${FIM_SCOPE:-full}"
+GPU_DRIVERS_32BIT="${GPU_DRIVERS_32BIT:-false}"
 
 init_paths "$REPO_ROOT" "$ARCH_USER"
 
@@ -212,6 +213,8 @@ enable_multilib
 ensure_git
 
 section "Installing official packages"
+mapfile -t GPU_PACKAGES < <(gpu_driver_packages "$GPU_DRIVERS_32BIT")
+OFFICIAL_PACKAGES+=("${GPU_PACKAGES[@]}")
 install_official_packages OFFICIAL_PACKAGES
 flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo || true
 
