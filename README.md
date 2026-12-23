@@ -130,7 +130,7 @@ Server Edition opts into a full hardening pass: a default-deny firewall scoped t
   "lineColor": "#8a9a5b",
   "titleColor": "#283618",
   "edgeLabelBackground": "#f5eed8"
-}, "flowchart": {"nodeSpacing": 12, "rankSpacing": 34, "wrappingWidth": 600, "padding": 9, "subGraphTitleMargin": {"top": 6, "bottom": 8}}}}%%
+}, "flowchart": {"nodeSpacing": 6, "rankSpacing": 18, "wrappingWidth": 600, "padding": 8, "subGraphTitleMargin": {"top": 6, "bottom": 8}}}}%%
 flowchart TD
     %% The kill switch comes first so that linkStyle 1,2 below can paint it red
     GLUETUN --- DRIVE
@@ -154,23 +154,23 @@ flowchart TD
 
     subgraph ADMIN["<b>FILES + ADMIN</b>"]
         SAMBA("<b>Samba</b> :445<br/>shared folders")
-        COCKPIT("<b>Cockpit</b> :9090<br/>disks, RAID, shares")
+        COCKPIT("<b>Cockpit</b> :9090<br/>disks, shares")
         SSH("<b>SSH</b> :22<br/>terminal")
         NAMES("<b>Avahi + wsdd</b><br/>find it by name")
     end
 
     subgraph SMART["<b>SMART HOME</b>"]
         HA("<b>Home Assistant</b> :8123<br/>Docker, Zigbee-ready")
-        PANELS("<b>Khione Dashboard</b><br/>Weather, Home, Plants,<br/>Meals, Recipes,<br/>Security, TODO")
+        PANELS("<b>Khione Dashboard</b><br/>Weather, Home,<br/>Plants, Meals,<br/>Recipes, Security,<br/>TODO")
     end
 
     subgraph MEDIA["<b>MEDIA + PHOTOS</b>"]
-        JELLYFIN("<b>Jellyfin</b> :8096<br/>films, shows, music")
+        JELLYFIN("<b>Jellyfin</b> :8096<br/>films, TV, music")
         IMMICH("<b>Immich</b> :2283<br/>Docker, photos")
         IMMICHPARTS("<b>Immich's helpers</b><br/>Postgres, Valkey,<br/>machine learning")
     end
 
-    subgraph APPS["<b>DOWNLOAD APPS</b> (Docker)"]
+    subgraph APPS["<b>DOWNLOADS</b> (Docker)"]
         SEERR("<b>Seerr</b> :5055<br/>requests")
         SONARR("<b>Sonarr</b> :8989<br/>shows")
         RADARR("<b>Radarr</b> :7878<br/>films")
@@ -179,21 +179,21 @@ flowchart TD
     end
 
     subgraph WATCH["<b>GUARDS</b>"]
-        HARDEN("<b>Hardening</b><br/>sshd, PAM, sysctl,<br/>Docker, Jellyfin")
+        HARDEN("<b>Hardening</b><br/>sshd, PAM,<br/>sysctl, Docker,<br/>Jellyfin")
         AIDE("<b>AIDE</b><br/>changed files")
         AUDITD("<b>auditd</b><br/>odd programs")
         ARCHAUDIT("<b>arch-audit</b><br/>security holes")
         NETWATCH("<b>netwatch</b><br/>odd traffic out")
-        NETNOISE("<b>netnoise</b><br/>blocked traffic in")
-        HEALTH("<b>smartd + temps</b><br/>disk health, heat")
+        NETNOISE("<b>netnoise</b><br/>blocked traffic")
+        HEALTH("<b>smartd + temps</b><br/>disks, heat")
         HARDEN ~~~ AIDE
         AUDITD ~~~ ARCHAUDIT
         NETWATCH ~~~ NETNOISE
     end
 
-    DRIVE[("<b>Media drive</b><br/>libraries + downloads")]
+    DRIVE[("<b>Media drive</b><br/>library, downloads")]
 
-    subgraph GLUETUN["<b>GLUETUN KILL SWITCH</b><br/>"]
+    subgraph GLUETUN["<b>GLUETUN KILL SWITCH</b>"]
         PROWLARR("<b>Prowlarr</b> :9696<br/>torrent sites")
         QBIT("<b>qBittorrent</b> :8090<br/>downloads")
         FLARE("<b>FlareSolverr</b><br/>Cloudflare checks")
@@ -205,13 +205,13 @@ flowchart TD
         ARRSITES("<b>khione-arr-sites</b><br/>adds missed sites")
         RESTIC("<b>restic</b><br/>daily backup")
         ETCKEEPER("<b>etckeeper</b><br/>history of /etc")
-        DDNS("<b>khione-ddns</b><br/>tracks home address")
+        DDNS("<b>khione-ddns</b><br/>tracks home IP")
         PACMAN ~~~ CONTAINERS
         RESTIC ~~~ ETCKEEPER
         DDNS ~~~ ARRSITES
     end
 
-    subgraph OUT["<b>OUT THROUGH YOUR HOME CONNECTION</b>"]
+    subgraph OUT["<b>OUT VIA YOUR HOME CONNECTION</b>"]
         direction TB
         RSYNCNET("<b>rsync.net</b><br/>encrypted backups")
         DUCKDNS("<b>DuckDNS</b><br/>the VPN's name")
@@ -220,9 +220,9 @@ flowchart TD
         REST("<b>Everything else</b><br/>updates, artwork")
     end
 
-    subgraph TUNNEL["<b>OUT THROUGH PROTONVPN ONLY</b>"]
-        PROTON("<b>ProtonVPN</b><br/>if it drops, all three<br/>lose the internet")
-        SITES("<b>Torrent sites + peers</b><br/>never see your address")
+    subgraph TUNNEL["<b>OUT VIA PROTONVPN</b>"]
+        PROTON("<b>ProtonVPN</b><br/>if it drops,<br/>no internet")
+        SITES("<b>Torrent sites + peers</b><br/>never see your IP")
     end
 
     AWAY ==> ROUTER ==> DOOR
