@@ -119,6 +119,15 @@ class Compose(unittest.TestCase):
             self.assertEqual("WIREGUARD_PRIVATE_KEY" in env, name == "gluetun", name)
             self.assertNotIn("env_file", service, name)
 
+    def test_the_theme_reaches_the_apps_with_web_pages_of_their_own(self):
+        for name in ("prowlarr", "sonarr", "radarr", "lidarr", "bazarr", "seerr"):
+            mounts = {v["target"]: v for v in self.services[name]["volumes"]}
+            self.assertTrue(mounts["/khione-theme"]["source"].endswith("/theme"), name)
+            self.assertTrue(mounts["/khione-theme"]["read_only"], name)
+            self.assertEqual("/custom-cont-init.d" in mounts, name != "seerr", name)
+        [hook] = self.services["seerr"]["post_start"]
+        self.assertIn("node /khione-theme/seerr.mjs || true", hook["command"])
+
 
 class Install(unittest.TestCase):
     def test_every_variable_the_compose_file_uses_is_in_env(self):
@@ -146,6 +155,12 @@ class Install(unittest.TestCase):
         body = function_body("configure_arr")
         self.assertIn("/etc/systemd/system/arr.service", body)
         self.assertNotRegex(body, r"systemctl\S* enable[^\n]*arr\.service")
+
+    def test_every_theme_file_is_installed(self):
+        body = function_body("configure_arr")
+        for path in (COMPOSE.parent / "theme").rglob("*"):
+            if path.is_file():
+                self.assertIn(path.name, body)
 
     def test_backup_includes_the_apps(self):
         text = BACKUP.read_text()

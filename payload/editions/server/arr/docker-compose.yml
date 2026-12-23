@@ -20,6 +20,10 @@
 # path inside the containers. Downloads go to MEDIA_DIR/downloads, so once a
 # torrent finishes, moving it into the library is a rename on the same drive.
 #
+# ./theme holds the apps' Catppuccin Mocha colours. linuxserver.io images
+# run what's in /custom-cont-init.d at every start; Seerr has no such
+# folder, so compose runs its script once the container is up.
+#
 # Docker publishes ports past ufw, so khione-docker-user-lockdown keeps
 # every web port here to the LAN and the WireGuard VPN.
 #
@@ -97,6 +101,8 @@ services:
       PROWLARR__AUTH__APIKEY: ${PROWLARR_API_KEY}
     volumes:
       - /var/lib/arr/prowlarr:/config
+      - ./theme:/khione-theme:ro
+      - ./theme/init:/custom-cont-init.d:ro
     restart: always
 
   flaresolverr:
@@ -119,6 +125,8 @@ services:
       SONARR__AUTH__APIKEY: ${SONARR_API_KEY}
     volumes:
       - /var/lib/arr/sonarr:/config
+      - ./theme:/khione-theme:ro
+      - ./theme/init:/custom-cont-init.d:ro
       - ${MEDIA_DIR}:${MEDIA_DIR}
     ports:
       - '8989:8989'
@@ -136,6 +144,8 @@ services:
       RADARR__AUTH__APIKEY: ${RADARR_API_KEY}
     volumes:
       - /var/lib/arr/radarr:/config
+      - ./theme:/khione-theme:ro
+      - ./theme/init:/custom-cont-init.d:ro
       - ${MEDIA_DIR}:${MEDIA_DIR}
     ports:
       - '7878:7878'
@@ -153,6 +163,8 @@ services:
       LIDARR__AUTH__APIKEY: ${LIDARR_API_KEY}
     volumes:
       - /var/lib/arr/lidarr:/config
+      - ./theme:/khione-theme:ro
+      - ./theme/init:/custom-cont-init.d:ro
       - ${MEDIA_DIR}:${MEDIA_DIR}
     ports:
       - '8686:8686'
@@ -169,6 +181,8 @@ services:
       TZ: ${TZ}
     volumes:
       - /var/lib/arr/bazarr:/config
+      - ./theme:/khione-theme:ro
+      - ./theme/init:/custom-cont-init.d:ro
       # Subtitles go next to the episodes and films.
       - ${MEDIA_DIR}:${MEDIA_DIR}
     ports:
@@ -186,6 +200,10 @@ services:
       LOG_LEVEL: info
     volumes:
       - /var/lib/arr/seerr:/app/config
+      - ./theme:/khione-theme:ro
+    post_start:
+      # Never a reason for the stack not to start.
+      - command: ["/bin/sh", "-c", "node /khione-theme/seerr.mjs || true"]
     ports:
       - '5055:5055'
     networks:

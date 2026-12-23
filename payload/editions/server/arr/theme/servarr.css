@@ -1,0 +1,310 @@
+/* Khione Mocha for Sonarr, Radarr, Lidarr and Prowlarr. khione-theme.sh adds this file to
+   each app's pages at every container start.
+
+   The four apps share one frontend, which writes about 160 named colours onto <html> from
+   JavaScript. !important here wins over those. A name an app doesn't use does nothing.
+
+   Exact Catppuccin Mocha (https://catppuccin.com/palette), as in the Jellyfin theme: accent
+   mauve, crust text on accent fills, crust chrome, base content, surface0 and up for cards
+   and inputs. */
+
+:root {
+  color-scheme: dark;
+
+  /* Text */
+  --textColor: #cdd6f4 !important;
+  --defaultColor: #cdd6f4 !important;
+  --infoTextColor: #11111b !important;
+  --white: #cdd6f4 !important;
+  --offWhite: #cdd6f4 !important;
+  --lightGray: #45475a !important;
+  --gray: #7f849c !important;
+  --mediumGray: #7f849c !important;
+  --darkGray: #7f849c !important;
+  --dimColor: #7f849c !important;
+  --black: #11111b !important;
+  --disabledColor: #6c7086 !important;
+  --helpTextColor: #a6adc8 !important;
+  --advancedFormLabelColor: #fab387 !important;
+
+  /* Accents and states */
+  --themeBlue: #cba6f7 !important;
+  --themeAlternateBlue: #cba6f7 !important;
+  --sonarrBlue: #cba6f7 !important;
+  --radarrYellow: #cba6f7 !important;
+  --lidarrGreen: #cba6f7 !important;
+  --themeRed: #f38ba8 !important;
+  --themeDarkColor: #181825 !important;
+  --themeLightColor: #45475a !important;
+  --primaryColor: #89b4fa !important;
+  --successColor: #a6e3a1 !important;
+  --dangerColor: #f38ba8 !important;
+  --warningColor: #fab387 !important;
+  --infoColor: #89dceb !important;
+  --queueColor: #cba6f7 !important;
+  --purple: #cba6f7 !important;
+  --pink: #f5c2e7 !important;
+  --torrentColor: #a6e3a1 !important;
+  --usenetColor: #89dceb !important;
+  --sliderAccentColor: #cba6f7 !important;
+
+  /* Links */
+  --linkColor: #cba6f7 !important;
+  --linkHoverColor: #b4befe !important;
+
+  /* Labels */
+  --inverseLabelColor: #bac2de !important;
+  --inverseLabelTextColor: #313244 !important;
+  --disabledLabelColor: transparent !important;
+
+  /* Page, header, sidebar and toolbar */
+  --pageBackground: #1e1e2e !important;
+  --pageFooterBackground: #181825 !important;
+  --pageHeaderBackgroundColor: #11111b !important;
+  --sidebarColor: #cdd6f4 !important;
+  --sidebarBackgroundColor: #11111b !important;
+  --sidebarActiveBackgroundColor: #181825 !important;
+  --toolbarColor: #cdd6f4 !important;
+  --toolbarBackgroundColor: #181825 !important;
+  --toolbarMenuItemBackgroundColor: #313244 !important;
+  --toolbarMenuItemHoverBackgroundColor: #45475a !important;
+  --toolbarLabelColor: #a6adc8 !important;
+  --toobarButtonHoverColor: #cba6f7 !important; /* spelt this way in the apps */
+  --scrollbarBackgroundColor: #45475a !important;
+  --scrollbarHoverBackgroundColor: #585b70 !important;
+
+  /* Menus */
+  --menuItemColor: #cdd6f4 !important;
+  --menuItemHoverColor: #cba6f7 !important;
+  --menuItemHoverBackgroundColor: #45475a !important;
+
+  /* Borders and inputs */
+  --borderColor: #45475a !important;
+  --inputBackgroundColor: #313244 !important;
+  --inputReadOnlyBackgroundColor: #181825 !important;
+  --inputHoverBackgroundColor: rgba(205, 214, 244, .12) !important;
+  --inputSelectedBackgroundColor: rgba(203, 166, 247, .16) !important;
+  --inputBorderColor: #45475a !important;
+  --inputBoxShadowColor: transparent !important;
+  --inputFocusBorderColor: #cba6f7 !important;
+  --inputFocusBoxShadowColor: rgba(203, 166, 247, .35) !important;
+  --inputErrorBorderColor: #f38ba8 !important;
+  --inputErrorBoxShadowColor: rgba(243, 139, 168, .35) !important;
+  --inputWarningBorderColor: #fab387 !important;
+  --inputWarningBoxShadowColor: rgba(250, 179, 135, .35) !important;
+  --disabledInputColor: #6c7086 !important;
+  --disabledCheckInputColor: #45475a !important;
+
+  /* Buttons */
+  --defaultButtonTextColor: #cdd6f4 !important;
+  --defaultButtonBackgroundColor: #313244 !important;
+  --defaultBackgroundColor: #313244 !important;
+  --defaultBorderColor: #45475a !important;
+  --defaultHoverBackgroundColor: #45475a !important;
+  --defaultHoverBorderColor: #585b70 !important;
+  --primaryBackgroundColor: #cba6f7 !important;
+  --primaryBorderColor: #cba6f7 !important;
+  --primaryHoverBackgroundColor: #b4befe !important;
+  --primaryHoverBorderColor: #b4befe !important;
+  --successBackgroundColor: #a6e3a1 !important;
+  --successBorderColor: #a6e3a1 !important;
+  --successHoverBackgroundColor: #94e2d5 !important;
+  --successHoverBorderColor: #94e2d5 !important;
+  --warningBackgroundColor: #fab387 !important;
+  --warningBorderColor: #fab387 !important;
+  --warningHoverBackgroundColor: #f9e2af !important;
+  --warningHoverBorderColor: #f9e2af !important;
+  --dangerBackgroundColor: #f38ba8 !important;
+  --dangerBorderColor: #f38ba8 !important;
+  --dangerHoverBackgroundColor: #eba0ac !important;
+  --dangerHoverBorderColor: #eba0ac !important;
+  --iconButtonDisabledColor: #6c7086 !important;
+  --iconButtonHoverColor: #cba6f7 !important;
+  --iconButtonHoverLightColor: #cba6f7 !important;
+
+  /* Dialogs, popovers and cards */
+  --modalBackdropBackgroundColor: rgba(17, 17, 27, .7) !important;
+  --modalBackgroundColor: #181825 !important;
+  --modalCloseButtonHoverColor: #cba6f7 !important;
+  --cardBackgroundColor: #313244 !important;
+  --cardAlternateBackgroundColor: #313244 !important;
+  --cardCenterBackgroundColor: #1e1e2e !important;
+  --cardShadowColor: #11111b !important;
+  --popoverTitleBackgroundColor: #313244 !important;
+  --popoverTitleBorderColor: #45475a !important;
+  --popoverBodyBackgroundColor: #181825 !important;
+  --popoverShadowColor: rgba(17, 17, 27, .6) !important;
+  --popoverArrowBorderColor: #45475a !important;
+  --popoverTitleBackgroundInverseColor: #313244 !important;
+  --popoverTitleBorderInverseColor: #45475a !important;
+  --popoverShadowInverseColor: rgba(17, 17, 27, .6) !important;
+  --popoverArrowBorderInverseColor: #45475a !important;
+
+  /* Alerts */
+  --alertDangerColor: #cdd6f4 !important;
+  --alertDangerBorderColor: #f38ba8 !important;
+  --alertDangerBackgroundColor: rgba(243, 139, 168, .12) !important;
+  --alertInfoColor: #cdd6f4 !important;
+  --alertInfoBorderColor: #89b4fa !important;
+  --alertInfoBackgroundColor: rgba(137, 180, 250, .12) !important;
+  --alertSuccessColor: #cdd6f4 !important;
+  --alertSuccessBorderColor: #a6e3a1 !important;
+  --alertSuccessBackgroundColor: rgba(166, 227, 161, .12) !important;
+  --alertWarningColor: #cdd6f4 !important;
+  --alertWarningBorderColor: #fab387 !important;
+  --alertWarningBackgroundColor: rgba(250, 179, 135, .12) !important;
+
+  /* Library pages, calendar and tables */
+  --addMovieBackgroundColor: #181825 !important;
+  --movieBackgroundColor: #1e1e2e !important;
+  --addSeriesBackgroundColor: #181825 !important;
+  --seriesBackgroundColor: #1e1e2e !important;
+  --seasonBackgroundColor: #313244 !important;
+  --episodesBackgroundColor: #181825 !important;
+  --collapseButtonBackgroundColor: #181825 !important;
+  --addArtistBackgroundColor: #181825 !important;
+  --artistBackgroundColor: #1e1e2e !important;
+  --albumBackgroundColor: #313244 !important;
+  --trackBackgroundColor: #181825 !important;
+  --searchIconContainerBackgroundColor: #45475a !important;
+  --tableRowHoverBackgroundColor: rgba(205, 214, 244, .07) !important;
+  --calendarBackgroundColor: #181825 !important;
+  --calendarTodayBackgroundColor: #313244 !important;
+  --calendarBorderColor: #313244 !important;
+  --calendarTextDim: #a6adc8 !important;
+  --calendarTextDimAlternate: #cdd6f4 !important;
+  --progressBarBackgroundColor: #45475a !important;
+  --progressBarFrontTextColor: #11111b !important;
+  --progressBarBackTextColor: #cdd6f4 !important;
+  --logEventsBackgroundColor: #181825 !important;
+  --chartBackgroundColor: #181825 !important;
+  --swiper-theme-color: #cba6f7 !important;
+
+  /* The login page */
+  --panelBackground: #181825 !important;
+  --failedColor: #f38ba8 !important;
+  --forgotPasswordColor: #a6adc8 !important;
+  --forgotPasswordAltColor: #cba6f7 !important;
+}
+
+/* Fixed colours the apps have no name for. The class names end in a hash that changes with
+   each release, so these match on the part before it. */
+
+/* Pale fills need dark text: buttons, filled labels, keys. */
+[class*="Button-primary-"], [class*="Button-success-"],
+[class*="Button-warning-"], [class*="Button-danger-"],
+[class*="Label-label-"]:is([class*="Label-danger-"], [class*="Label-info-"], [class*="Label-primary-"],
+  [class*="Label-success-"], [class*="Label-warning-"], [class*="Label-queue-"],
+  [class*="Label-purple-"], [class*="ProtocolLabel-"],
+  [class*="PrivacyLabel-"]):not([class*="Label-outline-"]),
+.panel-body .button {
+  color: #11111b !important;
+}
+[class*="InfoLabel-outline-"] {
+  background-color: transparent !important;
+}
+[class*="KeyboardShortcutsModalContent-key-"] {
+  background-color: #45475a !important;
+}
+
+/* Tick boxes: unticked, the app fills these with its light text colour. */
+[class*="CheckInput-input-"] {
+  border-color: #585b70 !important;
+}
+[class*="CheckInput-isNotChecked-"] {
+  background-color: #313244 !important;
+}
+[class*="CheckInput-input-"]:not([class*="CheckInput-isNotChecked-"]) {
+  color: #11111b !important;
+}
+
+.remember-me {
+  accent-color: #cba6f7;
+}
+
+/* Greys and pale fills. */
+[class*="TextArea-readOnly-"], [class*="EnhancedSelectInputOption-isDisabled-"],
+[class*="LogsTableDetailsModal-detailsText-"], [class*="IndexPoster-nextAiring-"],
+[class*="CollectionMovie-title-"], [class*="DownloadProtocolItem-qualityProfileItem-"],
+[class*="styles-logoContainer-"] {
+  background: #181825 !important;
+  color: #cdd6f4 !important;
+}
+[class*="IndexPoster-controls-"], [class*="IndexBanner-controls-"], [class*="CollectionMovie-controls-"],
+[class*="DiscoverMoviePoster-controls-"], [class*="MovieCreditPoster-controls-"],
+[class*="IndexProgressBar-progress-"], [class*="IndexProgressBar-progressRadius-"],
+[class*="QualityDefinition-track-"], [class*="NamingModal-footNote-"] code,
+[class*="QueryParameterModal-footNote-"] code,
+[class*="NamingOption-option-"]:hover > *, [class*="QueryParameterOption-option-"]:hover > * {
+  background-color: #45475a !important;
+}
+[class*="EpisodeDetailsModalContent-selectedTab-"], [class*="IndexerInfoModalContent-selectedTab-"] {
+  background-color: rgba(205, 214, 244, .07) !important;
+}
+[class*="QualityDefinition-thumb-"] {
+  background-color: #cba6f7 !important;
+}
+[class*="SeasonPassSeason-allEpisodes-"], [class*="AlbumStudioAlbum-allTracks-"] {
+  background-color: #a6e3a1 !important;
+  color: #11111b !important;
+}
+[class*="AlbumStudioAlbum-missingWanted-"] {
+  background-color: #f38ba8 !important;
+  color: #11111b !important;
+}
+
+/* Lines. */
+[class*="FieldSet-legend-"], [class*="Settings-link-"], [class*="Updates-info-"],
+[class*="AppUpdatedModalContent-changes-"], [class*="PageToolbarSeparator-separator-"],
+[class*="TagInputTag-editContainer-"], [class*="TableOptionsColumn-column-"], [class*="TableRowCell-cell-"],
+[class*="QualityProfileItem-qualityProfileItem-"], [class*="QualityProfileItemGroup-qualityProfileItemGroup-"],
+[class*="QualityProfileFormatItem-qualityProfileFormatItem-"],
+[class*="DownloadProtocolItem-qualityProfileItem-"], [class*="LogsTableDetailsModal-detailsText-"],
+[class*="styles-logoContainer-"], [class*="Placeholder-"] {
+  border-color: #45475a !important;
+}
+
+/* Icons and text. */
+[class*="alreadyExistsIcon-"], [class*="upToDateIcon-"] {
+  color: #a6e3a1 !important;
+}
+[class*="DiscoverMoviePoster-existing-"] {
+  border-color: #a6e3a1 transparent transparent !important;
+}
+[class*="PageHeader-translat"] {
+  color: #cdd6f4 !important;
+}
+[class*="PageHeader-translat"]:hover, [class*="PageHeader-actionMenu-"]:hover,
+[class*="PageHeaderActionsMenu-menuButton-"]:hover, [class*="PageMenuButton-menuButton-"]:hover,
+[class*="PageJumpBarItem-jumpBarItem-"]:hover, [class*="Settings-link-"]:hover,
+[class*="IndexPoster-action-"]:hover, [class*="IndexBanner-action-"]:hover {
+  color: #cba6f7 !important;
+}
+[class*="PageHeader-donate-"]:hover {
+  color: #eba0ac !important;
+}
+[class*="PageHeader-appTitle-"], [class*="NavigationButton-"] {
+  color: #cdd6f4 !important;
+}
+[class*="StarRating-backStar-"] {
+  color: #45475a !important;
+}
+[class*="StarRating-frontStar-"] {
+  color: #f9e2af !important;
+}
+[class*="-sizeOnDisk-"], [class*="-albumCount-"], [class*="-mediumFormat-"], [class*="-additionalInfo-"],
+[class*="FieldSet-small-"], [class*="-footNote"], [class*="-inputUnit-"], [class*="-userAgent-"],
+[class*="-notAllowed-"] {
+  color: #a6adc8 !important;
+}
+[class*="LogsTableRow-info-"] {
+  color: #89b4fa !important;
+}
+[class*="LogsTableRow-debug-"], [class*="LogsTableRow-trace-"] {
+  color: #7f849c !important;
+}
+
+/* The calendar's "full colour events" option. */
+[class*="CalendarEvent-"][class*="fullColor"] {
+  background-color: #313244 !important;
+}

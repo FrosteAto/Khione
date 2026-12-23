@@ -1,0 +1,309 @@
+/* Khione Mocha for Bazarr. khione-theme.sh adds this file to Bazarr's page at every container
+   start.
+
+   Bazarr is built on Mantine, whose colours are all named variables that Bazarr's JavaScript
+   fills in; !important here wins over those. The dark half also covers Bazarr's light theme, so
+   it is Mocha whichever one is chosen.
+
+   Exact Catppuccin Mocha (https://catppuccin.com/palette), as in the Jellyfin theme: accent
+   mauve, crust text on accent fills, crust chrome, base content, surface0 and up for cards
+   and inputs. */
+
+:root[data-mantine-color-scheme] {
+  color-scheme: dark;
+
+  --mantine-color-body: #1e1e2e !important;
+  --mantine-color-text: #cdd6f4 !important;
+  --mantine-color-bright: #cdd6f4 !important;
+  --mantine-color-dimmed: #a6adc8 !important;
+  --mantine-color-placeholder: #7f849c !important;
+  --mantine-color-anchor: #cba6f7 !important;
+  --mantine-color-error: #f38ba8 !important;
+  --mantine-color-success: #a6e3a1 !important;
+  --mantine-color-default: #313244 !important;
+  --mantine-color-default-hover: #45475a !important;
+  --mantine-color-default-color: #cdd6f4 !important;
+  --mantine-color-default-border: #45475a !important;
+  --mantine-color-disabled: #313244 !important;
+  --mantine-color-disabled-color: #6c7086 !important;
+  --mantine-color-disabled-border: #45475a !important;
+
+  /* Text on a filled button or tick box. */
+  --mantine-color-white: #11111b !important;
+  --mantine-primary-color-contrast: #11111b !important;
+
+  /* The dark theme's greys: 0 to 3 text, 4 to 6 lines and raised surfaces, 7 to 9 the page. */
+  --mantine-color-dark-0: #cdd6f4 !important;
+  --mantine-color-dark-1: #bac2de !important;
+  --mantine-color-dark-2: #a6adc8 !important;
+  --mantine-color-dark-3: #7f849c !important;
+  --mantine-color-dark-4: #45475a !important;
+  --mantine-color-dark-5: #45475a !important;
+  --mantine-color-dark-6: #313244 !important;
+  --mantine-color-dark-7: #1e1e2e !important;
+  --mantine-color-dark-8: #181825 !important;
+  --mantine-color-dark-9: #11111b !important;
+
+  --mantine-color-dark-filled: #a6adc8 !important;
+  --mantine-color-dark-filled-hover: #bac2de !important;
+  --mantine-color-dark-light: #313244 !important;
+  --mantine-color-dark-light-hover: #45475a !important;
+  --mantine-color-dark-light-color: #cdd6f4 !important;
+  --mantine-color-dark-outline: #a6adc8 !important;
+  --mantine-color-dark-outline-hover: rgba(205, 214, 244, .07) !important;
+  --mantine-color-dark-text: #cdd6f4 !important;
+
+  --mantine-color-gray-filled: #a6adc8 !important;
+  --mantine-color-gray-filled-hover: #bac2de !important;
+  --mantine-color-gray-light: #313244 !important;
+  --mantine-color-gray-light-hover: #45475a !important;
+  --mantine-color-gray-light-color: #cdd6f4 !important;
+  --mantine-color-gray-outline: #a6adc8 !important;
+  --mantine-color-gray-outline-hover: rgba(205, 214, 244, .07) !important;
+  --mantine-color-gray-text: #cdd6f4 !important;
+
+  --mantine-color-secondary-filled: #a6adc8 !important;
+  --mantine-color-secondary-filled-hover: #bac2de !important;
+  --mantine-color-secondary-light: #313244 !important;
+  --mantine-color-secondary-light-hover: #45475a !important;
+  --mantine-color-secondary-light-color: #cdd6f4 !important;
+  --mantine-color-secondary-outline: #a6adc8 !important;
+  --mantine-color-secondary-outline-hover: rgba(205, 214, 244, .07) !important;
+  --mantine-color-secondary-text: #cdd6f4 !important;
+
+  /* Accents: Bazarr's own names first, then the plain colours it also uses. */
+  --mantine-color-brand-filled: #cba6f7 !important;
+  --mantine-color-brand-filled-hover: #b4befe !important;
+  --mantine-color-brand-light: rgba(203, 166, 247, .15) !important;
+  --mantine-color-brand-light-hover: rgba(203, 166, 247, .25) !important;
+  --mantine-color-brand-light-color: #cba6f7 !important;
+  --mantine-color-brand-outline: #cba6f7 !important;
+  --mantine-color-brand-outline-hover: rgba(203, 166, 247, .1) !important;
+  --mantine-color-brand-text: #cba6f7 !important;
+  --mantine-color-brand-0: rgba(203, 166, 247, .15) !important;
+  --mantine-color-brand-3: #cba6f7 !important;
+  --mantine-color-brand-4: #cba6f7 !important;
+  --mantine-color-brand-5: #cba6f7 !important;
+  --mantine-color-brand-6: #cba6f7 !important;
+  --mantine-color-brand-9: #cba6f7 !important;
+
+  --mantine-color-danger-filled: #f38ba8 !important;
+  --mantine-color-danger-filled-hover: #eba0ac !important;
+  --mantine-color-danger-light: rgba(243, 139, 168, .15) !important;
+  --mantine-color-danger-light-hover: rgba(243, 139, 168, .25) !important;
+  --mantine-color-danger-light-color: #f38ba8 !important;
+  --mantine-color-danger-outline: #f38ba8 !important;
+  --mantine-color-danger-outline-hover: rgba(243, 139, 168, .1) !important;
+  --mantine-color-danger-text: #f38ba8 !important;
+  --mantine-color-danger-0: rgba(243, 139, 168, .15) !important;
+  --mantine-color-danger-6: #f38ba8 !important;
+  --mantine-color-danger-8: #f38ba8 !important;
+
+  --mantine-color-red-filled: #f38ba8 !important;
+  --mantine-color-red-filled-hover: #eba0ac !important;
+  --mantine-color-red-light: rgba(243, 139, 168, .15) !important;
+  --mantine-color-red-light-hover: rgba(243, 139, 168, .25) !important;
+  --mantine-color-red-light-color: #f38ba8 !important;
+  --mantine-color-red-outline: #f38ba8 !important;
+  --mantine-color-red-outline-hover: rgba(243, 139, 168, .1) !important;
+  --mantine-color-red-text: #f38ba8 !important;
+  --mantine-color-red-4: #f38ba8 !important;
+  --mantine-color-red-6: #f38ba8 !important;
+  --mantine-color-red-8: #f38ba8 !important;
+
+  --mantine-color-warning-filled: #f9e2af !important;
+  --mantine-color-warning-filled-hover: #fab387 !important;
+  --mantine-color-warning-light: rgba(249, 226, 175, .15) !important;
+  --mantine-color-warning-light-hover: rgba(249, 226, 175, .25) !important;
+  --mantine-color-warning-light-color: #f9e2af !important;
+  --mantine-color-warning-outline: #f9e2af !important;
+  --mantine-color-warning-outline-hover: rgba(249, 226, 175, .1) !important;
+  --mantine-color-warning-text: #f9e2af !important;
+  --mantine-color-warning-6: #f9e2af !important;
+
+  --mantine-color-yellow-filled: #f9e2af !important;
+  --mantine-color-yellow-filled-hover: #fab387 !important;
+  --mantine-color-yellow-light: rgba(249, 226, 175, .15) !important;
+  --mantine-color-yellow-light-hover: rgba(249, 226, 175, .25) !important;
+  --mantine-color-yellow-light-color: #f9e2af !important;
+  --mantine-color-yellow-outline: #f9e2af !important;
+  --mantine-color-yellow-outline-hover: rgba(249, 226, 175, .1) !important;
+  --mantine-color-yellow-text: #f9e2af !important;
+  --mantine-color-yellow-6: #f9e2af !important;
+
+  --mantine-color-orange-filled: #fab387 !important;
+  --mantine-color-orange-filled-hover: #f9e2af !important;
+  --mantine-color-orange-light: rgba(250, 179, 135, .15) !important;
+  --mantine-color-orange-light-hover: rgba(250, 179, 135, .25) !important;
+  --mantine-color-orange-light-color: #fab387 !important;
+  --mantine-color-orange-outline: #fab387 !important;
+  --mantine-color-orange-outline-hover: rgba(250, 179, 135, .1) !important;
+  --mantine-color-orange-text: #fab387 !important;
+  --mantine-color-orange-6: #fab387 !important;
+
+  --mantine-color-success-filled: #a6e3a1 !important;
+  --mantine-color-success-filled-hover: #94e2d5 !important;
+  --mantine-color-success-light: rgba(166, 227, 161, .15) !important;
+  --mantine-color-success-light-hover: rgba(166, 227, 161, .25) !important;
+  --mantine-color-success-light-color: #a6e3a1 !important;
+  --mantine-color-success-outline: #a6e3a1 !important;
+  --mantine-color-success-outline-hover: rgba(166, 227, 161, .1) !important;
+  --mantine-color-success-text: #a6e3a1 !important;
+  --mantine-color-success-6: #a6e3a1 !important;
+
+  --mantine-color-green-filled: #a6e3a1 !important;
+  --mantine-color-green-filled-hover: #94e2d5 !important;
+  --mantine-color-green-light: rgba(166, 227, 161, .15) !important;
+  --mantine-color-green-light-hover: rgba(166, 227, 161, .25) !important;
+  --mantine-color-green-light-color: #a6e3a1 !important;
+  --mantine-color-green-outline: #a6e3a1 !important;
+  --mantine-color-green-outline-hover: rgba(166, 227, 161, .1) !important;
+  --mantine-color-green-text: #a6e3a1 !important;
+  --mantine-color-green-6: #a6e3a1 !important;
+
+  --mantine-color-teal-filled: #94e2d5 !important;
+  --mantine-color-teal-filled-hover: #a6e3a1 !important;
+  --mantine-color-teal-light: rgba(148, 226, 213, .15) !important;
+  --mantine-color-teal-light-hover: rgba(148, 226, 213, .25) !important;
+  --mantine-color-teal-light-color: #94e2d5 !important;
+  --mantine-color-teal-outline: #94e2d5 !important;
+  --mantine-color-teal-outline-hover: rgba(148, 226, 213, .1) !important;
+  --mantine-color-teal-text: #94e2d5 !important;
+  --mantine-color-teal-8: #94e2d5 !important;
+
+  --mantine-color-info-filled: #89dceb !important;
+  --mantine-color-info-filled-hover: #74c7ec !important;
+  --mantine-color-info-light: rgba(137, 220, 235, .15) !important;
+  --mantine-color-info-light-hover: rgba(137, 220, 235, .25) !important;
+  --mantine-color-info-light-color: #89dceb !important;
+  --mantine-color-info-outline: #89dceb !important;
+  --mantine-color-info-outline-hover: rgba(137, 220, 235, .1) !important;
+  --mantine-color-info-text: #89dceb !important;
+  --mantine-color-info-4: #89dceb !important;
+  --mantine-color-info-6: #89dceb !important;
+
+  --mantine-color-cyan-filled: #89dceb !important;
+  --mantine-color-cyan-filled-hover: #74c7ec !important;
+  --mantine-color-cyan-light: rgba(137, 220, 235, .15) !important;
+  --mantine-color-cyan-light-hover: rgba(137, 220, 235, .25) !important;
+  --mantine-color-cyan-light-color: #89dceb !important;
+  --mantine-color-cyan-outline: #89dceb !important;
+  --mantine-color-cyan-outline-hover: rgba(137, 220, 235, .1) !important;
+  --mantine-color-cyan-text: #89dceb !important;
+  --mantine-color-cyan-6: #89dceb !important;
+
+  --mantine-color-blue-filled: #89b4fa !important;
+  --mantine-color-blue-filled-hover: #74c7ec !important;
+  --mantine-color-blue-light: rgba(137, 180, 250, .15) !important;
+  --mantine-color-blue-light-hover: rgba(137, 180, 250, .25) !important;
+  --mantine-color-blue-light-color: #89b4fa !important;
+  --mantine-color-blue-outline: #89b4fa !important;
+  --mantine-color-blue-outline-hover: rgba(137, 180, 250, .1) !important;
+  --mantine-color-blue-text: #89b4fa !important;
+  --mantine-color-blue-6: #89b4fa !important;
+}
+
+:root[data-mantine-color-scheme="dark"] {
+  --mantine-color-black: #11111b !important;
+  --mantine-color-gray-0: #cdd6f4 !important;
+  --mantine-color-gray-1: #cdd6f4 !important;
+  --mantine-color-gray-2: #bac2de !important;
+  --mantine-color-gray-3: #bac2de !important;
+  --mantine-color-gray-4: #a6adc8 !important;
+  --mantine-color-gray-5: #a6adc8 !important;
+  --mantine-color-gray-6: #7f849c !important;
+  --mantine-color-gray-7: #585b70 !important;
+  --mantine-color-gray-8: #45475a !important;
+  --mantine-color-gray-9: #313244 !important;
+}
+
+/* The light theme draws dark on light with these, so here they run the other way. */
+:root[data-mantine-color-scheme="light"] {
+  --mantine-color-black: #cdd6f4 !important;
+  --mantine-color-gray-0: #313244 !important;
+  --mantine-color-gray-1: #313244 !important;
+  --mantine-color-gray-2: #45475a !important;
+  --mantine-color-gray-3: #45475a !important;
+  --mantine-color-gray-4: #585b70 !important;
+  --mantine-color-gray-5: #7f849c !important;
+  --mantine-color-gray-6: #a6adc8 !important;
+  --mantine-color-gray-7: #bac2de !important;
+  --mantine-color-gray-8: #cdd6f4 !important;
+  --mantine-color-gray-9: #cdd6f4 !important;
+}
+
+/* Fixed colours in Bazarr's own styles. The end of its class names changes with each release,
+   so these match on the part before it. */
+
+/* Text on filled buttons. "Secondary" ones are grey, so theirs stays light. */
+.mantine-Button-root[style*="--button-color: var(--mantine-color-white)"]:not([style*="secondary"], :disabled, [data-disabled]) {
+  color: #11111b;
+}
+.mantine-Button-root[data-variant="danger"] {
+  background-color: #f38ba8;
+  color: #11111b;
+}
+.mantine-Button-root[data-variant="danger"]:hover {
+  background-color: #eba0ac;
+}
+.mantine-Button-root[style*="secondary"] {
+  --mantine-color-secondary-filled: #313244 !important;
+  --mantine-color-secondary-filled-hover: #45475a !important;
+  color: #cdd6f4;
+}
+.mantine-ActionIcon-root {
+  --ai-hover: #45475a !important;
+  --ai-hover-color: #cdd6f4 !important;
+  color: #cdd6f4;
+}
+
+.mantine-Badge-root {
+  background-color: rgba(203, 166, 247, .2) !important;
+  color: #cdd6f4 !important;
+}
+.mantine-Badge-root[data-variant="warning"] {
+  background-color: rgba(249, 226, 175, .2) !important;
+}
+.mantine-Badge-root[data-variant="highlight"] {
+  background-color: rgba(137, 220, 235, .2) !important;
+}
+.mantine-Badge-root:is([data-variant="disabled"], [data-variant="light"]) {
+  background-color: #313244 !important;
+}
+
+.mantine-Tooltip-tooltip {
+  background-color: #45475a;
+  color: #cdd6f4;
+}
+
+[class*="_anchor_"][class*="_active_"] {
+  border-left-color: #cba6f7 !important;
+}
+[class*="_card_"]:is(:hover, :active) {
+  border-color: #cba6f7 !important;
+}
+
+/* Header, sidebar, page, toolbar and inputs. */
+.mantine-AppShell-header, .mantine-AppShell-navbar {
+  background-color: #11111b !important;
+}
+.mantine-AppShell-main {
+  background-color: #1e1e2e !important;
+}
+.mantine-Input-wrapper[data-variant="default"] {
+  --input-bg: #313244 !important;
+}
+.mantine-Switch-track:not([data-checked]) > .mantine-Switch-thumb,
+.mantine-Switch-input:not(:checked) + * > .mantine-Switch-thumb {
+  background-color: #cdd6f4;
+}
+[class*="_group_"] {
+  background: #181825 !important;
+  border-color: #313244 !important;
+}
+
+/* Text over posters and backdrops, which always sit under a dark shade. */
+.mantine-Text-root[style*="color: var(--mantine-color-white)"],
+[class*="_card_"] :is([class*="_header_"], [class*="_overlay_"], [class*="_title_"]) {
+  color: #cdd6f4 !important;
+}

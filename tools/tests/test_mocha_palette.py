@@ -17,6 +17,8 @@ MOCHA = {
 }
 FILES = [
     "payload/editions/server/jellyfin-theme/base.css",
+    "payload/editions/server/arr/theme/servarr.css",
+    "payload/editions/server/arr/theme/bazarr.css",
     "payload/editions/desktop/dotfiles/config/feishin/Themes/khione-mocha.json",
     "payload/editions/desktop/dotfiles/config/feishin/Themes/khione-mocha.css",
 ]
