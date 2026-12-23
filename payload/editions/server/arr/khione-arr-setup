@@ -719,9 +719,12 @@ def set_up_arr(app, folder, user, password, jf_key, force_secrets):
         lossless = ask_lidarr_quality(api, root)
         profile_id = lidarr_profile(api, lossless)
         metadata_id = next(p["id"] for p in api.get("/metadataprofile") if p["name"] == "Standard")
+        # Lidarr imports the artists in the folder as soon as it's added. Watching only the
+        # albums already there, and their new releases, keeps it from fetching every album of
+        # every artist you have.
         wanted = {"name": os.path.basename(folder) or "Music", "path": folder, "defaultMetadataProfileId": metadata_id,
-                  "defaultQualityProfileId": profile_id, "defaultMonitorOption": "all",
-                  "defaultNewItemMonitorOption": "all", "defaultTags": []}
+                  "defaultQualityProfileId": profile_id, "defaultMonitorOption": "existing",
+                  "defaultNewItemMonitorOption": "new", "defaultTags": []}
         if root is None:
             api.post("/rootfolder", wanted)
             say(f"Library folder {folder}: added")
@@ -967,8 +970,9 @@ def set_up():
     print("\nStill to do:")
     say("1. Add torrent sites in Prowlarr: Indexers > Add Indexer. Give sites behind Cloudflare the")
     say("   flaresolverr tag. Prowlarr hands them to Sonarr, Radarr and Lidarr by itself.")
-    say("2. Optional: show Sonarr, Radarr and Lidarr what you already have, on their Library Import")
-    say("   pages, so they don't download it again.")
+    say("2. Optional: show Sonarr and Radarr the shows and films you already have, so they don't")
+    say("   download them again: Series > Library Import, and Movies > Library Import. Lidarr finds")
+    say("   your music by itself.")
     for note in notes:
         say(note)
     return 0

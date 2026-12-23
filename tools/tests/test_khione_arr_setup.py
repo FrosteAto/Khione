@@ -770,7 +770,10 @@ class FirstRun(unittest.TestCase):
         self.assertEqual(profile["cutoff"], 1005)
         root = lidarr.roots[0]
         self.assertEqual(root["defaultQualityProfileId"], profile["id"])
-        self.assertEqual((root["defaultMetadataProfileId"], root["defaultMonitorOption"]), (1, "all"))
+        # Lidarr imports the folder's artists as soon as it's added: "all" would then fetch
+        # every album of every artist you have.
+        self.assertEqual((root["defaultMetadataProfileId"], root["defaultMonitorOption"],
+                          root["defaultNewItemMonitorOption"]), (1, "existing", "new"))
 
     def test_prowlarr_has_flaresolverr_and_the_three_apps(self):
         prowlarr = self.s.arrs["prowlarr"]
