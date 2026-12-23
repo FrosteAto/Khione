@@ -176,6 +176,8 @@ class FakeQbittorrent(Fake):
         super().__init__()
         self.conf = conf
         self.user, self.temp_password, self.hash = "admin", "temporary1", None
+        # A wrong login: qBittorrent 5 answers 401, 4.x answered 200 "Fails.".
+        self.wrong_login = (401, "Unauthorized", None)
         self.sids = set()
         self.categories = {}
         self.prefs = {"save_path": "/config/Downloads", "temp_path_enabled": False, "auto_tmm_enabled": False,
@@ -201,7 +203,7 @@ class FakeQbittorrent(Fake):
             ok = form.get("username") == self.user and (
                 pbkdf2_matches(self.hash, form.get("password", "")) if self.hash else form.get("password") == self.temp_password)
             if not ok:
-                return 200, "Fails.", None
+                return self.wrong_login
             self.sids.add("sid1")
             return 200, "Ok.", {"Set-Cookie": "SID=sid1; HttpOnly; path=/"}
         if "SID=sid1" not in (headers.get("Cookie") or "") or "sid1" not in self.sids:
@@ -643,6 +645,7 @@ class Run:
             mock.patch.object(arr, "DATA_DIR", str(s.data)),
             mock.patch.object(arr, "DROPIN", str(s.dropin)),
             mock.patch.object(arr, "POLL_SECONDS", 0.01),
+            mock.patch.object(arr, "PULL_PAUSE", 0),
             mock.patch.object(arr, "VPN_WAIT", 1),
             mock.patch.object(arr, "APP_WAIT", 5),
             mock.patch.object(arr, "mount_point", lambda p: media if p.startswith(media) else "/"),
@@ -919,6 +922,19 @@ class Answers(unittest.TestCase):
 
 
 class Helpers(unittest.TestCase):
+    def test_wrong_qbittorrent_login_is_false_in_4_and_5(self):
+        fake = FakeQbittorrent(None)
+        fake.user, fake.temp_password = "dob", "right-one"
+        url = serve(fake, self)
+        with mock.patch.object(arr, "URLS", {"qbittorrent": url}):
+            for reply in ((401, "Unauthorized", None), (200, "Fails.", None)):
+                fake.wrong_login = reply
+                self.assertFalse(arr.Qbittorrent().login("dob", "wrong"), reply)
+            self.assertTrue(arr.Qbittorrent().login("dob", "right-one"))
+            fake.wrong_login = (403, "Your IP address has been banned", None)
+            with self.assertRaises(arr.ApiError):
+                arr.Qbittorrent().login("dob", "wrong")
+
     def test_wireguard_key(self):
         self.assertEqual(arr.parse_wireguard_key(WG_KEY), WG_KEY)
         self.assertEqual(arr.parse_wireguard_key(f"PrivateKey = {WG_KEY}"), WG_KEY)

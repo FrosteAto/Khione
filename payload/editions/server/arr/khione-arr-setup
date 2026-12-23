@@ -94,6 +94,8 @@ DEFAULT_COUNTRY = "Netherlands"
 VPN_WAIT = 180
 APP_WAIT = 300
 POLL_SECONDS = 3
+PULL_TRIES = 3
+PULL_PAUSE = 20
 
 STEPS = 11
 
@@ -507,7 +509,14 @@ def start_and_check_vpn(changed):
     active = run(["systemctl", "is-active", "--quiet", "arr.service"]).returncode == 0
     if not active:
         say("Downloading the apps (about 2 GB the first time)...")
-        subprocess.run(compose("pull", "--quiet"), check=False)
+        # Registries sometimes turn away a burst of downloads; starting the stack fetches
+        # whatever is still missing, so a pull that keeps failing isn't fatal.
+        for attempt in range(PULL_TRIES):
+            if subprocess.run(compose("pull", "--quiet"), check=False).returncode == 0:
+                break
+            if attempt + 1 < PULL_TRIES:
+                say(f"Some downloads were turned away; trying again in {PULL_PAUSE} seconds...")
+                time.sleep(PULL_PAUSE)
     run(["systemctl", "enable", "arr.service"])
     action = "restart" if active and changed else None if active else "start"
     if action:
@@ -565,7 +574,12 @@ class Qbittorrent(Api):
         return True
 
     def login(self, user, password):
-        return self.post("/auth/login", form={"username": user, "password": password}) == "Ok."
+        try:
+            return self.post("/auth/login", form={"username": user, "password": password}) == "Ok."
+        except ApiError as e:
+            if e.code == 401:  # a wrong login: qBittorrent 5 answers 401, 4.x answered 200 "Fails."
+                return False
+            raise
 
 
 def bazarr_api():

@@ -23,6 +23,8 @@ STACKS = ["arr", "immich"]
 ETC = "/etc"
 SNAPSHOT = "/var/lib/hass/snapshots/container_updates.json"
 PULL_TIMEOUT = 1800
+PULL_TRIES = 3
+PULL_PAUSE = 60
 
 
 def run(*args, timeout=600):
@@ -59,7 +61,13 @@ def update(stack):
         return entry
     compose = ["docker", "compose", "-f", compose_file]
     in_use = images_in_use(compose)
-    pulled = run(*compose, "pull", "--quiet", timeout=PULL_TIMEOUT)
+    # Registries sometimes turn away a burst of downloads, so try a few times.
+    for attempt in range(PULL_TRIES):
+        pulled = run(*compose, "pull", "--quiet", timeout=PULL_TIMEOUT)
+        if pulled.returncode == 0:
+            break
+        if attempt + 1 < PULL_TRIES:
+            time.sleep(PULL_PAUSE)
     if pulled.returncode != 0:
         entry.update(result="failed", error=f"pull: {last_line(pulled)}")
         return entry

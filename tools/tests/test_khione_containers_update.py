@@ -44,7 +44,10 @@ def stack():
 if args[0] == "compose" and "ps" in args:
     print("\n".join(c["id"] for c in state["containers"].get(stack(), [])))
 elif args[0] == "compose" and "pull" in args:
-    if stack() in state["pull_fails"]:
+    if stack() in state["pull_fails"] or stack() in state["flaky"]:
+        if stack() in state["flaky"]:
+            state["flaky"].remove(stack())
+            json.dump(state, open(path, "w"))
         print("Error response from daemon: toomanyrequests: rate limit", file=sys.stderr)
         sys.exit(1)
     state["images"].update(state["after_pull"].get(stack(), {}))
@@ -69,7 +72,7 @@ esac
 '''
 
 
-def state(after_pull=None, pull_fails=()):
+def state(after_pull=None, pull_fails=(), flaky=()):
     return {
         "containers": {
             "arr": [{"id": "c1", "ref": "lscr.io/linuxserver/sonarr:latest", "image": "sha256:s1"},
@@ -79,7 +82,8 @@ def state(after_pull=None, pull_fails=()):
         "images": {"lscr.io/linuxserver/sonarr:latest": "sha256:s1", "qmcgaw/gluetun:latest": "sha256:g1",
                    "ghcr.io/immich-app/immich-server:release": "sha256:i1"},
         "after_pull": after_pull or {},
-        "pull_fails": list(pull_fails),
+        "pull_fails": list(pull_fails),  # every pull of these stacks fails
+        "flaky": list(flaky),  # the first pull of these fails
     }
 
 
@@ -99,7 +103,8 @@ class Update(unittest.TestCase):
                "LOG": str(tmp / "log"), "ENABLED": " ".join(enabled), "RESTART_FAILS": restart_fails}
         snapshot = tmp / "snapshots" / "container_updates.json"
         with mock.patch.dict(os.environ, env), mock.patch.object(cu, "ETC", str(tmp / "etc")), \
-                mock.patch.object(cu, "SNAPSHOT", str(snapshot)), redirect_stdout(StringIO()) as out:
+                mock.patch.object(cu, "SNAPSHOT", str(snapshot)), mock.patch.object(cu, "PULL_PAUSE", 0), \
+                redirect_stdout(StringIO()) as out:
             rc = cu.main()
         self.output = out.getvalue()
         self.log = (tmp / "log").read_text().splitlines()
@@ -135,6 +140,14 @@ class Update(unittest.TestCase):
         self.assertEqual(self.stacks["immich"]["result"], "updated")
         self.assertNotIn("systemctl restart arr.service", self.log)
         self.assertIn("systemctl restart immich.service", self.log)
+        self.assertEqual(sum("arr/docker-compose.yml pull" in line for line in self.log), cu.PULL_TRIES)
+
+    def test_a_pull_turned_away_once_is_tried_again(self):
+        rc = self.run_update(state(after_pull={"arr": {"lscr.io/linuxserver/sonarr:latest": "sha256:s2"}},
+                                   flaky=["arr"]))
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.stacks["arr"]["result"], "updated")
+        self.assertEqual(sum("arr/docker-compose.yml pull" in line for line in self.log), 2)
 
     def test_a_failed_restart_is_reported(self):
         rc = self.run_update(state(after_pull={"arr": {"qmcgaw/gluetun:latest": "sha256:g2"}}),
