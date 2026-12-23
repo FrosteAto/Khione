@@ -1,0 +1,215 @@
+#!/usr/bin/python3 -I
+"""Give Sonarr, Radarr and Lidarr the sites Prowlarr couldn't hand them.
+
+Run every 10 minutes by khione-arr-sites.timer. Before an app saves a site it's handed, it
+asks for the site's newest uploads, and refuses the site if none are its kind. A busy general
+site often has no music among its newest 100, so Lidarr never gets it, and nothing says so.
+
+For each site an app should have but doesn't, this searches the site through Prowlarr for
+something of the app's kind. If there is any, it saves the site in the app switched off, which
+the app doesn't test, then switches it on through the bulk edit, which isn't tested either.
+Prowlarr knows its own sites by their address, so after a sync it looks after this one like
+the rest: renaming it, changing it, removing it.
+
+A site with nothing for an app is looked at again after 15 minutes, then half an hour, and so
+on up to a day, or at once when its settings change. STATE_DIRECTORY/tries.json remembers that.
+"""
+import hashlib
+import http.client
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+PROWLARR = "http://127.0.0.1:9696/api/v1"
+# By the address Set Up Downloads gives Prowlarr for each app. "words" are what nearly every
+# site has in the names of that kind.
+APPS = {
+    "http://172.31.73.3:8989": {"name": "Sonarr", "api": "http://127.0.0.1:8989/api/v3", "key": "SONARR_API_KEY",
+                                "kind": "shows", "words": ["1080p"]},
+    "http://172.31.73.4:7878": {"name": "Radarr", "api": "http://127.0.0.1:7878/api/v3", "key": "RADARR_API_KEY",
+                                "kind": "films", "words": ["1080p"]},
+    "http://172.31.73.5:8686": {"name": "Lidarr", "api": "http://127.0.0.1:8686/api/v1", "key": "LIDARR_API_KEY",
+                                "kind": "music", "words": ["FLAC", "MP3"]},
+}
+SWITCHES = ("enableRss", "enableAutomaticSearch", "enableInteractiveSearch")
+SECRET_PRIVACY = {"password", "apiKey"}
+SEARCH_TIMEOUT = 120
+FIRST_WAIT, LONGEST_WAIT = 15 * 60, 24 * 3600
+
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+class Failed(Exception):
+    """An app refused something or didn't answer. "off" when nothing is listening."""
+
+    def __init__(self, reason, off=False):
+        super().__init__(reason)
+        self.off = off
+
+
+def call(method, url, key, body=None, query=None, timeout=60):
+    if query:
+        url += "?" + urllib.parse.urlencode(query)
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(url, data, {"X-Api-Key": key, "Content-Type": "application/json"}, method=method)
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            raw = response.read()
+        return json.loads(raw) if raw.strip() else None
+    except urllib.error.HTTPError as e:
+        # Only the messages: the rest of a refusal can repeat the key it was given.
+        try:
+            answer = json.loads(e.read())
+            reasons = [a.get("errorMessage") for a in answer] if isinstance(answer, list) else [answer.get("message")]
+        except (OSError, ValueError, AttributeError, http.client.HTTPException):
+            reasons = []
+        e.close()
+        raise Failed("; ".join(filter(None, reasons)) or f"it answered {e.code}") from None
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        reason = getattr(e, "reason", e)
+        raise Failed(f"no usable answer ({reason})", off=isinstance(reason, ConnectionRefusedError)) from None
+
+
+def values(item):
+    return {f["name"]: f.get("value") for f in item.get("fields") or []}
+
+
+def supported(site, wanted):
+    """The categories out of wanted that the site has, by Prowlarr's own rule."""
+    top = (site.get("capabilities") or {}).get("categories") or []
+    known = top + [sub for category in top for sub in category.get("subCategories") or []]
+    return [c["id"] for c in known if c["id"] in (wanted or [])]
+
+
+def fingerprint(site, settings):
+    """Changes when something changes that could make the site work for the app."""
+    shown = {f["name"]: f.get("value") for f in site.get("fields") or [] if f.get("privacy") not in SECRET_PRIVACY}
+    seen = [shown, site.get("tags"), settings.get("syncCategories"), settings.get("animeSyncCategories")]
+    return hashlib.sha256(json.dumps(seen, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def has_any(site, categories, words, key):
+    for word in words:
+        query = [("query", word), ("type", "search"), ("indexerIds", site["id"]), ("limit", 100), ("offset", 0)]
+        found = call("GET", f"{PROWLARR}/search", key, query=query + [("categories", c) for c in categories],
+                     timeout=SEARCH_TIMEOUT)
+        if any(c.get("id") in categories for release in found or [] for c in release.get("categories") or []):
+            return True
+    return False
+
+
+def save_switched_off(site, app, app_key, fields, priority):
+    """Add the site to the app without the app testing it. Returns its ID there."""
+    kind = "Newznab" if site.get("protocol") == "usenet" else "Torznab"
+    schema = next((s for s in call("GET", f"{app['api']}/indexer/schema", app_key) if s.get("implementation") == kind), None)
+    if schema is None:
+        raise Failed(f"it has no {kind}")
+    entry = {k: v for k, v in schema.items() if k not in ("id", "presets")}
+    entry.update(name=f"{site['name']} (Prowlarr)", priority=priority, **dict.fromkeys(SWITCHES, False))
+    for field in entry["fields"]:
+        if field["name"] in fields:
+            field["value"] = fields[field["name"]]
+    return call("POST", f"{app['api']}/indexer", app_key, entry)["id"]
+
+
+def load(path):
+    try:
+        with open(path) as f:
+            state = json.load(f)
+        return state if isinstance(state, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save(path, state):
+    with open(path + ".tmp", "w") as f:
+        json.dump(state, f)
+    os.replace(path + ".tmp", path)
+
+
+def hand_over(env, state, remember):
+    """Go through every app and site. Returns whether Prowlarr has anything new to look after."""
+    key = env["PROWLARR_API_KEY"]
+    applications = call("GET", f"{PROWLARR}/applications", key)
+    sites = call("GET", f"{PROWLARR}/indexer", key)
+    profiles = {p["id"]: p for p in call("GET", f"{PROWLARR}/appprofile", key)}
+    ids = {str(site["id"]) for site in sites}
+    for slot in [slot for slot in state if slot.split("/")[1] not in ids]:
+        del state[slot]
+        remember()
+
+    added = False
+    for application in applications:
+        settings = values(application)
+        app = APPS.get((settings.get("baseUrl") or "").rstrip("/"))
+        if app is None or application.get("syncLevel") == "disabled":
+            continue
+        app_key, address = env[app["key"]], settings["prowlarrUrl"].rstrip("/")
+        try:
+            entries = call("GET", f"{app['api']}/indexer", app_key)
+        except Failed as e:
+            print(f"{app['name']}: {e}", file=sys.stderr)
+            continue
+        ours = (re.match(re.escape(address) + r"/(\d+)(/|$)", values(entry).get("baseUrl") or "") for entry in entries)
+        there = {int(match.group(1)) for match in ours if match}
+        for site in sites:
+            categories = supported(site, settings.get("syncCategories"))
+            anime = supported(site, settings.get("animeSyncCategories"))
+            tags = application.get("tags")
+            if (site["id"] in there or not site.get("enable") or not (categories or anime)
+                    or (tags and not set(tags) & set(site.get("tags") or []))):
+                continue
+            slot, mark, now = f"{app['name']}/{site['id']}", fingerprint(site, settings), time.time()
+            past = state.get(slot)
+            if not past or past["mark"] != mark:
+                past = {"tries": 0, "next": 0}
+            if now < past["next"]:
+                continue
+            wait = min(FIRST_WAIT * 2 ** past["tries"], LONGEST_WAIT)
+            state[slot] = {"mark": mark, "tries": past["tries"] + 1, "next": now + wait}
+            remember()
+            try:
+                if not has_any(site, categories + anime, app["words"], key):
+                    print(f"{site['name']}: a search found no {app['kind']}, so {app['name']} doesn't get it. "
+                          f"Looking again in {wait // 60} minutes.")
+                    continue
+                profile = profiles[site["appProfileId"]]
+                fields = {"baseUrl": f"{address}/{site['id']}/", "apiPath": "/api", "apiKey": key, "categories": categories,
+                          "animeCategories": anime, "minimumSeeders": profile["minimumSeeders"]}
+                new = save_switched_off(site, app, app_key, fields, site["priority"])
+                added = True
+                call("PUT", f"{app['api']}/indexer/bulk", app_key, {"ids": [new], **{s: profile[s] for s in SWITCHES}})
+                print(f"{site['name']}: added to {app['name']}, which had refused it from Prowlarr.")
+            except Failed as e:
+                print(f"{site['name']}, for {app['name']}: {e}", file=sys.stderr)
+    return added
+
+
+def main():
+    env = {}
+    with open(os.path.join(os.environ["CREDENTIALS_DIRECTORY"], "arr.env")) as f:
+        for line in f:
+            name, equals, value = line.strip().partition("=")
+            if equals and not name.startswith("#"):
+                env[name] = value
+    path = os.path.join(os.environ["STATE_DIRECTORY"], "tries.json")
+    state = load(path)
+    try:
+        if hand_over(env, state, lambda: save(path, state)):
+            # Now Prowlarr finds them, and puts right anything it would have done differently.
+            call("POST", f"{PROWLARR}/command", env["PROWLARR_API_KEY"], {"name": "ApplicationIndexerSync"})
+    except Failed as e:
+        if e.off:
+            return 0  # the download apps are off, or not set up yet
+        print(f"Prowlarr: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -877,6 +877,9 @@ ExecStop=/usr/bin/docker compose down
 [Install]
 WantedBy=multi-user.target
 EOF
+  # Hands the apps the sites Prowlarr can't. It does nothing while they're off.
+  sudo install -Dm755 "$assets_dir/khione-arr-sites" /usr/local/bin/khione-arr-sites
+  sudo install -m644 "$assets_dir"/{khione-arr-sites.service,khione-arr-sites.timer} /etc/systemd/system/
   systemctl_live daemon-reload
 
   # Sonarr, Radarr, Lidarr and Seerr reach Jellyfin, which runs on the

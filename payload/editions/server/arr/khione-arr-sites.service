@@ -1,0 +1,35 @@
+[Unit]
+Description=Give Sonarr, Radarr and Lidarr the sites Prowlarr couldn't hand them
+After=network.target arr.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/khione-arr-sites
+# A site behind Cloudflare can take two minutes to search. It remembers how far it got.
+TimeoutStartSec=15min
+
+DynamicUser=yes
+# The apps' API keys: the file itself is root's alone.
+LoadCredential=arr.env:/etc/arr/.env
+StateDirectory=khione-arr-sites
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+# It only ever asks this machine.
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

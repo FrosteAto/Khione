@@ -18,6 +18,7 @@ To open this page again later, press `Alt + Space` to open KRunner and type **Kh
 - The Docker apps, Immich included, now update every night at 04:00
 - Added a start page (port 80, LAN + VPN only) that links to every service and shows which ones are up
 - The download apps' pages are themed in Catppuccin Mocha too, all but qBittorrent's. The theme goes on again by itself after every update
+- Torrent sites you add in Prowlarr now reach Sonarr, Radarr and Lidarr whenever they have something for them. Before, an app could turn a site down without telling you
 
 ## Start page
 
@@ -122,7 +123,7 @@ It checks that the VPN works and hides your address before it sets up anything e
 
 Then:
 
-1. **Add torrent sites in Prowlarr:** Indexers → Add Indexer. Public sites need no account. Give a site behind Cloudflare the `flaresolverr` tag. Prowlarr hands the sites to Sonarr, Radarr and Lidarr by itself.
+1. **Add torrent sites in Prowlarr:** Indexers → Add Indexer. Public sites need no account. Give a site behind Cloudflare the `flaresolverr` tag. Each site goes to Sonarr, Radarr and Lidarr by itself, wherever it has their kind of thing. That can take 10 minutes, because the apps turn down a site whose newest uploads don't suit them, and Khione adds it for you.
 2. **Optional: show Sonarr and Radarr what you already have,** so they don't download it again: Series → Library Import in Sonarr, and Movies → Library Import in Radarr. Lidarr adds the artists in your music folder by itself, which can take a few hours on a big library. It watches only the albums you already have, plus new releases from those artists.
 
 If Sonarr, Radarr or Lidarr can't find something, search for it in Prowlarr yourself (Search in its menu) and press the download button on a result. It goes to qBittorrent, and the right app imports it, or asks you what it is under Activity → Queue.

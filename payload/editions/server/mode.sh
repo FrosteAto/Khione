@@ -56,6 +56,7 @@ SERVICES_ENABLE=(
   khione-patching.timer khione-patching.service
   khione-netnoise.timer khione-netnoise.service
   khione-downloads.timer khione-downloads.service
+  khione-arr-sites.timer   # gives the download apps the sites Prowlarr can't hand them
   khione-home.service   # the start page, on port 80
   khione-home-status.timer khione-home-status.service
   khione-action-update-official.path

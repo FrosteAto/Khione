@@ -1,0 +1,9 @@
+[Unit]
+Description=Look every 10 minutes for sites Prowlarr couldn't hand to an app
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target
