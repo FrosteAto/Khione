@@ -47,14 +47,10 @@ services:
       PORT_FORWARD_ONLY: "on"
       VPN_PORT_FORWARDING: "on"
       VPN_INTERFACE: tun0
-      # Gluetun's own qBittorrent example, on port 8090: tell qBittorrent the
-      # forwarded port each time the tunnel comes up, and reset it when it goes
-      # down so qBittorrent listens again after a reconnect. Works because
-      # qBittorrent skips its login for localhost (WebUI\LocalHostAuth=false).
-      VPN_PORT_FORWARDING_UP_COMMAND: >-
-        /bin/sh -c 'wget -O- -nv --retry-connrefused --post-data "json={\"listen_port\":{{PORT}},\"current_network_interface\":\"{{VPN_INTERFACE}}\",\"random_port\":false,\"upnp\":false}" http://127.0.0.1:8090/api/v2/app/setPreferences'
-      VPN_PORT_FORWARDING_DOWN_COMMAND: >-
-        /bin/sh -c 'wget -O- -nv --retry-connrefused --post-data "json={\"listen_port\":0,\"current_network_interface\":\"lo\"}" http://127.0.0.1:8090/api/v2/app/setPreferences'
+      # Tell qBittorrent the forwarded port each time the tunnel comes up, and
+      # reset it when it goes down so qBittorrent listens again after a reconnect.
+      VPN_PORT_FORWARDING_UP_COMMAND: /bin/sh /khione/gluetun-port.sh up {{PORT}} {{VPN_INTERFACE}}
+      VPN_PORT_FORWARDING_DOWN_COMMAND: /bin/sh /khione/gluetun-port.sh down
       # qBittorrent's and Prowlarr's web pages.
       FIREWALL_INPUT_PORTS: "8090,9696"
       # So Prowlarr can reach Sonarr, Radarr and Lidarr to hand them indexers.
@@ -63,6 +59,7 @@ services:
     volumes:
       # Who may ask Gluetun what: read-only status for the dashboard and Set Up Downloads.
       - ./gluetun-auth.toml:/gluetun/auth/config.toml:ro
+      - ./gluetun-port.sh:/khione/gluetun-port.sh:ro
     ports:
       - '8090:8090'              # qBittorrent
       - '9696:9696'              # Prowlarr

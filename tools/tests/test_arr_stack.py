@@ -104,9 +104,11 @@ class Compose(unittest.TestCase):
         self.assertEqual(env["VPN_TYPE"], "wireguard")
         self.assertEqual((env["PORT_FORWARD_ONLY"], env["VPN_PORT_FORWARDING"]), ("on", "on"))
         self.assertEqual(env["FIREWALL_OUTBOUND_SUBNETS"], "172.31.73.0/24")
-        self.assertIn("http://127.0.0.1:8090/api/v2/app/setPreferences", env["VPN_PORT_FORWARDING_UP_COMMAND"])
-        self.assertIn('\\"listen_port\\":{{PORT}}', env["VPN_PORT_FORWARDING_UP_COMMAND"])
-        self.assertIn('\\"listen_port\\":0', env["VPN_PORT_FORWARDING_DOWN_COMMAND"])
+        self.assertEqual(env["VPN_PORT_FORWARDING_UP_COMMAND"], "/bin/sh /khione/gluetun-port.sh up {{PORT}} {{VPN_INTERFACE}}")
+        self.assertEqual(env["VPN_PORT_FORWARDING_DOWN_COMMAND"], "/bin/sh /khione/gluetun-port.sh down")
+        [script] = [v for v in self.services["gluetun"]["volumes"] if v["target"] == "/khione/gluetun-port.sh"]
+        self.assertTrue(script["source"].endswith("/gluetun-port.sh") and script["read_only"])
+        self.assertIn('"$assets_dir/gluetun-port.sh" /etc/arr/gluetun-port.sh', function_body("configure_arr"))
         self.assertEqual(self.services["qbittorrent"]["environment"]["WEBUI_PORT"], "8090")
 
     def test_api_keys_passed_to_the_apps(self):
