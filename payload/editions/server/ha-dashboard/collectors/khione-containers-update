@@ -13,11 +13,11 @@ if any of those images changed, then remove the images that were replaced.
 The result goes to the dashboard (Patching card) as SNAPSHOT. To hold Immich on one version,
 set IMMICH_VERSION=vX.Y.Z in /etc/immich/.env.
 """
-import datetime
 import json
 import os
 import subprocess
 import sys
+import time
 
 STACKS = ["arr", "immich"]
 ETC = "/etc"
@@ -92,7 +92,7 @@ def main():
     for e in entries:
         detail = ", ".join(e["updated"]) or e["error"]
         print(f"{e['name']}: {e['result']}{': ' + detail if detail else ''}")
-    snapshot = {"ran_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+    snapshot = {"ran_at": int(time.time()),
                 "result": overall(entries), "stacks": entries}
     os.makedirs(os.path.dirname(SNAPSHOT), exist_ok=True)
     tmp = SNAPSHOT + ".tmp"

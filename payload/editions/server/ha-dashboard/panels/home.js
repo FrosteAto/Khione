@@ -33,6 +33,7 @@ const PAGE_CSS = `
   display:flex;
   flex-direction:column;
   --khione-deep:#5f8a3f;
+  --khione-red:#c4553b;
   --shadow-c:112,77,44;
   --ink-rgb:40,54,24;
   --font-display:"Helvetica Neue", Helvetica, Arial, sans-serif;
@@ -269,6 +270,9 @@ main{ flex:1 1 auto; display:grid; grid-template-columns: 1.65fr 1fr; gap: 1.4re
 .svc-mini b{ font-size:.88rem; }
 .svc-mini-status{ font-size:.68rem; color: var(--khione-deep); font-weight:800; margin-top:.2rem; }
 .svc-mini-status.off{ color: var(--muted); }
+.status-dot.bad{ background: var(--khione-red); }
+.status-dot.bad::after{ border-color: var(--khione-red); }
+.svc-mini-status.bad{ color: var(--khione-red); }
 
 .rail-bar-row{ display:flex; justify-content:space-between; font-size:.8rem; margin-bottom:.3rem; }
 .rail-bar{ height:9px; border-radius:999px; background: rgba(var(--ink-rgb),.1); overflow:hidden; margin-bottom:.6rem; }
@@ -529,6 +533,14 @@ const PAGE_SHELL_HTML = `
               <span class="status-dot"></span>
               <div><b>Home Assistant</b><div class="svc-mini-status">ONLINE</div></div>
             </div>
+            <div class="svc-mini">
+              <span class="status-dot off" id="svc-downloads-dot"></span>
+              <div><b>Downloads</b><div class="svc-mini-status off" id="svc-downloads-status">&mdash;</div></div>
+            </div>
+            <div class="svc-mini">
+              <span class="status-dot off" id="svc-vpn-dot"></span>
+              <div><b>VPN</b><div class="svc-mini-status off" id="svc-vpn-status">&mdash;</div></div>
+            </div>
           </div>
         </div>
       </div>
@@ -586,6 +598,7 @@ const PAGE_SHELL_HTML = `
             <div class="mini-stat" id="pat-advisories-stat"><b class="tabular" id="pat-advisories">&mdash;</b><span>security advisories</span></div>
             <div class="mini-stat" id="pat-aur-stat"><b class="tabular" id="pat-aur">&mdash;</b><span>CrowdSec (AUR)</span></div>
             <div class="mini-stat" id="pat-news-stat"><b class="tabular" id="pat-news">&mdash;</b><span>Arch News gate</span></div>
+            <div class="mini-stat" id="pat-containers-stat"><b class="tabular" id="pat-containers">&mdash;</b><span>Docker apps</span></div>
           </div>
           <p class="sys-security-detail" id="pat-detail" hidden></p>
           <p class="rail-history" id="pat-history">&nbsp;</p>
@@ -983,6 +996,8 @@ class KhioneHomePanel extends HTMLElement {
     const rssArch = hass.states["sensor.khione_rss_archlinux"] || hass.states["sensor.khione_rss_arch_linux"];
     const jellyfin = hass.states["binary_sensor.khione_jellyfin"];
     const cockpit = hass.states["binary_sensor.khione_cockpit"];
+    const downloads = hass.states["sensor.khione_downloads"];
+    const containerUpdates = hass.states["sensor.khione_container_updates"];
     const cpu = hass.states["sensor.system_monitor_processor_use"];
     const mem = hass.states["sensor.system_monitor_memory_usage"];
     const disks = hass.states["sensor.khione_disks"];
@@ -1089,6 +1104,48 @@ class KhioneHomePanel extends HTMLElement {
     renderServiceStatus(root.getElementById("svc-jellyfin-dot"), root.getElementById("svc-jellyfin-status"), jellyfin ? jellyfin.state : null);
     renderServiceStatus(root.getElementById("svc-cockpit-dot"), root.getElementById("svc-cockpit-status"), cockpit ? cockpit.state : null);
 
+    // The download apps and their VPN, from khione-downloads. The VPN tile
+    // is green only when the tunnel is up and its address isn't home's.
+    const setTile = (name, cls, text, title) => {
+      const dot = root.getElementById("svc-" + name + "-dot");
+      const label = root.getElementById("svc-" + name + "-status");
+      if (!dot || !label) return;
+      dot.className = "status-dot" + (cls ? " " + cls : "");
+      label.className = "svc-mini-status" + (cls ? " " + cls : "");
+      label.textContent = text;
+      label.title = title || "";
+    };
+    const dlAttrs = (downloads && downloads.attributes) || {};
+    const dlState = downloads ? downloads.state : null;
+    // The collector runs every 5 minutes, so anything older means it stopped.
+    const dlFresh = dlAttrs.checked_at != null && Date.now() - dlAttrs.checked_at * 1000 < 15 * 60000;
+    const dlDown = Array.isArray(dlAttrs.down) ? dlAttrs.down : [];
+    const vpn = dlAttrs.vpn || {};
+    if (!dlFresh || !["off", "ok", "down", "vpn"].includes(dlState)) {
+      setTile("downloads", "off", "UNKNOWN");
+      setTile("vpn", "off", "UNKNOWN");
+    } else if (dlState === "off") {
+      setTile("downloads", "off", "NOT SET UP", "Run Set Up Downloads from the app menu.");
+      setTile("vpn", "off", "NOT SET UP");
+    } else {
+      const total = Object.keys(dlAttrs.services || {}).length;
+      if (dlDown.length === 0) {
+        setTile("downloads", "", "ONLINE");
+      } else {
+        setTile("downloads", "bad", dlDown.length === total ? "OFFLINE" : dlDown.length + " DOWN", "Down: " + dlDown.join(", "));
+      }
+      if (vpn.protected === true) {
+        const where = (vpn.country || "connected").toUpperCase();
+        setTile("vpn", "", vpn.port ? where + " · " + vpn.port : where, vpn.port ? "Port " + vpn.port + " forwarded" : "No port forwarded");
+      } else if (!vpn.up) {
+        setTile("vpn", "bad", "DOWN", "Downloads and searches are paused until the tunnel is back.");
+      } else if (vpn.protected === false) {
+        setTile("vpn", "bad", "EXPOSED", "The download apps' internet address is your home's.");
+      } else {
+        setTile("vpn", "off", "UNCHECKED", "Couldn't look up your home's address to compare.");
+      }
+    }
+
     // ---- system ----
     const cpuNum = cpu && cpu.state != null ? parseFloat(cpu.state) : NaN;
     const memNum = mem && mem.state != null ? parseFloat(mem.state) : NaN;
@@ -1192,6 +1249,19 @@ class KhioneHomePanel extends HTMLElement {
     const newsUnread = Number(patAttrs.news_unread) || 0;
     root.getElementById("pat-news").textContent = newsUnread > 0 ? newsUnread + " unread" : "read";
     root.getElementById("pat-news-stat").className = "mini-stat" + (newsUnread > 0 ? " warn" : "");
+    // Nightly Docker image updates (khione-containers-update).
+    const cuAttrs = (containerUpdates && containerUpdates.attributes) || {};
+    const cuResult = containerUpdates ? containerUpdates.state : null;
+    const cuStacks = Array.isArray(cuAttrs.stacks) ? cuAttrs.stacks : [];
+    root.getElementById("pat-containers").textContent =
+      { updated: "updated", current: "current", failed: "failed" }[cuResult] || "—";
+    const cuStat = root.getElementById("pat-containers-stat");
+    cuStat.className = "mini-stat" + (cuResult === "failed" ? " warn" : "");
+    const cuAgo = fmtAgo(cuAttrs.ran_at);
+    cuStat.title = [cuAgo ? "Last run " + cuAgo : "Not run yet"].concat(
+      cuStacks.filter((s) => s && (s.error || (s.updated && s.updated.length)))
+        .map((s) => s.name + ": " + (s.result === "failed" ? s.error : (s.updated || []).join(", ") || s.error))
+    ).join("\n");
 
     const patHistoryEl = root.getElementById("pat-history");
     const lastSyncText = fmtAgo(patAttrs.last_sync);

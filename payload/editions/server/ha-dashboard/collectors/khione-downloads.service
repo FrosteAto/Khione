@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the download apps and their VPN for the HA dashboard's Services card
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/khione-downloads
+
+[Install]
+WantedBy=multi-user.target

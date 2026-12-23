@@ -175,6 +175,29 @@ command_line:
       json_attributes:
         - events
       scan_interval: 15
+  # The download apps and their VPN (khione-downloads, every 5 minutes):
+  # off until Set Up Downloads has run, then ok, down or vpn.
+  - sensor:
+      name: Khione Downloads
+      unique_id: khione_downloads
+      command: "cat /config/snapshots/downloads.json"
+      value_template: "{{ value_json.state }}"
+      json_attributes:
+        - checked_at
+        - services
+        - down
+        - vpn
+      scan_interval: 60
+  # The nightly Docker image updates (khione-containers-update, 04:00).
+  - sensor:
+      name: Khione Container Updates
+      unique_id: khione_container_updates
+      command: "cat /config/snapshots/container_updates.json"
+      value_template: "{{ value_json.result }}"
+      json_attributes:
+        - ran_at
+        - stacks
+      scan_interval: 300
   - sensor:
       name: Khione Actions
       unique_id: khione_actions

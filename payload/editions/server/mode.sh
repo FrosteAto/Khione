@@ -54,6 +54,7 @@ SERVICES_ENABLE=(
   khione-netwatch.timer khione-netwatch.service
   khione-patching.timer khione-patching.service
   khione-netnoise.timer khione-netnoise.service
+  khione-downloads.timer khione-downloads.service
   khione-action-update-official.path
   khione-action-update-aur.path
   khione-action-aide-accept.path
