@@ -61,6 +61,7 @@ SERVICES_ENABLE=(
   docker.service
   home-assistant.service
   immich.service
+  khione-containers-update.timer   # nightly image updates for Immich and the download apps
   khione-backup.timer   # timer only -- khione-backup.service is run by the timer, not enabled itself
   wg-quick@wg0.service
   khione-ddns.timer

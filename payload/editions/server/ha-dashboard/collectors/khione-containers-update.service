@@ -1,0 +1,9 @@
+[Unit]
+Description=Update the Docker apps (download apps, Immich) to their newest images
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/khione-containers-update

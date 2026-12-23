@@ -1,0 +1,9 @@
+[Unit]
+Description=Update the Docker apps every night, after the midnight backup
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

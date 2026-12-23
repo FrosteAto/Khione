@@ -1,0 +1,107 @@
+#!/usr/bin/python3 -I
+"""Update Khione's Docker apps: pull new images, and restart a stack whose images changed.
+
+Run nightly at 04:00 by khione-containers-update.timer, or by hand:
+
+    sudo khione-containers-update
+
+Each stack is /etc/<stack>/docker-compose.yml, run by <stack>.service, and is skipped
+unless that service is enabled (the download apps stay off until Set Up Downloads).
+For each: note the image every container runs, `docker compose pull`, restart the service
+if any of those images changed, then remove the images that were replaced.
+
+The result goes to the dashboard (Patching card) as SNAPSHOT. To hold Immich on one version,
+set IMMICH_VERSION=vX.Y.Z in /etc/immich/.env.
+"""
+import datetime
+import json
+import os
+import subprocess
+import sys
+
+STACKS = ["arr", "immich"]
+ETC = "/etc"
+SNAPSHOT = "/var/lib/hass/snapshots/container_updates.json"
+PULL_TIMEOUT = 1800
+
+
+def run(*args, timeout=600):
+    try:
+        return subprocess.run(args, capture_output=True, text=True, check=False, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(args, 124, "", f"timed out after {timeout}s")
+
+
+def last_line(result):
+    lines = [line for line in (result.stderr + result.stdout).splitlines() if line.strip()]
+    return (lines[-1] if lines else f"exit {result.returncode}")[:300]
+
+
+def images_in_use(compose):
+    """{image reference: image ID} for the stack's containers."""
+    ids = run(*compose, "ps", "--all", "--quiet").stdout.split()
+    in_use = {}
+    for container in ids:
+        out = run("docker", "inspect", "--format", "{{.Config.Image}} {{.Image}}", container).stdout.split()
+        if len(out) == 2:
+            in_use[out[0]] = out[1]
+    return in_use
+
+
+def update(stack):
+    entry = {"name": stack, "result": "skipped", "updated": [], "error": ""}
+    compose_file = os.path.join(ETC, stack, "docker-compose.yml")
+    if not os.path.isfile(compose_file):
+        entry["error"] = "not installed"
+        return entry
+    if run("systemctl", "is-enabled", "--quiet", f"{stack}.service").returncode != 0:
+        entry["error"] = "not set up"
+        return entry
+    compose = ["docker", "compose", "-f", compose_file]
+    in_use = images_in_use(compose)
+    pulled = run(*compose, "pull", "--quiet", timeout=PULL_TIMEOUT)
+    if pulled.returncode != 0:
+        entry.update(result="failed", error=f"pull: {last_line(pulled)}")
+        return entry
+    for ref, image in sorted(in_use.items()):
+        now = run("docker", "image", "inspect", "--format", "{{.Id}}", ref).stdout.strip()
+        if now and now != image:
+            entry["updated"].append(ref)
+    if not entry["updated"]:
+        entry["result"] = "current"
+        return entry
+    restarted = run("systemctl", "restart", f"{stack}.service")
+    if restarted.returncode != 0:
+        entry.update(result="failed", error=f"restart: {last_line(restarted)}")
+        return entry
+    run("docker", "image", "prune", "--force")
+    entry["result"] = "updated"
+    return entry
+
+
+def overall(entries):
+    results = {e["result"] for e in entries}
+    for result in ("failed", "updated", "current"):
+        if result in results:
+            return result
+    return "skipped"
+
+
+def main():
+    entries = [update(stack) for stack in STACKS]
+    for e in entries:
+        detail = ", ".join(e["updated"]) or e["error"]
+        print(f"{e['name']}: {e['result']}{': ' + detail if detail else ''}")
+    snapshot = {"ran_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+                "result": overall(entries), "stacks": entries}
+    os.makedirs(os.path.dirname(SNAPSHOT), exist_ok=True)
+    tmp = SNAPSHOT + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(snapshot, f, indent=2)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, SNAPSHOT)
+    return 1 if snapshot["result"] == "failed" else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
