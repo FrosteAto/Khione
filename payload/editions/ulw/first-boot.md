@@ -2,6 +2,8 @@
 
 Setup has finished. This is the ULW edition — Ultra-Lightweight, Xfce-based, a blank slate with just the essentials so you can build it up however you like.
 
+To open this page again later, press `Alt + Space` to open the app finder and type **Khione Welcome**.
+
 ## Quick start
 
 - Your file manager is Thunar and your terminal is kitty — both on the panel.

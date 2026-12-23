@@ -2,6 +2,8 @@
 
 Setup has finished and services are configured.
 
+To open this page again later, press `Alt + Space` to open KRunner and type **Khione Welcome**.
+
 ## Updates & Notices
 
 - Added independent Kara package

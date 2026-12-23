@@ -2,6 +2,8 @@
 
 Setup has finished successfully.
 
+To open this page again later, press `Alt + Space` to open KRunner and type **Khione Welcome**.
+
 ## Updates & Notices
 
 - Replaced Spotify with Feishin (music) and Plex with Jellyfin Desktop (films and shows), both streaming from your Khione Server. See "Connect to your Khione Server" below

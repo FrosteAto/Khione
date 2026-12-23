@@ -1202,121 +1202,50 @@ install_first_boot_dialog_autostart_required() {
   local markdown_file="$2"
   local dialog_title="${3:-Khione}"
   local renderer_source="${4:-$(dirname "$markdown_file")/render-first-boot-dialog.py}"
+  local welcome_source="${5:-$(dirname "$renderer_source")/khione-welcome}"
 
-  if [ ! -f "$markdown_file" ]; then
-    echo "Missing required first-boot dialog markdown: $markdown_file"
-    exit 1
-  fi
+  local required
+  for required in "$markdown_file" "$renderer_source" "$welcome_source"; do
+    if [ ! -f "$required" ]; then
+      echo "Missing required first-boot dialog file: $required"
+      exit 1
+    fi
+  done
 
-  if [ ! -f "$renderer_source" ]; then
-    echo "Missing required first-boot renderer helper: $renderer_source"
-    exit 1
-  fi
-
-  echo "Installing first-boot dialog one-shot autostart..."
+  echo "Installing the welcome page (first login, then the Khione Welcome app entry)..."
 
   local state_dir="/home/$arch_user/.config/khione"
-  local message_file="$state_dir/first-boot-dialog.md"
-  local title_file="$state_dir/first-boot-dialog-title.txt"
-  local renderer_script="/home/$arch_user/.local/bin/khione-render-first-boot-dialog.py"
-  local user_script="/home/$arch_user/.local/bin/khione-first-boot-dialog-once.sh"
+  local bin_dir="/home/$arch_user/.local/bin"
+  local apps_dir="/home/$arch_user/.local/share/applications"
   local autostart_dir="/home/$arch_user/.config/autostart"
-  local desktop_file="$autostart_dir/khione-first-boot-dialog.desktop"
+  local welcome_script="$bin_dir/khione-welcome"
 
-  sudo -u "$arch_user" mkdir -p "/home/$arch_user/.local/bin" "$autostart_dir" "$state_dir"
-  sudo -u "$arch_user" cp "$markdown_file" "$message_file"
-  sudo -u "$arch_user" cp "$renderer_source" "$renderer_script"
-  sudo -u "$arch_user" chmod +x "$renderer_script"
-  printf '%s\n' "$dialog_title" | sudo -u "$arch_user" tee "$title_file" >/dev/null
+  sudo -u "$arch_user" mkdir -p "$bin_dir" "$apps_dir" "$autostart_dir" "$state_dir"
+  sudo -u "$arch_user" cp "$markdown_file" "$state_dir/first-boot-dialog.md"
+  printf '%s\n' "$dialog_title" | sudo -u "$arch_user" tee "$state_dir/first-boot-dialog-title.txt" >/dev/null
+  sudo -u "$arch_user" install -m755 "$renderer_source" "$bin_dir/khione-render-first-boot-dialog.py"
+  sudo -u "$arch_user" install -m755 "$welcome_source" "$welcome_script"
 
-  sudo -u "$arch_user" tee "$user_script" >/dev/null <<'EOF'
-#!/bin/bash
-set -euo pipefail
-
-AUTOSTART_FILE="$HOME/.config/autostart/khione-first-boot-dialog.desktop"
-STATE_DIR="$HOME/.config/khione"
-STATE_FILE="$STATE_DIR/first-boot-dialog-shown"
-MESSAGE_FILE="$STATE_DIR/first-boot-dialog.md"
-TITLE_FILE="$STATE_DIR/first-boot-dialog-title.txt"
-HTML_FILE="$STATE_DIR/first-boot-dialog.html"
-RENDERER_SCRIPT="$HOME/.local/bin/khione-render-first-boot-dialog.py"
-
-mkdir -p "$STATE_DIR"
-
-if [ -f "$STATE_FILE" ]; then
-  rm -f "$AUTOSTART_FILE" "$0"
-  exit 0
-fi
-
-TITLE="Khione"
-if [ -f "$TITLE_FILE" ]; then
-  TITLE="$(cat "$TITLE_FILE")"
-fi
-
-if [ ! -f "$MESSAGE_FILE" ]; then
-  printf '%s\n' "Welcome to Khione." >"$MESSAGE_FILE"
-fi
-
-calc_dialog_size() {
-  local size sw sh
-  DIALOG_WIDTH=960
-  DIALOG_HEIGHT=680
-
-  if command -v xrandr >/dev/null 2>&1; then
-    size="$(xrandr 2>/dev/null | awk '/\*/{print $1; exit}')" || true
-    if [[ "$size" =~ ^([0-9]+)x([0-9]+)$ ]]; then
-      sw="${BASH_REMATCH[1]}"
-      sh="${BASH_REMATCH[2]}"
-
-      DIALOG_WIDTH=$((sw * 72 / 100))
-      DIALOG_HEIGHT=$((sh * 76 / 100))
-
-      # Each of these is a bare `(( cond )) && assign` used as a statement,
-      # not a condition. Under set -e, whichever of these runs LAST becomes
-      # calc_dialog_size()'s own exit status; if its cond is false (common --
-      # e.g. 1080p scales to height 820, under the 920 cap, so no clamping
-      # needed), that status is non-zero, and since the function is called
-      # unguarded below, set -e aborts the whole script right there. This is
-      # exactly why the dialog never showed on a real screen. `|| true` on
-      # all four makes this robust even if they get reordered later.
-      (( DIALOG_WIDTH < 760 )) && DIALOG_WIDTH=760 || true
-      (( DIALOG_WIDTH > 1320 )) && DIALOG_WIDTH=1320 || true
-      (( DIALOG_HEIGHT < 520 )) && DIALOG_HEIGHT=520 || true
-      (( DIALOG_HEIGHT > 920 )) && DIALOG_HEIGHT=920 || true
-    fi
-  fi
-}
-
-calc_dialog_size
-
-if command -v kdialog >/dev/null 2>&1; then
-  PYTHON_BIN="$(command -v python3 || command -v python || true)"
-
-  if [ -n "$PYTHON_BIN" ] && [ -f "$RENDERER_SCRIPT" ] && "$PYTHON_BIN" "$RENDERER_SCRIPT" "$MESSAGE_FILE" "$HTML_FILE"; then
-    HTML_CONTENT="$(cat "$HTML_FILE")"
-    kdialog --title "$TITLE" --msgbox "$HTML_CONTENT" || kdialog --title "$TITLE" --textbox "$MESSAGE_FILE" "$DIALOG_WIDTH" "$DIALOG_HEIGHT" || true
-  else
-    kdialog --title "$TITLE" --textbox "$MESSAGE_FILE" "$DIALOG_WIDTH" "$DIALOG_HEIGHT" || true
-  fi
-elif command -v zenity >/dev/null 2>&1; then
-  zenity --text-info --title="$TITLE" --filename="$MESSAGE_FILE" --width="$DIALOG_WIDTH" --height="$DIALOG_HEIGHT" || true
-elif command -v notify-send >/dev/null 2>&1; then
-  notify-send "$TITLE" "$(head -n 6 "$MESSAGE_FILE" | tr '\n' ' ')" || true
-fi
-
-touch "$STATE_FILE"
-rm -f "$AUTOSTART_FILE" "$HTML_FILE" "$0"
-EOF
-
-  sudo -u "$arch_user" chmod +x "$user_script"
-
-  sudo -u "$arch_user" tee "$desktop_file" >/dev/null <<EOF
+  # .desktop files can't expand ~ or $HOME, hence the absolute paths.
+  sudo -u "$arch_user" tee "$autostart_dir/khione-first-boot-dialog.desktop" >/dev/null <<EOF
 [Desktop Entry]
 Type=Application
 Name=Khione First Boot Message
-Exec=$user_script
+Exec=$welcome_script --first-boot
 X-KDE-autostart-after=plasma-desktop
 OnlyShowIn=KDE;XFCE;
+EOF
+
+  # KRunner, and Xfce's app finder on ULW, both list ~/.local/share/applications.
+  sudo -u "$arch_user" tee "$apps_dir/khione-welcome.desktop" >/dev/null <<EOF
+[Desktop Entry]
+Type=Application
+Name=Khione Welcome
+Comment=Show the welcome page from your first login again
+Icon=help-about
+Exec=$welcome_script
+Terminal=false
+Categories=System;
 EOF
 }
 
