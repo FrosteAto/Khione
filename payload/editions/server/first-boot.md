@@ -16,6 +16,18 @@ To open this page again later, press `Alt + Space` to open KRunner and type **Kh
 - Jellyfin's web player is themed in Catppuccin Mocha with JetBrains Mono, to match Khione Desktop. It re-applies itself after every Jellyfin update
 - Added the download apps (Sonarr, Radarr, Lidarr, Prowlarr, qBittorrent, Bazarr, Seerr), with downloads sent through ProtonVPN behind a kill switch. Run **Set Up Downloads** to start them
 - The Docker apps, Immich included, now update every night at 04:00
+- Added a start page (port 80, LAN + VPN only) that links to every service and shows which ones are up
+- The download apps' pages are themed in Catppuccin Mocha too, all but qBittorrent's. The theme goes on again by itself after every update
+
+## Start page
+
+Open `http://khione-svr.local` from any device at home, or `http://10.73.0.1` over the VPN. It links to everything on this page and needs no login. (Changed the server's name? Use that name with `.local` instead.)
+
+Each service has a dot, checked every minute:
+
+- **green:** it answers
+- **red:** it doesn't. A service that has just started can take a minute to turn green
+- **grey:** not known, because the last check is out of date
 
 ## Home Assistant
 

@@ -74,13 +74,17 @@ Packages   57 (pacman)
 
 Khione Server is, as the name implies, a server-focused edition. It is a lean profile tuned for long-running services, including Jellyfin and enough local tooling to debug directly on the machine. Using Arch Linux as a server is somewhat unconventional, but if you know what you're doing, it works just fine.
 
+**Start Page**
+
+Open `http://khione-svr.local` from any device at home, or `http://10.73.0.1` over the VPN, for one page that links to everything the server runs, with a green or red dot showing whether each service answers. It needs no login, and it runs separately from Home Assistant, so it's still there when something else isn't. LAN + VPN only.
+
 **Media**
 
 Jellyfin is installed and enabled from first boot, from the official repos, so it updates with the rest of the system. Point it at a library for films, shows and your own music, with free hardware transcoding. It's LAN + VPN only, and its web player is themed in Catppuccin Mocha to match Khione Desktop. One KRunner entry, Set Up Jellyfin Plugins, adds Trakt and MyAnimeList sync, Skip Intro buttons, and anime metadata from TheTVDB and AniList.
 
 **Downloads**
 
-Sonarr, Radarr and Lidarr find new episodes, films and albums, Prowlarr searches torrent sites for them, and qBittorrent downloads them. Finished downloads are renamed and moved straight into your Jellyfin libraries, and Bazarr adds subtitles. Seerr lets anyone with a Jellyfin account ask for a show or film. They run in Docker behind Gluetun, which sends qBittorrent and Prowlarr through ProtonVPN with port forwarding and acts as a kill switch: if the VPN drops, they have no internet at all, so your home address never shows. One KRunner entry, Set Up Downloads, asks for a ProtonVPN WireGuard key (a paid plan, for its P2P servers) and one login, checks the VPN works, then wires every app together. The web pages are LAN + VPN only, and the dashboard shows each app and the VPN.
+Sonarr, Radarr and Lidarr find new episodes, films and albums, Prowlarr searches torrent sites for them, and qBittorrent downloads them. Finished downloads are renamed and moved straight into your Jellyfin libraries, and Bazarr adds subtitles. Seerr lets anyone with a Jellyfin account ask for a show or film. They run in Docker behind Gluetun, which sends qBittorrent and Prowlarr through ProtonVPN with port forwarding and acts as a kill switch: if the VPN drops, they have no internet at all, so your home address never shows. One KRunner entry, Set Up Downloads, asks for a ProtonVPN WireGuard key (a paid plan, for its P2P servers) and one login, checks the VPN works, then wires every app together. The web pages are LAN + VPN only and themed in Catppuccin Mocha (qBittorrent keeps its own look for now), and the dashboard shows each app and the VPN.
 
 **Photos**
 
@@ -133,7 +137,7 @@ flowchart TD
     ROUTER("<b>Home router</b><br/>192.168.1.0/24 LAN, forwards 51820/udp")
 
     subgraph EDGE["<b>NETWORK EDGE</b>"]
-        UFW("<b>ufw</b> - denies incoming by default<br/>Open to anywhere: 22/tcp (rate-limited), 51820/udp, 1900/udp, 5353/udp<br/>LAN + VPN only: 8096, 7359/udp, 9090, 137-139, 445, 8123, 2283,<br/>8090, 9696, 8989, 7878, 8686, 6767, 5055")
+        UFW("<b>ufw</b> - denies incoming by default<br/>Open to anywhere: 22/tcp (rate-limited), 51820/udp, 1900/udp, 5353/udp<br/>LAN + VPN only: 80, 8096, 7359/udp, 9090, 137-139, 445, 8123, 2283,<br/>8090, 9696, 8989, 7878, 8686, 6767, 5055")
         WG("<b>WireGuard VPN</b><br/>known devices only, then<br/>same access as the LAN")
         F2B("<b>fail2ban</b><br/>bans repeat failures<br/>on SSH + Cockpit")
         CSBOUNCER("<b>CrowdSec</b><br/>blocks known-bad IPs<br/>through nftables")
@@ -147,6 +151,7 @@ flowchart TD
     end
 
     subgraph SERVICES["<b>SERVICES</b>"]
+        START("<b>Start page</b> :80<br/>links to everything,<br/>live status dots")
         HA("<b>Home Assistant</b> :8123<br/>Docker + Zigbee dongle")
         IMMICH("<b>Immich</b> :2283<br/>Docker, own firewall rule")
         JELLYFIN("<b>Jellyfin</b> :8096<br/>sandboxed by systemd")
@@ -160,6 +165,7 @@ flowchart TD
         IMMICH ~~~ COCKPIT
         JELLYFIN ~~~ SAMBA
         DOWNLOADS ~~~ KILLSWITCH
+        DASH ~~~ START
     end
 
     subgraph WATCH["<b>MONITORING</b>"]
@@ -200,7 +206,7 @@ flowchart TD
     class DEVICES,INTERNET,ROUTER,DUCKDNS,QUAD9,CS_CLOUD,RSYNCNET,PROTON external
     class UFW,WG,F2B,CSBOUNCER edgeNode
     class SSHD,PAM,SYSCTL,DOCKERD hostNode
-    class JELLYFIN,HA,IMMICH,SAMBA,COCKPIT,DASH,DOWNLOADS,KILLSWITCH servicesNode
+    class JELLYFIN,HA,IMMICH,SAMBA,COCKPIT,DASH,DOWNLOADS,KILLSWITCH,START servicesNode
     class AIDE,AUDITD,NETWATCH,ARCHAUDIT,PACTIMER,AURCHECK,CONTAINERS,BACKUP watchNode
 
     style EDGE fill:#f1fafc,stroke:#40c4db,color:#1c5a66,rx:10,ry:10
@@ -281,9 +287,8 @@ ULW still has a colour coded theme made to look as close to the KDE - based flav
 
 <h2 align="center">Roadmap</h2>
 
-1. Server landing page: one hub linking to every service (Jellyfin, Immich, Cockpit, Home Assistant, the download apps, etc.)
-2. Music production revamp: Bitwig Studio by default, with Bottles as an easy VST manager: one bottle per plugin suite (Miku is one of them), and the FL Studio installer moved into its own bottle
-3. Move the VPN address off DuckDNS and onto my own domain (e.g. with deSEC)
+1. Music production revamp: Bitwig Studio by default, with Bottles as an easy VST manager: one bottle per plugin suite (Miku is one of them), and the FL Studio installer moved into its own bottle
+2. Move the VPN address off DuckDNS and onto my own domain (e.g. with deSEC)
 
 ---
 
