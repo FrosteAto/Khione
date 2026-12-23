@@ -75,7 +75,7 @@ Replace `/mnt/media` with your folder. Keep media out of `/home`: Jellyfin's san
 
 Drives formatted exFAT or NTFS have no Unix groups, so skip the commands above for them. Mounted from `/etc/fstab` with default options, they're readable by every user, which is all Jellyfin needs. A drive mounted by clicking it in a file manager often isn't.
 
-Once your libraries are in, add Khione's plugins: Trakt and MyAnimeList sync, Skip Intro buttons, and anime metadata. Run `sudo khione-jellyfin-plugins` and answer its questions. It takes about 10 minutes, most of it creating a MyAnimeList API app. Running it again is safe: it skips whatever is already done.
+Once your libraries are in, add Khione's plugins: Trakt and MyAnimeList sync, Skip Intro buttons, and anime metadata. Run **"Set Up Jellyfin Plugins"** from KRunner and answer its questions. It takes about 10 minutes, most of it creating a MyAnimeList API app. Running it again is safe: it skips whatever is already done.
 
 For hardware transcoding, open your profile icon → **Dashboard** → **Playback** → **Transcoding** (it's the admin Dashboard, not your own Settings → Playback; direct link: `http://<server-ip>:8096/web/#/dashboard/playback/transcoding`). Set **Hardware acceleration** to **Video Acceleration API (VAAPI)**, the VA-API device to `/dev/dri/renderD128`, tick the codecs under **Enable hardware decoding for**, and save. Khione installs Intel's VA-API driver.
 

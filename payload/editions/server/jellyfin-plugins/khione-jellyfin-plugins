@@ -2,7 +2,7 @@
 """Install and set up Khione's Jellyfin plugins.
 
 Run it once after Jellyfin's setup wizard. Running it again is safe: it skips whatever is
-already done.
+already done. Run "Set Up Jellyfin Plugins" from KRunner, or in a terminal:
 
     sudo khione-jellyfin-plugins
 
@@ -578,10 +578,7 @@ def run(jf, notes):
         notes.append("  the rest overnight. The player then offers Skip Intro and Skip Credits.")
 
 
-def main():
-    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
-    if os.geteuid() != 0:
-        os.execvp("sudo", ["sudo", sys.argv[0], *sys.argv[1:]])
+def set_up():
     jf = Jellyfin(JELLYFIN)
     notes = []
     try:
@@ -610,6 +607,20 @@ def main():
     for note in notes:
         say(note)
     return 0
+
+
+def main():
+    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
+    if os.geteuid() != 0:
+        os.execvp("sudo", ["sudo", sys.argv[0], *sys.argv[1:]])
+    try:
+        return set_up()
+    finally:
+        # Launched from KRunner, the terminal closes when this exits, so pause first.
+        try:
+            input("\nPress Enter to close: ")
+        except (EOFError, KeyboardInterrupt):
+            print()
 
 
 if __name__ == "__main__":

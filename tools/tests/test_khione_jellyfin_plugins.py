@@ -388,6 +388,9 @@ class FirstRun(unittest.TestCase):
         self.assertIn("Done.", self.run.output)
         self.assertIn("Intro Skipper: finds intros", self.run.output)
 
+    def test_pauses_before_closing(self):
+        self.assertIn("Press Enter to close", self.run.prompts[-1])
+
     def test_adds_both_repositories_once(self):
         posts = self.run.calls("POST", "/Repositories")
         self.assertEqual(len(posts), 1)
@@ -499,11 +502,12 @@ class Choices(unittest.TestCase):
 
     def test_bad_password_then_non_admin_stops_without_changes(self):
         run = Run(self)
-        names, passwords = iter(["admin", "guest", "admin"]), iter(["wrong", "gpw", "wrong"])
-        run.input = lambda prompt: next(names)
+        names, passwords = iter(["admin", "guest", "admin", ""]), iter(["wrong", "gpw", "wrong"])
+        run.input = lambda prompt: (run.prompts.append(prompt), next(names))[1]
         run.getpass = lambda prompt: next(passwords)
         run()
         self.assertEqual(run.rc, 1)
+        self.assertIn("Press Enter to close", run.prompts[-1])
         self.assertIn("didn't accept that username and password", run.output)
         self.assertIn("guest isn't an administrator", run.output)
         self.assertIn("nothing was changed", run.output)

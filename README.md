@@ -76,7 +76,7 @@ Khione Server is, as the name implies, a server-focused edition. It is a lean pr
 
 **Media**
 
-Jellyfin is installed and enabled from first boot, from the official repos, so it updates with the rest of the system. Point it at a library for films, shows and your own music, with free hardware transcoding. It's LAN + VPN only, and its web player is themed in Catppuccin Mocha to match Khione Desktop. One command, `khione-jellyfin-plugins`, adds Trakt and MyAnimeList sync, Skip Intro buttons, and anime metadata from TheTVDB and AniList.
+Jellyfin is installed and enabled from first boot, from the official repos, so it updates with the rest of the system. Point it at a library for films, shows and your own music, with free hardware transcoding. It's LAN + VPN only, and its web player is themed in Catppuccin Mocha to match Khione Desktop. One KRunner entry, Set Up Jellyfin Plugins, adds Trakt and MyAnimeList sync, Skip Intro buttons, and anime metadata from TheTVDB and AniList.
 
 **Photos**
 

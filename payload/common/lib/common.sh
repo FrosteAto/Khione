@@ -451,6 +451,18 @@ configure_jellyfin_plugins_tool() {
   fi
   echo "Installing khione-jellyfin-plugins..."
   sudo install -Dm755 "$tool_file" /usr/local/bin/khione-jellyfin-plugins
+
+  # Same Terminal=true KRunner-launchable pattern as khione-setup-backup.desktop.
+  sudo tee /usr/share/applications/khione-jellyfin-plugins.desktop >/dev/null <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Set Up Jellyfin Plugins
+Comment=Add Trakt and MyAnimeList sync, Skip Intro buttons and anime metadata to Jellyfin
+Icon=preferences-plugin
+Exec=/usr/local/bin/khione-jellyfin-plugins
+Terminal=true
+Categories=System;
+EOF
 }
 
 # Khione Mocha theme for Jellyfin's web client. The recolour engine is
