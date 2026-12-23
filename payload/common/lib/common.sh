@@ -491,6 +491,19 @@ configure_jellyfin() {
   sudo install -d -m750 -o jellyfin -g jellyfin /var/lib/jellyfin/plugins
 }
 
+# khione_setup.py: the prompts, Jellyfin sign-in and AIDE step that the
+# Server's interactive setup commands (khione-jellyfin-plugins,
+# khione-arr-setup) share. They import it from /usr/local/lib/khione.
+configure_setup_lib() {
+  local lib_file="$1"
+  if [[ -z "$lib_file" ]]; then
+    echo "No setup command library for this mode, skipping."
+    return 0
+  fi
+  echo "Installing the setup commands' shared library..."
+  sudo install -Dm644 "$lib_file" /usr/local/lib/khione/khione_setup.py
+}
+
 # khione-jellyfin-plugins: installs and sets up Trakt, TheTVDB, AniList,
 # Ani-Sync (MyAnimeList) and Intro Skipper. It can't run here: it signs in
 # with the admin account the setup wizard creates on first boot, so this

@@ -27,6 +27,9 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "payload/editions/server/jellyfin-plugins/khione-jellyfin-plugins"
+# The command imports khione_setup from /usr/local/lib/khione; this makes it find the repo's copy.
+sys.path.insert(0, str(REPO / "payload/editions/server/lib"))
+import khione_setup as ks  # noqa: E402
 
 
 def load_script():
@@ -350,12 +353,12 @@ class Run:
         return [
             mock.patch.dict(os.environ, self.env),
             mock.patch.object(jp, "JELLYFIN", self.url),
-            mock.patch.object(jp, "AIDE_DB", str(self.tmp / "aide.db.gz")),
-            mock.patch.object(jp, "AIDE_NEW_DB", str(self.tmp / "aide.db.new.gz")),
-            mock.patch.object(jp, "AIDE_REPORT_DIR", str(self.tmp)),
+            mock.patch.object(ks, "AIDE_DB", str(self.tmp / "aide.db.gz")),
+            mock.patch.object(ks, "AIDE_NEW_DB", str(self.tmp / "aide.db.new.gz")),
+            mock.patch.object(ks, "AIDE_REPORT_DIR", str(self.tmp)),
             mock.patch("os.geteuid", return_value=0),
             mock.patch.object(builtins, "input", self.input),
-            mock.patch.object(jp.getpass, "getpass", self.getpass),
+            mock.patch.object(ks.getpass, "getpass", self.getpass),
             mock.patch.object(sys, "argv", ["khione-jellyfin-plugins"]),
         ]
 
@@ -515,41 +518,12 @@ class Choices(unittest.TestCase):
         self.assertEqual(run.fake.tokens, set())
 
 
-class Aide(unittest.TestCase):
-    def test_reads_entry_lists_only(self):
-        self.assertEqual(jp.aide_changed_paths(OURS_ONLY), [
-            "/var/lib/jellyfin/plugins/Trakt_33.0.0.0", "/var/lib/jellyfin/plugins/Trakt_33.0.0.0/Trakt.dll",
-            "/var/lib/jellyfin/plugins/configurations/Trakt.xml", "/var/lib/jellyfin/plugins",
-            "/etc/jellyfin", "/etc/jellyfin/system.xml"])
-
+class MadeByUs(unittest.TestCase):
     def test_made_by_us(self):
         for path in ("/var/lib/jellyfin/plugins", "/var/lib/jellyfin/plugins/x/y.dll", "/etc/jellyfin", "/etc/jellyfin/system.xml"):
             self.assertTrue(jp.made_by_us(path), path)
         for path in ("/var/lib/jellyfin/plugins-evil", "/etc/jellyfin/jellyfin.env", "/etc", "/var/lib/jellyfin"):
             self.assertFalse(jp.made_by_us(path), path)
-
-    def test_failure_nothing_and_unreadable_keep_the_baseline(self):
-        for rc, report, expected in ((18, "", "AIDE failed (exit 18)"), (0, "", "Nothing changed"),
-                                     (4, "garbage\n", "Couldn't read AIDE's report")):
-            with self.subTest(rc=rc):
-                run = Run(self, report=report, aide_rc=rc)(jp.accept_aide_baseline)
-                self.assertIn(expected, run.output)
-                self.assertFalse((run.tmp / "aide.db.gz").exists())
-                self.assertFalse((run.tmp / "aide.db.new.gz").exists())
-
-
-class PickNumbers(unittest.TestCase):
-    def test_asks_again_until_the_numbers_are_on_the_list(self):
-        answers = iter(["9", "two", "2, 1 2", "none"])
-        with mock.patch.object(builtins, "input", lambda prompt: next(answers)), \
-                contextlib.redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(jp.pick_numbers("Which?", 3, "1"), [0, 1])
-            self.assertEqual(jp.pick_numbers("Which?", 3, "1"), [])
-        self.assertEqual(output.getvalue().count("Type numbers from the list"), 2)
-
-    def test_empty_answer_takes_the_default(self):
-        with mock.patch.object(builtins, "input", lambda prompt: ""):
-            self.assertEqual(jp.pick_numbers("Which?", 3, "3"), [2])
 
 
 class PutFetchersFirst(unittest.TestCase):

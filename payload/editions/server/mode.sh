@@ -119,6 +119,8 @@ HA_PANELS_DIR_REL="editions/server/ha-dashboard/panels"
 IMMICH_DIR_REL="editions/server/immich"
 JELLYFIN_THEME_DIR_REL="editions/server/jellyfin-theme"
 JELLYFIN_PLUGINS_TOOL_REL="editions/server/jellyfin-plugins/khione-jellyfin-plugins"
+# Shared by the setup commands above and below (prompts, Jellyfin sign-in, AIDE).
+SETUP_LIB_REL="editions/server/lib/khione_setup.py"
 
 # Off-site backup (restic -> rsync.net). Off-site-only this pass -- no
 # local second copy. See configure_backup_restic() in common.sh.
