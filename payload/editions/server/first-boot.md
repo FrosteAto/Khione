@@ -14,6 +14,8 @@ To open this page again later, press `Alt + Space` to open KRunner and type **Kh
 - Added Home Assistant (containerised, port 8123) for smart-home control, now including the dashboard (weather, server stats, news) and the Meals rotation/weigh-in tracker
 - Replaced Plex with Jellyfin (port 8096, LAN + VPN only) — free hardware transcoding, auto-updated from the official repos
 - Jellyfin's web player is themed in Catppuccin Mocha with JetBrains Mono, to match Khione Desktop. It re-applies itself after every Jellyfin update
+- Added the download apps (Sonarr, Radarr, Lidarr, Prowlarr, qBittorrent, Bazarr, Seerr), with downloads sent through ProtonVPN behind a kill switch. Run **Set Up Downloads** to start them
+- The Docker apps, Immich included, now update every night at 04:00
 
 ## Home Assistant
 
@@ -25,7 +27,8 @@ Home Assistant runs as a container. The very first start downloads its image, so
 ## Home Assistant dashboard
 
 Seven custom pages live in the sidebar: **Weather**, **Home** (clothing
-suggestion, RSS, server stats, disk/temp readouts, Jellyfin/Cockpit status),
+suggestion, RSS, server stats, disk/temp readouts, Jellyfin, Cockpit,
+download apps and VPN status),
 **Plants**, **Meals**, **Recipes**, **Security** (bans, AIDE/auditd status,
 blocked-connection noise, update buttons), and **TODO** (post-it-style
 cards). These are plain custom panels, not Lovelace dashboards — nothing
@@ -86,6 +89,43 @@ Jellyfin can't write into your media folders (its sandbox keeps them read-only),
 The Khione Mocha theme is already applied. Keep **Settings → Display → Theme** on **Dark**: the theme is built on top of it. To add your own CSS, go to Dashboard → General → Custom CSS and put it *after* the `/* khione-theme:end */` line; anything between the khione-theme markers is replaced on the next update. The admin Dashboard itself keeps Jellyfin's default look, because Jellyfin 12 doesn't load custom CSS there.
 
 Away from home, connect the VPN first. Jellyfin is LAN + VPN only, at `http://10.73.0.1:8096` over the tunnel.
+
+## Downloads (Sonarr, Radarr, Lidarr)
+
+Sonarr (shows), Radarr (films) and Lidarr (music) look out for what you add, Prowlarr searches torrent sites for it, and qBittorrent downloads it. Finished downloads are renamed and moved into your Jellyfin library folders, and Bazarr adds English subtitles. Seerr lets anyone with a Jellyfin account ask for a show or film.
+
+qBittorrent and Prowlarr reach the internet only through ProtonVPN. If the VPN drops, they stop until it's back, and your home address never shows. The Home dashboard shows the apps and the VPN: the VPN tile is green only when the tunnel is up and hides your address.
+
+The apps stay off until you set them up. You need a paid ProtonVPN plan (for its P2P servers and port forwarding), and Jellyfin with its Shows, Films and Music libraries added. Then run **"Set Up Downloads"** from KRunner. It takes about 10 minutes, most of it downloading the apps, and asks for:
+
+- your Jellyfin admin sign-in
+- which Jellyfin folder Sonarr, Radarr and Lidarr each fill. Downloads go to a `downloads` folder on the same drive, so finished ones move into the library at once
+- a WireGuard key for the server, made on ProtonVPN's site: it tells you how (GNU/Linux, NAT-PMP (Port Forwarding) on, a P2P server)
+- the countries to connect through (Netherlands, unless you name others)
+- one username and password for every app's page
+- Lidarr's music quality: lossless only, or anything now and lossless when it turns up
+- optionally, an OpenSubtitles.com account, for more subtitles
+
+It checks that the VPN works and hides your address before it sets up anything else, and stops if it doesn't. Running it again is safe: it offers your earlier answers and changes only what you change.
+
+Then:
+
+1. **Add torrent sites in Prowlarr:** Indexers → Add Indexer. Public sites need no account. Give a site behind Cloudflare the `flaresolverr` tag. Prowlarr hands the sites to Sonarr, Radarr and Lidarr by itself.
+2. **Optional: show Sonarr and Radarr what you already have,** so they don't download it again: Series → Library Import in Sonarr, and Movies → Library Import in Radarr. Lidarr adds the artists in your music folder by itself, which can take a few hours on a big library. It watches only the albums you already have, plus new releases from those artists.
+
+The pages, from home or over the VPN (`10.73.0.1`):
+
+| App | Address | For |
+| --- | --- | --- |
+| Seerr | `http://<server-ip>:5055` | asking for shows and films (sign in with Jellyfin) |
+| Sonarr | `http://<server-ip>:8989` | shows |
+| Radarr | `http://<server-ip>:7878` | films |
+| Lidarr | `http://<server-ip>:8686` | music |
+| Prowlarr | `http://<server-ip>:9696` | torrent sites |
+| qBittorrent | `http://<server-ip>:8090` | downloads in progress |
+| Bazarr | `http://<server-ip>:6767` | subtitles |
+
+A torrent whose file names use a character your drive can't store (exFAT refuses `:` and `?`, for example) shows an error in qBittorrent: remove it and pick another release.
 
 ## Access from anywhere (WireGuard VPN)
 

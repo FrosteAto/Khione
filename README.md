@@ -78,13 +78,17 @@ Khione Server is, as the name implies, a server-focused edition. It is a lean pr
 
 Jellyfin is installed and enabled from first boot, from the official repos, so it updates with the rest of the system. Point it at a library for films, shows and your own music, with free hardware transcoding. It's LAN + VPN only, and its web player is themed in Catppuccin Mocha to match Khione Desktop. One KRunner entry, Set Up Jellyfin Plugins, adds Trakt and MyAnimeList sync, Skip Intro buttons, and anime metadata from TheTVDB and AniList.
 
+**Downloads**
+
+Sonarr, Radarr and Lidarr find new episodes, films and albums, Prowlarr searches torrent sites for them, and qBittorrent downloads them. Finished downloads are renamed and moved straight into your Jellyfin libraries, and Bazarr adds subtitles. Seerr lets anyone with a Jellyfin account ask for a show or film. They run in Docker behind Gluetun, which sends qBittorrent and Prowlarr through ProtonVPN with port forwarding and acts as a kill switch: if the VPN drops, they have no internet at all, so your home address never shows. One KRunner entry, Set Up Downloads, asks for a ProtonVPN WireGuard key (a paid plan, for its P2P servers) and one login, checks the VPN works, then wires every app together. The web pages are LAN + VPN only, and the dashboard shows each app and the VPN.
+
 **Photos**
 
-Immich runs containerised on :2283 (LAN and VPN only) as a self-hosted photo and video library, with its data kept outside the container so it survives reinstalls.
+Immich runs containerised on :2283 (LAN and VPN only) as a self-hosted photo and video library, with its data kept outside the container so it survives reinstalls. It updates every night at 04:00 with the download apps, and the dashboard shows what changed or failed.
 
 **Off-site Backups**
 
-A daily restic job ships /etc, Home Assistant, the Immich library, Jellyfin (its users, playlists and history), and your Samba shares off-site to rsync.net (put an empty `.nobackup` file in any folder to skip it, e.g. a big media share), keeping 7 daily, 4 weekly, and 6 monthly snapshots - a one-time launcher walks you through linking your account. etckeeper keeps a git history of /etc on top. Jellyfin's databases are saved as consistent copies in `/var/lib/khione-backup/jellyfin-db/`: to restore them, stop Jellyfin and copy them back into `/var/lib/jellyfin/data/`, removing any `-wal`/`-shm` files there.
+A daily restic job ships /etc, Home Assistant, the Immich library, Jellyfin (its users, playlists and history), the download apps' settings, and your Samba shares off-site to rsync.net (put an empty `.nobackup` file in any folder to skip it, e.g. a big media share), keeping 7 daily, 4 weekly, and 6 monthly snapshots - a one-time launcher walks you through linking your account. etckeeper keeps a git history of /etc on top. Jellyfin's databases are saved as consistent copies in `/var/lib/khione-backup/jellyfin-db/`: to restore them, stop Jellyfin and copy them back into `/var/lib/jellyfin/data/`, removing any `-wal`/`-shm` files there.
 
 **File Sharing**
 
@@ -129,7 +133,7 @@ flowchart TD
     ROUTER("<b>Home router</b><br/>192.168.1.0/24 LAN, forwards 51820/udp")
 
     subgraph EDGE["<b>NETWORK EDGE</b>"]
-        UFW("<b>ufw</b> - denies incoming by default<br/>Open to anywhere: 22/tcp (rate-limited), 51820/udp, 1900/udp, 5353/udp<br/>LAN + VPN only: 8096, 7359/udp, 9090, 137-139, 445, 8123, 2283")
+        UFW("<b>ufw</b> - denies incoming by default<br/>Open to anywhere: 22/tcp (rate-limited), 51820/udp, 1900/udp, 5353/udp<br/>LAN + VPN only: 8096, 7359/udp, 9090, 137-139, 445, 8123, 2283,<br/>8090, 9696, 8989, 7878, 8686, 6767, 5055")
         WG("<b>WireGuard VPN</b><br/>known devices only, then<br/>same access as the LAN")
         F2B("<b>fail2ban</b><br/>bans repeat failures<br/>on SSH + Cockpit")
         CSBOUNCER("<b>CrowdSec</b><br/>blocks known-bad IPs<br/>through nftables")
@@ -149,10 +153,13 @@ flowchart TD
         DASH("<b>Khione Dashboard</b><br/>7 HA panels + live status")
         COCKPIT("<b>Cockpit</b> :9090<br/>admin web UI")
         SAMBA("<b>Samba + wsdd</b> :445<br/>file sharing")
+        DOWNLOADS("<b>Downloads</b><br/>Sonarr, Radarr, Lidarr, Bazarr,<br/>Seerr :5055, in Docker")
+        KILLSWITCH("<b>Gluetun kill switch</b><br/>qBittorrent + Prowlarr reach the<br/>internet only through ProtonVPN")
         %% invisible links, only there to keep two tidy rows
         HA ~~~ DASH
         IMMICH ~~~ COCKPIT
         JELLYFIN ~~~ SAMBA
+        DOWNLOADS ~~~ KILLSWITCH
     end
 
     subgraph WATCH["<b>MONITORING</b>"]
@@ -165,7 +172,8 @@ flowchart TD
     subgraph UPKEEP["<b>PATCHING + BACKUPS</b>"]
         PACTIMER("<b>pacman -Syu + informant</b><br/>daily, held back until<br/>Arch News is read")
         AURCHECK("<b>CrowdSec AUR check</b><br/>notifies only, never<br/>updates by itself")
-        BACKUP("<b>restic</b><br/>daily off-site backup of<br/>/etc, HA, Immich,<br/>Jellyfin, Samba")
+        CONTAINERS("<b>Nightly container updates</b><br/>Immich + the download apps,<br/>results on the dashboard")
+        BACKUP("<b>restic</b><br/>daily off-site backup of<br/>/etc, HA, Immich, Jellyfin,<br/>download apps, Samba")
     end
 
     subgraph OUT["<b>OUTSIDE SERVICES</b>"]
@@ -173,6 +181,7 @@ flowchart TD
         QUAD9("<b>Quad9 DNS</b> 9.9.9.9<br/>blocks malicious<br/>domains")
         CS_CLOUD("<b>CrowdSec API</b><br/>shared blocklist,<br/>pull-only")
         RSYNCNET("<b>rsync.net</b><br/>encrypted backup<br/>storage")
+        PROTON("<b>ProtonVPN</b><br/>WireGuard, P2P servers,<br/>port forwarding")
     end
 
     DEVICES ==> INTERNET ==> ROUTER ==> EDGE
@@ -188,11 +197,11 @@ flowchart TD
     classDef hostNode fill:#e6defa,stroke:#5d4799,color:#3d2e63,stroke-width:1.5px;
     classDef servicesNode fill:#e1f0d2,stroke:#8bb862,color:#3c5424,stroke-width:1.5px;
     classDef watchNode fill:#f6e6b8,stroke:#c9a23d,color:#6b5420,stroke-width:1.5px;
-    class DEVICES,INTERNET,ROUTER,DUCKDNS,QUAD9,CS_CLOUD,RSYNCNET external
+    class DEVICES,INTERNET,ROUTER,DUCKDNS,QUAD9,CS_CLOUD,RSYNCNET,PROTON external
     class UFW,WG,F2B,CSBOUNCER edgeNode
     class SSHD,PAM,SYSCTL,DOCKERD hostNode
-    class JELLYFIN,HA,IMMICH,SAMBA,COCKPIT,DASH servicesNode
-    class AIDE,AUDITD,NETWATCH,ARCHAUDIT,PACTIMER,AURCHECK,BACKUP watchNode
+    class JELLYFIN,HA,IMMICH,SAMBA,COCKPIT,DASH,DOWNLOADS,KILLSWITCH servicesNode
+    class AIDE,AUDITD,NETWATCH,ARCHAUDIT,PACTIMER,AURCHECK,CONTAINERS,BACKUP watchNode
 
     style EDGE fill:#f1fafc,stroke:#40c4db,color:#1c5a66,rx:10,ry:10
     style HOST fill:#f6f3fd,stroke:#5d4799,color:#3d2e63,rx:10,ry:10
@@ -272,10 +281,9 @@ ULW still has a colour coded theme made to look as close to the KDE - based flav
 
 <h2 align="center">Roadmap</h2>
 
-1. Arr stack, anime included, with its downloads routed through ProtonVPN behind a kill switch that cuts them off if the VPN drops
-2. Server landing page: one hub linking to every service (Jellyfin, Immich, Cockpit, Home Assistant, etc.)
-3. Music production revamp: Bitwig Studio by default, with Bottles as an easy VST manager: one bottle per plugin suite (Miku is one of them), and the FL Studio installer moved into its own bottle
-4. Move the VPN address off DuckDNS and onto my own domain (e.g. with deSEC)
+1. Server landing page: one hub linking to every service (Jellyfin, Immich, Cockpit, Home Assistant, the download apps, etc.)
+2. Music production revamp: Bitwig Studio by default, with Bottles as an easy VST manager: one bottle per plugin suite (Miku is one of them), and the FL Studio installer moved into its own bottle
+3. Move the VPN address off DuckDNS and onto my own domain (e.g. with deSEC)
 
 ---
 
