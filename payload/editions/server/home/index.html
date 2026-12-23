@@ -4,7 +4,9 @@
      @HOSTNAME@.
 
      To add a service, add a row: khione-home-status checks whatever rows it finds here.
-     data-scheme is http, https or tcp; a row with no data-port isn't checked. -->
+     data-scheme is http, or tcp to only knock on the port; a row with no
+     data-port isn't checked. Cockpit is tcp: asking for a page starts a
+     process there, and writes to the log, every time. -->
 <html lang="en-GB">
 <head>
 <meta charset="utf-8">
@@ -104,7 +106,7 @@
         </section>
         <section class="group">
           <h2><span class="hash">#</span>Server</h2>
-          <div class="row" data-id="cockpit" data-port="9090" data-scheme="https">
+          <div class="row" data-id="cockpit" data-port="9090" data-scheme="tcp">
             <span class="dot"></span>
             <a class="name" href="https://@HOSTNAME@.local:9090/">Cockpit</a>
             <span class="desc">System admin, disks and file sharing</span>

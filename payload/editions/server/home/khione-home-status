@@ -11,7 +11,6 @@ import http.client
 import json
 import os
 import socket
-import ssl
 import subprocess
 import sys
 import time
@@ -43,7 +42,7 @@ def read_rows():
     if not rows.found:
         raise ValueError(f"no services in {PAGE}")
     for name, scheme, _ in rows.found:
-        if scheme not in ("http", "https", "tcp"):
+        if scheme not in ("http", "tcp"):
             raise ValueError(f"{name}: unknown data-scheme {scheme!r}")
     return rows.found
 
@@ -54,14 +53,7 @@ def answers(scheme, port):
         if scheme == "tcp":
             socket.create_connection((HOST, port), timeout=TIMEOUT).close()
             return True
-        if scheme == "https":
-            # Cockpit's certificate is self-signed, and this never leaves the machine.
-            context = ssl.create_default_context()
-            context.check_hostname = False
-            context.verify_mode = ssl.CERT_NONE
-            connection = http.client.HTTPSConnection(HOST, port, timeout=TIMEOUT, context=context)
-        else:
-            connection = http.client.HTTPConnection(HOST, port, timeout=TIMEOUT)
+        connection = http.client.HTTPConnection(HOST, port, timeout=TIMEOUT)
         try:
             connection.request("GET", "/")
             connection.getresponse()

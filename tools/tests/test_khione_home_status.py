@@ -10,9 +10,7 @@ import importlib.util
 import json
 import os
 import re
-import shutil
 import socket
-import ssl
 import stat
 import subprocess
 import sys
@@ -46,7 +44,7 @@ def load_script():
 status = load_script()
 
 
-def http_service(test, code, context=None):
+def http_service(test, code):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             self.send_response(code)
@@ -56,8 +54,6 @@ def http_service(test, code, context=None):
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    if context:
-        server.socket = context.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     test.addCleanup(server.server_close)
     test.addCleanup(server.shutdown)
@@ -122,16 +118,6 @@ class Checker(unittest.TestCase):
         got = self.run_with(share=("tcp", listening_socket(self)), gone=("tcp", closed_port()))
         self.assertEqual(got["services"], {"share": "up", "gone": "down"})
 
-    @unittest.skipUnless(shutil.which("openssl"), "openssl isn't installed")
-    def test_https_with_a_self_signed_certificate(self):
-        cert, key = self.dir / "cert.pem", self.dir / "key.pem"
-        subprocess.run([shutil.which("openssl", path=os.defpath) or "/usr/bin/openssl", "req", "-x509", "-newkey", "ec",
-                        "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-subj", "/CN=test", "-days", "1",
-                        "-keyout", str(key), "-out", str(cert)], check=True, capture_output=True)
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(cert, key)
-        self.assertEqual(self.run_with(cockpit=("https", http_service(self, 200, context)))["services"], {"cockpit": "up"})
-
     def test_downloads_follows_arr_service(self):
         port = listening_socket(self)
         self.assertIs(self.run_with(a=("tcp", port))["downloads"], False)
@@ -193,9 +179,15 @@ class Page(unittest.TestCase):
         for row, link in self.rows:
             if "data-port" not in row:
                 continue
-            self.assertIn(row["data-scheme"], ("http", "https", "tcp"))
-            if row["data-scheme"] != "tcp":
-                self.assertEqual(link, f"{row['data-scheme']}://@HOSTNAME@.local:{row['data-port']}/")
+            self.assertIn(row["data-scheme"], ("http", "tcp"))
+            scheme = {"cockpit": "https", "files": "smb"}.get(row["data-id"], "http")
+            if scheme != "smb":
+                self.assertEqual(link, f"{scheme}://@HOSTNAME@.local:{row['data-port']}/")
+
+    def test_cockpit_is_only_knocked_on(self):
+        # Asking it for a page starts a process, and writes 8 lines to the log, each time.
+        [cockpit] = [row for row, _ in self.rows if row.get("data-id") == "cockpit"]
+        self.assertEqual(cockpit["data-scheme"], "tcp")
 
     def test_every_service_is_open_to_the_home_network(self):
         reachable = {r.removesuffix("/tcp") for r in mode_array("FIREWALL_RULES_LAN") if r.endswith("/tcp")}
