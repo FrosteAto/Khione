@@ -205,6 +205,21 @@ class Recolor(unittest.TestCase):
         self.assertEqual(out, ".a:not(#\\#){color:#cba6f7}")
         self.assertFalse(engine.MIRROR)
 
+    def test_video_player_container_stays_see_through(self):
+        # Jellyfin Desktop draws its video behind the page, through this container. The browser
+        # player's black background for it must not reach Custom CSS, which every client loads.
+        engine = jt.load_engine(ENGINE)
+        with tempfile.TemporaryDirectory() as tmp:
+            css = Path(tmp) / "main.css"
+            css.write_text(".videoPlayerContainer{align-items:center;background:#000!important}"
+                           "@media (min-width:50em){.videoPlayerContainer,.b{color:#00a4dc}}"
+                           ".videoPlayerContainer .c,.videoPlayerContainer-onTop{color:#00a4dc}",
+                           encoding="utf-8")
+            out = jt.recolor(engine, [css])
+        self.assertNotRegex(out, r"\.videoPlayerContainer(?![-\w ])")
+        self.assertIn(".b:not(#\\#){color:#cba6f7}", out)
+        self.assertIn(".videoPlayerContainer .c:not(#\\#),.videoPlayerContainer-onTop:not(#\\#)", out)
+
     def test_web_sources_order(self):
         with tempfile.TemporaryDirectory() as tmp:
             web = Path(tmp)

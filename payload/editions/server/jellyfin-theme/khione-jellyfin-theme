@@ -33,6 +33,11 @@ FONTS = {
     "@@FONT_BOLD@@": "JetBrainsMono-Bold.subset.woff2",
 }
 WARN_BYTES = 1536 * 1024  # Jellyfin sends Custom CSS with every page load
+# Left out of the recolour. Jellyfin Desktop draws its video behind the page, through
+# .videoPlayerContainer; jellyfin-web only loads its black background for that container with
+# the browser player, but Custom CSS reaches every client, so a copy would hide the video.
+SKIP_SELECTORS = {".videoPlayerContainer"}
+RULE_RE = re.compile(r"([^{};]+)\{([^{}]*)\}")
 XSI = "http://www.w3.org/2001/XMLSchema-instance"
 ET.register_namespace("xsi", XSI)
 ET.register_namespace("xsd", "http://www.w3.org/2001/XMLSchema")
@@ -59,10 +64,22 @@ def web_sources(web_dir):
     return paths
 
 
+def drop_selectors(engine, css, skip=SKIP_SELECTORS):
+    """css without the selectors in skip, and without rules left with no selector."""
+    def rule(m):
+        selectors = engine.split_top(m.group(1), ",")
+        kept = [sel for sel in selectors if sel.strip() not in skip]
+        if len(kept) == len(selectors):
+            return m.group(0)
+        return f"{','.join(kept)}{{{m.group(2)}}}" if kept else ""
+    return RULE_RE.sub(rule, css)
+
+
 def recolor(engine, paths):
     """The same two passes as the Steam theme's build(): pass 1 learns which property families
     and elements get recoloured anywhere, pass 2 emits the bumped rules."""
-    sources = [engine.strip_comments(Path(p).read_text(encoding="utf-8", errors="replace")) for p in paths]
+    sources = [drop_selectors(engine, engine.strip_comments(Path(p).read_text(encoding="utf-8", errors="replace")))
+               for p in paths]
     engine.CHANGED_FAMILIES.clear()
     engine.ACCENT_FILL_TOKENS.clear()
     engine.MIRROR = False
