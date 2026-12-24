@@ -10,7 +10,7 @@
 #
 # Inside Gluetun's network, names resolve through Gluetun's own DNS, which
 # doesn't know container names, so every container has a fixed address:
-#   172.31.73.1  the server itself (Jellyfin, 8096)
+#   172.31.73.1  the server itself (Jellyfin 8096, khione-lidarr-search 9697)
 #   172.31.73.2  gluetun: qBittorrent 8090, Prowlarr 9696, FlareSolverr 8191
 #   172.31.73.3  sonarr 8989     172.31.73.4  radarr 7878
 #   172.31.73.5  lidarr 8686     172.31.73.6  bazarr 6767

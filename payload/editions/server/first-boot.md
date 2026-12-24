@@ -19,6 +19,7 @@ To open this page again later, press `Alt + Space` to open KRunner and type **Kh
 - Added a start page (port 80, LAN + VPN only) that links to every service and shows which ones are up
 - The download apps' pages are themed in Catppuccin Mocha too, all but qBittorrent's. The theme goes on again by itself after every update
 - Torrent sites you add in Prowlarr now reach Sonarr, Radarr and Lidarr whenever they have something for them. Before, an app could turn a site down without telling you
+- Lidarr now finds artists whose names aren't in Latin letters. It searches for their other spellings too (星街すいせい and Hoshimachi Suisei, for example), and understands how those uploads are named
 
 ## Start page
 

@@ -145,6 +145,12 @@ class FakeApp(Fake):
             return 200, [self.schema("Newznab"), self.schema("Torznab")]
         if (method, path) == ("POST", "/indexer"):
             return self.add(body)
+        if method == "PUT" and path.removeprefix("/indexer/").isdigit():
+            entry = next(e for e in self.entries if e["id"] == int(path.removeprefix("/indexer/")))
+            if any(body[s] for s in SWITCHES) and not self.test_site(body):
+                return 400, [{"propertyName": "", "errorMessage": REFUSAL}]
+            entry.update(copy.deepcopy(body))
+            return 202, entry
         if (method, path) == ("PUT", "/indexer/bulk"):
             if self.refuse_bulk:
                 return 500, {"message": "database is locked"}
@@ -313,6 +319,49 @@ class HandsOver(Case):
         self.assertTrue(self.lidarr.entries[0]["enableRss"])
 
 
+class Moves(Case):
+    """Set Up Downloads gives Lidarr another address for Prowlarr: its search helper's."""
+    NEW = "http://172.31.73.1:9697"
+
+    def change_address(self):
+        settings = next(a for a in self.prowlarr.applications if a["name"] == "Lidarr")["fields"]
+        next(f for f in settings if f["name"] == "prowlarrUrl")["value"] = self.NEW
+
+    def test_a_site_the_app_would_refuse_again(self):
+        site = self.prowlarr.add_site("Example Site", [*BURIED, ALBUM], categories=(MUSIC,))
+        self.prowlarr.profiles[0]["enableRss"] = False
+        self.run_it()
+        [entry] = self.lidarr.entries
+        self.change_address()
+        searches = self.searches()
+        with mock.patch.object(self.prowlarr, "sync"):
+            text = self.run_it()
+        self.assertEqual([e["id"] for e in self.lidarr.entries], [entry["id"]], "moved, not added again")
+        self.assertEqual(fields(entry)["baseUrl"], f"{self.NEW}/{site['id']}/")
+        self.assertEqual(fields(entry)["apiKey"], KEYS["PROWLARR_API_KEY"])
+        self.assertEqual([entry[s] for s in SWITCHES], [False, True, True])
+        self.assertIn("Example Site: Lidarr has Prowlarr's new address for it", text)
+        self.assertEqual(self.searches(), searches)
+        self.assertEqual(self.run_it(), "")
+
+    def test_only_the_app_whose_address_changed(self):
+        self.prowlarr.add_site("Example Site", [*BURIED, SHOW, ALBUM])
+        self.run_it()
+        self.change_address()
+        self.run_it()
+        self.assertTrue(fields(self.sonarr.entries[0])["baseUrl"].startswith(PROWLARR_URL))
+        self.assertTrue(fields(self.lidarr.entries[0])["baseUrl"].startswith(self.NEW))
+
+    def test_a_site_added_by_hand_stays(self):
+        self.lidarr.entries.append(dict(self.lidarr.schema("Torznab"), id=7, name="By hand",
+                                        fields=field_list(baseUrl="http://192.168.1.9:9696/1/", apiKey="x")))
+        self.prowlarr.add_site("Example Site", [*BURIED, ALBUM], categories=(MUSIC,))
+        self.change_address()
+        self.run_it()
+        self.assertEqual(self.lidarr.names(), ["By hand", "Example Site (Prowlarr)"])
+        self.assertEqual(fields(self.lidarr.entries[0])["baseUrl"], "http://192.168.1.9:9696/1/")
+
+
 class LeavesAlone(Case):
     def test_sites_the_apps_have(self):
         self.prowlarr.add_site("Good Site", [SHOW, FILM, ALBUM])
@@ -438,6 +487,8 @@ class Install(unittest.TestCase):
                     for app, a in setup.ARRS.items()}
         self.assertEqual({k: (a["name"], a["api"], a["key"], a["kind"]) for k, a in sites.APPS.items()}, expected)
         self.assertEqual(sites.PROWLARR, setup.URLS["prowlarr"] + "/api/v1")
+        self.assertEqual(sites.ADDRESSES, (f"http://{setup.GLUETUN_IP}:{setup.PROWLARR_PORT}",
+                                           f"http://{setup.GATEWAY}:{setup.LIDARR_SEARCH_PORT}"))
 
     def test_the_unit_gives_it_what_it_reads(self):
         unit = (ARR / "khione-arr-sites.service").read_text()

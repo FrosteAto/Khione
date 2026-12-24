@@ -880,12 +880,16 @@ EOF
   # Hands the apps the sites Prowlarr can't. It does nothing while they're off.
   sudo install -Dm755 "$assets_dir/khione-arr-sites" /usr/local/bin/khione-arr-sites
   sudo install -m644 "$assets_dir"/{khione-arr-sites.service,khione-arr-sites.timer} /etc/systemd/system/
+  # Lidarr's searches go through this, so it finds artists whose names aren't in Latin letters.
+  sudo install -Dm755 "$assets_dir/khione-lidarr-search" /usr/local/bin/khione-lidarr-search
+  sudo install -m644 "$assets_dir/khione-lidarr-search.service" /etc/systemd/system/
   systemctl_live daemon-reload
 
   # Sonarr, Radarr, Lidarr and Seerr reach Jellyfin, which runs on the
   # host, at the stack network's gateway. ufw drops that by default.
   if command -v ufw &>/dev/null; then
     sudo ufw allow from 172.31.73.0/24 to any port 8096 proto tcp comment 'download apps to Jellyfin'
+    sudo ufw allow from 172.31.73.0/24 to any port 9697 proto tcp comment 'Lidarr to its search helper'
   fi
 
   if [[ -f "$assets_dir/khione-arr-setup" ]]; then

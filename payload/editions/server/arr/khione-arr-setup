@@ -60,11 +60,12 @@ URLS = {
 }
 # Where the apps reach each other: fixed addresses on the stack's network (see the compose
 # file). qBittorrent, Prowlarr and FlareSolverr live inside Gluetun's network.
-GATEWAY = "172.31.73.1"  # this machine, for Jellyfin
+GATEWAY = "172.31.73.1"  # this machine, for Jellyfin and Lidarr's searches
 GLUETUN_IP = "172.31.73.2"
 JELLYFIN_PORT = 8096
 QBT_PORT = 8090
 PROWLARR_PORT = 9696
+LIDARR_SEARCH_PORT = 9697  # khione-lidarr-search, which Lidarr's searches go through
 FLARESOLVERR = "http://localhost:8191/"
 
 # Sonarr, Radarr and Lidarr: what differs between them. "newznab" is the number torrent
@@ -814,8 +815,13 @@ def set_up_prowlarr(apps):
     say(f"qBittorrent: {result} (for what you search for in Prowlarr itself)")
     for app in apps:
         a = ARRS[app]
+        address = f"http://{GLUETUN_IP}:{PROWLARR_PORT}"
+        if app == "lidarr":
+            # Prowlarr refuses an address that doesn't answer, so the helper has to be up first.
+            run(["systemctl", "enable", "--now", "khione-lidarr-search.service"])
+            address = f"http://{GATEWAY}:{LIDARR_SEARCH_PORT}"
         result = ensure_provider(api, "applications", a["name"], a["name"],
-                                 {"prowlarrUrl": f"http://{GLUETUN_IP}:{PROWLARR_PORT}",
+                                 {"prowlarrUrl": address,
                                   "baseUrl": f"http://{a['ip']}:{a['port']}", "apiKey": env[f"{app.upper()}_API_KEY"]},
                                  {"syncLevel": "fullSync"})
         say(f"{a['name']}: {result}")

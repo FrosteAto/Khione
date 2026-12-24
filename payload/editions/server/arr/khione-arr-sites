@@ -11,6 +11,9 @@ the app doesn't test, then switches it on through the bulk edit, which isn't tes
 Prowlarr knows its own sites by their address, so after a sync it looks after this one like
 the rest: renaming it, changing it, removing it.
 
+When the address an app has for Prowlarr changes, the app refuses the same sites again. Those
+are moved to the new address the same way, without a search.
+
 A site with nothing for an app is looked at again after 15 minutes, then half an hour, and so
 on up to a day, or at once when its settings change. STATE_DIRECTORY/tries.json remembers that.
 """
@@ -36,6 +39,8 @@ APPS = {
     "http://172.31.73.5:8686": {"name": "Lidarr", "api": "http://127.0.0.1:8686/api/v1", "key": "LIDARR_API_KEY",
                                 "kind": "music", "words": ["FLAC", "MP3"]},
 }
+# Prowlarr itself, and khione-lidarr-search in front of it, which Lidarr uses.
+ADDRESSES = ("http://172.31.73.2:9696", "http://172.31.73.1:9697")
 SWITCHES = ("enableRss", "enableAutomaticSearch", "enableInteractiveSearch")
 SECRET_PRIVACY = {"password", "apiKey"}
 SEARCH_TIMEOUT = 120
@@ -117,6 +122,13 @@ def save_switched_off(site, app, app_key, fields, priority):
     return call("POST", f"{app['api']}/indexer", app_key, entry)["id"]
 
 
+def move(entry, app, app_key, address, site, key):
+    """Point a site the app has at Prowlarr's new address, again without the app testing it."""
+    fields = {"baseUrl": f"{address}/{site['id']}/", "apiKey": key}
+    changed = [dict(f, value=fields.get(f["name"], f.get("value"))) for f in entry["fields"]]
+    call("PUT", f"{app['api']}/indexer/{entry['id']}", app_key, dict(entry, fields=changed, **dict.fromkeys(SWITCHES, False)))
+
+
 def load(path):
     try:
         with open(path) as f:
@@ -155,14 +167,28 @@ def hand_over(env, state, remember):
         except Failed as e:
             print(f"{app['name']}: {e}", file=sys.stderr)
             continue
-        ours = (re.match(re.escape(address) + r"/(\d+)(/|$)", values(entry).get("baseUrl") or "") for entry in entries)
-        there = {int(match.group(1)) for match in ours if match}
+        there = {}
+        for known in {*ADDRESSES} - {address}, {address}:  # the current address last, so it wins
+            for entry in entries:
+                base, _, number = (values(entry).get("baseUrl") or "").rstrip("/").rpartition("/")
+                if base in known and number.isdigit():
+                    there[int(number)] = (entry, base == address)
         for site in sites:
             categories = supported(site, settings.get("syncCategories"))
             anime = supported(site, settings.get("animeSyncCategories"))
             tags = application.get("tags")
-            if (site["id"] in there or not site.get("enable") or not (categories or anime)
+            entry, current = there.get(site["id"], (None, False))
+            if (current or not site.get("enable") or not (categories or anime)
                     or (tags and not set(tags) & set(site.get("tags") or []))):
+                continue
+            if entry:
+                try:
+                    move(entry, app, app_key, address, site, key)
+                    added = True
+                    call("PUT", f"{app['api']}/indexer/bulk", app_key, {"ids": [entry["id"]], **{s: entry[s] for s in SWITCHES}})
+                    print(f"{site['name']}: {app['name']} has Prowlarr's new address for it.")
+                except Failed as e:
+                    print(f"{site['name']}, for {app['name']}: {e}", file=sys.stderr)
                 continue
             slot, mark, now = f"{app['name']}/{site['id']}", fingerprint(site, settings), time.time()
             past = state.get(slot)

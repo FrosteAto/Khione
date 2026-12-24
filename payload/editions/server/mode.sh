@@ -57,6 +57,7 @@ SERVICES_ENABLE=(
   khione-netnoise.timer khione-netnoise.service
   khione-downloads.timer khione-downloads.service
   khione-arr-sites.timer   # gives the download apps the sites Prowlarr can't hand them
+  khione-lidarr-search.service   # Lidarr's searches go through it
   khione-home.service   # the start page, on port 80
   khione-home-status.timer khione-home-status.service
   khione-action-update-official.path

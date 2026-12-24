@@ -808,9 +808,14 @@ class FirstRun(unittest.TestCase):
         for app, address in (("Sonarr", "172.31.73.3:8989"), ("Radarr", "172.31.73.4:7878"), ("Lidarr", "172.31.73.5:8686")):
             item = prowlarr.provider("applications", app)
             self.assertEqual(item["syncLevel"], "fullSync")
-            self.assertEqual(values(item)["prowlarrUrl"], "http://172.31.73.2:9696")
+            # Lidarr's searches go through khione-lidarr-search, on this machine.
+            prowlarr_url = "http://172.31.73.1:9697" if app == "Lidarr" else "http://172.31.73.2:9696"
+            self.assertEqual(values(item)["prowlarrUrl"], prowlarr_url)
             self.assertEqual(values(item)["baseUrl"], f"http://{address}")
             self.assertEqual(values(item)["apiKey"], KEYS[app.lower()])
+
+    def test_lidarrs_search_helper_is_running(self):
+        self.assertIn("systemctl enable --now khione-lidarr-search.service", self.done.stub_calls)
 
     def test_prowlarrs_own_searches_go_to_qbittorrent(self):
         client = self.s.arrs["prowlarr"].provider("downloadclient", "qBittorrent")

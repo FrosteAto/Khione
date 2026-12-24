@@ -1,0 +1,512 @@
+#!/usr/bin/python3 -I
+"""Help Lidarr find music whose artist or titles aren't in Latin letters.
+
+Lidarr's searches for Prowlarr's sites come through here (khione-lidarr-search.service). On its
+own, Lidarr misses most uploads by an artist like 星街すいせい:
+
+- It strips accents from what it searches for, and to it ビ is an accented ヒ.
+- It searches for one name, when many uploads only say Hoshimachi Suisei.
+- It can't read an upload's name unless it starts "Artist - Album", in its own spelling.
+
+So for artists with a name or a release in another script, this also searches for their other
+names, and puts the ones it recognises into the form Lidarr reads: "Artist - Album (Year) rest".
+An upload is recognised when its name has one of the artist's names and just one of their
+releases. Every other search, and every download, goes to Prowlarr and back unchanged, except
+that Lidarr is asked not to strip accents, and that's done here instead, to Latin letters only.
+
+An artist's other names come from the catalogue Lidarr itself uses. STATE_DIRECTORY/names.json
+remembers them. Searches go through Prowlarr, so sites are still only reached over the VPN.
+"""
+import concurrent.futures
+import http.client
+import json
+import os
+import re
+import socket
+import sys
+import threading
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+LISTEN = ("172.31.73.1", 9697)
+PROWLARR = "http://127.0.0.1:9696"
+PROWLARR_HOST = "172.31.73.2:9696"  # what Lidarr calls it. Prowlarr's download links start with this
+LIDARR = "http://127.0.0.1:8686/api/v1"
+CATALOGUE = "https://api.lidarr.audio/api/v0.4/artist/"
+TIMEOUT = 100       # for one search of one site, the same as Lidarr's own
+PATIENCE = 45       # how long the other names may hold up an answer. They carry on, for next time
+OTHER_NAMES = 3     # searched for besides the artist's own
+LONG_LIST = 20      # results for a name alone. With more, the site may be leaving some out
+KEEP_RESULTS, KEEP_LIBRARY, KEEP_CAPS, KEEP_NAMES = 30 * 60, 5 * 60, 24 * 3600, 30 * 24 * 3600
+
+ATOM, TORZNAB, NEWZNAB = ("http://www.w3.org/2005/Atom", "http://torznab.com/schemas/2015/feed",
+                          "http://www.newznab.com/DTD/2010/feeds/attributes/")
+for prefix, address in (("atom", ATOM), ("torznab", TORZNAB), ("newznab", NEWZNAB)):
+    ET.register_namespace(prefix, address)
+
+DASHES = "\\-\u2010-\u2015\u2212"
+BRACKETS = "\\[\\](){}<>「」『』【】〈〉《》〔〕"
+EMPTY_BRACKETS = re.compile(r"[\[({<「『【〈《〔][\s/|,:・~]*[\])}>」』】〉》〕]")
+LONE_BRACKET = re.compile(r"(?<!\S)[\])}>」』】〉》〕](?!\S)")
+DISCOGRAPHY = re.compile(r"(?i)discogra(ph|f)")
+VIDEO = re.compile(r"(?i)\b(hevc|[xh][ .]?26[45]|\d{3,4}[pi]|bd(rip|mv|iso)|mkv|mp4)\b")
+A_YEAR = re.compile(r"(?<!\d)((?:19|20)\d\d)(?!\d)")
+A_SHORT_DATE = re.compile(r"(?<!\d)(\d\d)(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?!\d)")  # 230125
+
+
+# ---- Names ----
+
+def is_latin(c):
+    return unicodedata.normalize("NFD", c)[0].isascii()
+
+
+def without_accents(text):
+    """Without the accents on Latin letters. In other scripts a mark makes a different letter."""
+    return "".join(unicodedata.normalize("NFD", c)[0] if is_latin(c) else c for c in unicodedata.normalize("NFC", text))
+
+
+def is_foreign(text):
+    return any(c.isalpha() and not is_latin(c) for c in unicodedata.normalize("NFKC", text))
+
+
+def as_searched(text):
+    """A name the way Lidarr searches for it (GetQueryTitle), but with other scripts left whole."""
+    if text == "Various Artists":
+        return "VA"
+    words = re.sub(r"(?i)^the\s", "", text)
+    words = re.sub("[`´‘’]", "'", words)
+    return without_accents(re.sub(r"[^\w']+", " ", unicodedata.normalize("NFC", words))).strip() or text
+
+
+def fold(text):
+    """Only the letters and digits, in lower case without accents, and where each one was."""
+    letters, places = [], []
+    for place, c in enumerate(text):
+        if c.isalnum():
+            for letter in without_accents(c).casefold():
+                letters.append(letter)
+                places.append(place)
+    return "".join(letters), places
+
+
+def in_one_word(text, place):
+    """Whether the characters either side of a place belong together."""
+    if not 0 < place < len(text):
+        return False
+    before, after = text[place - 1], text[place]
+    return before.isalnum() and after.isalnum() and is_latin(before) == is_latin(after)
+
+
+def find(text, name):
+    """Where a name is in a text, whatever its case, spacing and punctuation."""
+    letters, places = fold(text)
+    wanted = fold(unicodedata.normalize("NFKC", name))[0]
+    at = letters.find(wanted) if wanted else -1
+    while at >= 0:
+        start, end = places[at], places[at + len(wanted) - 1] + 1
+        if not in_one_word(text, start) and not in_one_word(text, end):
+            yield start, end
+        at = letters.find(wanted, at + 1)
+
+
+def different(names):
+    """The names, without the ones that would find the same uploads: a site looks for the words in any order."""
+    seen, kept = set(), []
+    for name in names:
+        words = as_searched(unicodedata.normalize("NFKC", name)).casefold().split()
+        marks = {" ".join(sorted(words)), "".join(words)}
+        if words and not marks & seen:
+            kept.append(name)
+        seen |= marks
+    return kept
+
+
+class Artist:
+    def __init__(self, name, others, albums):
+        self.name, self.albums = name, albums
+        self.names = [name, *others]
+        # A Latin name can be either way round.
+        self.names += [" ".join(reversed(n.split())) for n in self.names if not is_foreign(n) and len(n.split()) == 2]
+        script = is_foreign(name)
+        ranked = sorted(others, key=lambda n: is_foreign(n) == script)  # the other script first
+        self.searched = different([name, *ranked])[1:1 + OTHER_NAMES]
+
+    def recognise(self, title, searched=None):
+        """(whether an upload is this artist's, its name for Lidarr or None, which album it is or None)"""
+        text = unicodedata.normalize("NFKC", title)
+        named = {span for name in self.names for span in find(text, name)}
+        if not named:
+            return False, None, None
+        if DISCOGRAPHY.search(text) or VIDEO.search(text):
+            return True, None, None
+        found = {}
+        for album in self.albums:
+            for name in {album["title"], *album["others"]}:
+                for start, end in find(text, name):
+                    touching = {(s, e) for s, e in named if s < end and start < e}
+                    # 彗星 isn't an album in 星街彗星. A title with the artist's name in it needs the name elsewhere too.
+                    if not touching or (touching != named and all(start <= s and e <= end and (s, e) != (start, end) for s, e in touching)):
+                        found.setdefault((start, end), []).append(album)
+        if not found:  # an album called just what the artist is
+            for album in self.albums:
+                spans = [span for span in find(text, album["title"]) if span in named]
+                if len(spans) > 1:
+                    found.setdefault(spans[-1], []).append(album)
+        # A title inside a longer one isn't the one that's meant.
+        whole = {(s, e): albums for (s, e), albums in found.items()
+                 if not any(a <= s and e <= b and (a, b) != (s, e) for a, b in found)}
+        rest = text
+        for start, end in {*named, *whole}:
+            rest = rest[:start] + " " * (end - start) + rest[end:]
+        # A song often shares its name with an album. An upload from before the release came out isn't that release.
+        year = year_in(rest)
+        whole = {span: [a for a in albums if not year or not a["year"] or int(a["year"]) <= year + 1] for span, albums in whole.items()}
+        meant = [a for a in self.albums if whole and all(any(a is b for b in albums) for albums in whole.values())]
+        if not meant:
+            return True, None, None
+        album = next((a for a in meant if a is searched), None) or next((a for a in meant if a["year"] and a["year"] in title), meant[0])
+        return True, as_lidarr_reads(self.name, album, rest), album
+
+
+def year_in(text):
+    if found := A_YEAR.search(text):
+        return int(found[1])
+    if found := A_SHORT_DATE.search(text):
+        return 2000 + int(found[1])
+    return None
+
+
+def as_lidarr_reads(artist, album, rest):
+    """Lidarr splits a name at its dashes and stops at the first bracket or date, so only the ones meant are left."""
+    def plain(text):
+        return " ".join(re.sub(f"[{BRACKETS}{DASHES}*|]", " ", text).split())
+    rest = re.sub(f"[{DASHES}]", " ", rest)
+    while (shorter := EMPTY_BRACKETS.sub(" ", rest)) != rest:
+        rest = shorter
+    rest = " ".join(LONE_BRACKET.sub(" ", rest).split()).strip(" /|,:・~&+")
+    year = f"({album['year']})" if album["year"] else "[]" if not rest.startswith("[") else ""
+    if not plain(artist) or not plain(album["title"]):
+        return None
+    return " ".join(filter(None, (f"{plain(artist)} - {plain(album['title'])}", year, rest)))
+
+
+# ---- Asking ----
+
+class Failed(Exception):
+    pass
+
+
+class Unredirected(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None  # Prowlarr's redirects are for Lidarr to follow
+
+
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), Unredirected)
+
+
+def fetch(url, headers, timeout):
+    """(status, headers, body), whatever the status. Failed when there's no answer."""
+    try:
+        with opener.open(urllib.request.Request(url, headers=headers), timeout=timeout) as answer:
+            return answer.status, answer.headers, answer.read()
+    except urllib.error.HTTPError as e:
+        with e:
+            return e.code, e.headers, e.read()
+    except (OSError, http.client.HTTPException) as e:
+        raise Failed(f"no answer ({getattr(e, 'reason', e)})") from None
+
+
+def fetch_json(url, headers, timeout):
+    status, _, body = fetch(url, headers, timeout)
+    if status != 200:
+        raise Failed(f"it answered {status}")
+    try:
+        return json.loads(body)
+    except ValueError:
+        raise Failed("no usable answer") from None
+
+
+class Cache:
+    """Answers, kept for a while. Whoever asks for one that's on its way waits for the same one."""
+
+    def __init__(self, pool, keep):
+        self.pool, self.keep, self.entries, self.lock = pool, keep, {}, threading.RLock()
+
+    def get(self, key, make, *args, fresh=False):
+        with self.lock:
+            now = time.monotonic()
+            self.entries = {k: (t, f) for k, (t, f) in self.entries.items() if now - t < self.keep or not f.done()}
+            if key in self.entries and not (fresh and self.entries[key][1].done()):
+                return self.entries[key][1]
+            future = self.pool.submit(make, *args)
+            self.entries[key] = (now, future)
+            future.add_done_callback(lambda f: self.settle(key, f))
+            return future
+
+    def settle(self, key, future):
+        """A failure isn't kept."""
+        with self.lock:
+            if future.exception() and self.entries.get(key, (0, None))[1] is future:
+                del self.entries[key]
+
+
+class Library:
+    """Lidarr's artists and their releases, and the artists' other names."""
+
+    def __init__(self, pool, key, state):
+        self.headers, self.path = {"X-Api-Key": key}, os.path.join(state, "names.json")
+        self.cache, self.lock = Cache(pool, KEEP_LIBRARY), threading.Lock()
+        try:
+            with open(self.path) as f:
+                self.names = {k: v for k, v in json.load(f).items() if isinstance(v["names"], list) and v["time"] >= 0}
+        except (OSError, ValueError, AttributeError, KeyError, TypeError):
+            self.names = {}
+
+    def artists(self, fresh=False):
+        return self.cache.get("artists", fetch_json, f"{LIDARR}/artist", self.headers, 30, fresh=fresh).result()
+
+    def releases(self, artist):
+        def make():
+            found = fetch_json(f"{LIDARR}/album?artistId={artist['id']}", self.headers, 60)
+            return [{"title": a["title"], "year": (a.get("releaseDate") or "")[:4], "note": a.get("disambiguation") or "",
+                     "others": {r["title"] for r in a.get("releases") or [] if r.get("title")}} for a in found]
+        return self.cache.get(("releases", artist["id"]), make).result()
+
+    def other_names(self, artist):
+        mbid = artist["foreignArtistId"]
+        with self.lock:
+            known = self.names.get(mbid)
+        if known and time.time() - known["time"] < KEEP_NAMES:
+            return known["names"]
+        try:
+            names = self.cache.get(("names", mbid), self.ask_names, mbid).result()
+        except Failed as e:
+            print(f"The catalogue, for {artist['artistName']}'s other names: {e}", file=sys.stderr, flush=True)
+            return known["names"] if known else []
+        with self.lock:
+            self.names[mbid] = {"names": names, "time": time.time()}
+            try:
+                with open(self.path + ".tmp", "w") as f:
+                    json.dump(self.names, f, ensure_ascii=False)
+                os.replace(self.path + ".tmp", self.path)
+            except OSError as e:
+                print(f"{self.path}: {e.strerror}", file=sys.stderr, flush=True)
+        return names
+
+    @staticmethod
+    def ask_names(mbid):
+        for wait in (2, 5, None):  # it refuses when it's busy
+            try:
+                found = fetch_json(CATALOGUE + urllib.parse.quote(mbid), {"User-Agent": "lidarr-search-helper/1.0"}, 15)
+                break
+            except Failed:
+                if wait is None:
+                    raise
+                time.sleep(wait)
+        return next((v for k, v in found.items() if k.lower() == "artistaliases" and isinstance(v, list)), [])
+
+    def asked_for(self, query, fresh=False):
+        """(artist, their releases, the release or None) for one of Lidarr's searches, or None."""
+        def sent(text):
+            return text.replace("+", " ")
+        words = query.get("artist") or query.get("q")
+        exact = "artist" in query
+        artists = [a for a in self.artists(fresh) if words == sent(a["artistName"])
+                   or (not exact and words.startswith(sent(a["artistName"]) + " "))]
+        if not artists:
+            return None if fresh else self.asked_for(query, fresh=True)
+        artist = max(artists, key=lambda a: len(a["artistName"]))
+        releases = self.releases(artist)
+        title = query.get("album", "") if exact else words[len(artist["artistName"]) + 1:]
+        if not title:
+            return artist, releases, None
+        release = next((r for r in releases if title in (sent(r["title"]), sent(f"{r['title']} {r['note']}"))), None)
+        return artist, releases, release or {"title": title, "year": "", "note": "", "others": set()}
+
+
+# ---- Searching ----
+
+def items(body):
+    try:
+        channel = ET.fromstring(body).find("channel")
+    except ET.ParseError:
+        return None
+    return None if channel is None else channel.findall("item")
+
+
+class Helper:
+    def __init__(self, key, state):
+        self.pool = concurrent.futures.ThreadPoolExecutor(32)
+        self.library = Library(self.pool, key, state)
+        self.results, self.caps = Cache(self.pool, KEEP_RESULTS), Cache(self.pool, KEEP_CAPS)
+
+    @staticmethod
+    def prowlarr(path, query, agent):
+        headers = {"Host": PROWLARR_HOST, "User-Agent": agent}
+        return fetch(f"{PROWLARR}{path}?{urllib.parse.urlencode(query)}", headers, TIMEOUT)
+
+    def wants_raw(self, path, query, agent):
+        """Whether the site itself asks for names as they are."""
+        def make():
+            status, _, body = self.prowlarr(path, {"t": "caps", "apikey": query.get("apikey", "")}, agent)
+            if status != 200:
+                raise Failed(f"it answered {status}")
+            return b'searchEngine="raw"' in body
+        try:
+            return self.caps.get((path, query.get("apikey")), make).result()
+        except Failed:
+            return False  # the search itself will say what's wrong
+
+    def answer(self, path, query, agent):
+        if path.endswith("/download"):
+            return self.prowlarr(path, query, agent)
+        if query.get("t") == "caps":
+            status, headers, body = self.prowlarr(path, query, agent)
+            return status, headers, ask_for_untouched_names(body) if status == 200 else body
+        if query.get("t") not in ("music", "search") or not (query.get("artist") or query.get("q")):
+            return self.prowlarr(path, query, agent)
+        asked = None
+        try:
+            asked = self.library.asked_for(query)
+        except Failed as e:
+            print(f"Lidarr: {e}", file=sys.stderr, flush=True)
+        return self.search(path, query, agent, asked)
+
+    def search(self, path, query, agent, asked):
+        started = time.monotonic()
+        artist = None
+        if asked:
+            found, releases, release = asked
+            if any(map(is_foreign, (found["artistName"], *(r["title"] for r in releases)))):
+                artist = Artist(found["artistName"], self.library.other_names(found), releases)
+        words = as_searched if not self.wants_raw(path, query, agent) else str
+        if asked and "artist" not in query:
+            title = query["q"][len(found["artistName"]) + 1:]
+            own = dict(query, q=" ".join(filter(None, (words(found["artistName"]), title and words(title)))))
+        else:
+            own = dict(query, **{k: words(query[k]) for k in ("q", "artist", "album") if query.get(k)})
+        if not artist or query.get("offset", "0") != "0":
+            return self.prowlarr(path, own, agent)
+
+        def named(name, title=None):
+            """Ask the site for another name, in the same kind of search."""
+            if "artist" in query:
+                other = dict(query, artist=words(name), **({"album": words(title)} if title else {}))
+                if not title:
+                    other.pop("album", None)
+            else:
+                other = dict(query, q=" ".join(filter(None, (words(name), title and words(title)))))
+            return self.results.get((path, *sorted(other.items())), self.list_of, path, other, agent)
+
+        names = artist.searched if release is None else [artist.name, *artist.searched]
+        lists = {name: named(name) for name in names}
+        status, headers, body = self.prowlarr(path, own, agent)
+        mine = items(body) if status == 200 else None
+        if mine is None:
+            return status, headers, body
+
+        def finished(futures):
+            left = max(0, started + PATIENCE - time.monotonic())
+            done, _ = concurrent.futures.wait(futures.values(), left)
+            return {name: f.result() for name, f in futures.items() if f in done and not f.exception()}
+        others = finished(lists)
+        if release is not None:
+            long = [name for name, found in others.items() if len(found) >= LONG_LIST and name != artist.name]
+            others = {**{(name, "album"): found for name, found in finished({n: named(n, release["title"]) for n in long}).items()}, **others}
+        return status, headers, merge(body, others.values(), artist, release)
+
+    def list_of(self, path, query, agent):
+        status, _, body = self.prowlarr(path, query, agent)
+        found = items(body) if status == 200 else None
+        if found is None:
+            raise Failed(f"it answered {status}")
+        return [ET.tostring(item) for item in found]
+
+
+def ask_for_untouched_names(body):
+    try:
+        caps = ET.fromstring(body)
+    except ET.ParseError:
+        return body
+    for kind in ("search", "audio-search"):
+        for element in caps.findall(f"searching/{kind}"):
+            element.set("searchEngine", "raw")
+    return ET.tostring(caps, encoding="utf-8", xml_declaration=True)
+
+
+def merge(body, others, artist, release):
+    """The site's answer, with what the other names found added and the names made readable."""
+    feed = ET.fromstring(body)
+    channel = feed.find("channel")
+    seen = set()
+    for item in channel.findall("item"):
+        seen.add(item.findtext("guid"))
+        _, title, _ = artist.recognise(item.findtext("title") or "", release)
+        if title:
+            item.find("title").text = title
+    for text in (text for found in others for text in found):
+        item = ET.fromstring(text)
+        theirs, title, album = artist.recognise(item.findtext("title") or "", release)
+        # One that can't be placed is still worth showing: it may be the one, under a name nobody listed.
+        if item.findtext("guid") in seen or not theirs or (release is not None and album not in (None, release)):
+            continue
+        seen.add(item.findtext("guid"))
+        if title:
+            item.find("title").text = title
+        channel.append(item)
+    return ET.tostring(feed, encoding="utf-8", xml_declaration=True)
+
+
+# ---- Serving ----
+
+class Server(ThreadingHTTPServer):
+    request_queue_size = 64  # Lidarr asks every site at once
+
+    def server_bind(self):
+        # Docker only makes the address once the download apps start. This is IP_FREEBIND.
+        self.socket.setsockopt(socket.IPPROTO_IP, getattr(socket, "IP_FREEBIND", 15), 1)
+        super().server_bind()
+
+
+def make_server(address, key, state):
+    helper = Helper(key, state)
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass  # an address has Prowlarr's key in it
+
+        def do_GET(self):
+            parts = urllib.parse.urlsplit(self.path)
+            if not re.fullmatch(r"/\d+/(api|download)", parts.path):
+                self.send_error(404)
+                return
+            query = dict(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))
+            try:
+                status, headers, body = helper.answer(parts.path, query, self.headers.get("User-Agent", ""))
+            except Failed as e:
+                print(f"Prowlarr: {e}", file=sys.stderr, flush=True)
+                status, headers, body = 502, {}, b""
+            self.send_response(status)
+            for name in ("Content-Type", "Content-Disposition", "Location", "Retry-After"):
+                if headers.get(name):
+                    self.send_header(name, headers[name])
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    return Server(address, Handler)
+
+
+def main():
+    with open(os.path.join(os.environ["CREDENTIALS_DIRECTORY"], "arr.env")) as f:
+        env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
+    make_server(LISTEN, env["LIDARR_API_KEY"], os.environ["STATE_DIRECTORY"]).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

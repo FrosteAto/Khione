@@ -1,0 +1,34 @@
+[Unit]
+Description=Help Lidarr find music whose artist or titles aren't in Latin letters
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/khione-lidarr-search
+Restart=always
+RestartSec=5
+
+DynamicUser=yes
+# Lidarr's API key: the file itself is root's alone.
+LoadCredential=arr.env:/etc/arr/.env
+StateDirectory=khione-lidarr-search
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target
