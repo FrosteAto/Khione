@@ -117,6 +117,7 @@ The apps stay off until you set them up. You need a paid ProtonVPN plan (for its
 - the countries to connect through (Netherlands, unless you name others)
 - one username and password for every app's page
 - Lidarr's music quality: lossless only, or anything now and lossless when it turns up
+- what Lidarr looks for from each artist: everything they've done, or only the albums you have plus new releases
 - optionally, an OpenSubtitles.com account, for more subtitles
 
 It checks that the VPN works and hides your address before it sets up anything else, and stops if it doesn't. Running it again is safe: it offers your earlier answers and changes only what you change.
@@ -124,7 +125,7 @@ It checks that the VPN works and hides your address before it sets up anything e
 Then:
 
 1. **Add torrent sites in Prowlarr:** Indexers → Add Indexer. Public sites need no account. Give a site behind Cloudflare the `flaresolverr` tag. Each site goes to Sonarr, Radarr and Lidarr by itself, wherever it has their kind of thing. That can take 10 minutes, because the apps turn down a site whose newest uploads don't suit them, and Khione adds it for you.
-2. **Optional: show Sonarr and Radarr what you already have,** so they don't download it again: Series → Library Import in Sonarr, and Movies → Library Import in Radarr. Lidarr adds the artists in your music folder by itself, which can take a few hours on a big library. It watches only the albums you already have, plus new releases from those artists.
+2. **Optional: show Sonarr and Radarr what you already have,** so they don't download it again: Series → Library Import in Sonarr, and Movies → Library Import in Radarr. Lidarr adds the artists in your music folder by itself, which can take a few hours on a big library. Set Up Downloads asks whether it should look for everything those artists have done, or only the albums you already have plus new releases. If you pick everything, it downloads albums as they turn up on your sites. To search for all of them at once, use Wanted → Search All in Lidarr.
 
 If Sonarr, Radarr or Lidarr can't find something, search for it in Prowlarr yourself (Search in its menu) and press the download button on a result. It goes to qBittorrent, and the right app imports it, or asks you what it is under Activity → Queue.
 

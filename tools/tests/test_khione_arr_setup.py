@@ -606,7 +606,7 @@ class Stack:
 
 
 SIGN_IN = [("Jellyfin admin username", "admin")]
-FIRST = {"inputs": SIGN_IN + [("Username", "dob"), ("Which?", "2"), ("OpenSubtitles.com username", "")],
+FIRST = {"inputs": SIGN_IN + [("Username", "dob"), ("Which?", "2"), ("Which albums?", ""), ("OpenSubtitles.com username", "")],
          "secrets": [("Password again", [DL_PASSWORD]), ("Password", [JF_PASSWORD, DL_PASSWORD]),
                      ("WireGuard PrivateKey", [WG_KEY])]}
 
@@ -794,10 +794,11 @@ class FirstRun(unittest.TestCase):
         self.assertEqual(profile["cutoff"], 1005)
         root = lidarr.roots[0]
         self.assertEqual(root["defaultQualityProfileId"], profile["id"])
-        # Lidarr imports the folder's artists as soon as it's added: "all" would then fetch
-        # every album of every artist you have.
-        self.assertEqual((root["defaultMetadataProfileId"], root["defaultMonitorOption"],
-                          root["defaultNewItemMonitorOption"]), (1, "existing", "new"))
+        self.assertEqual(root["defaultMetadataProfileId"], 1)
+
+    def test_lidarr_watches_everything_an_artist_has_done(self):
+        root = self.s.arrs["lidarr"].roots[0]
+        self.assertEqual((root["defaultMonitorOption"], root["defaultNewItemMonitorOption"]), ("all", "all"))
 
     def test_prowlarr_has_flaresolverr_and_the_three_apps(self):
         prowlarr = self.s.arrs["prowlarr"]
@@ -857,7 +858,7 @@ class SecondRun(unittest.TestCase):
     def setUpClass(cls):
         cls.s = Stack(cls)
         Run(cls, cls.s, FIRST["inputs"], FIRST["secrets"])()
-        cls.done = Run(cls, cls.s, SIGN_IN + [("Username", ""), ("Which?", ""), ("OpenSubtitles.com username", "")],
+        cls.done = Run(cls, cls.s, SIGN_IN + [("Username", ""), ("Which?", ""), ("Which albums?", ""), ("OpenSubtitles.com username", "")],
                       [("Password", [JF_PASSWORD, DL_PASSWORD])], aide_rc=0, report="")()
 
     def test_changes_nothing(self):
@@ -873,6 +874,7 @@ class SecondRun(unittest.TestCase):
         self.assertTrue(any("Username [dob]" in p for p in self.done.prompts))
         self.assertTrue(any("Countries (comma-separated) [Netherlands]" in p for p in self.done.prompts))
         self.assertTrue(any("Which? [2]" in p for p in self.done.prompts))
+        self.assertTrue(any("Which albums? [1]" in p for p in self.done.prompts))
 
 
 class ChangedAnswers(unittest.TestCase):
@@ -880,7 +882,7 @@ class ChangedAnswers(unittest.TestCase):
     def setUpClass(cls):
         cls.s = Stack(cls)
         Run(cls, cls.s, FIRST["inputs"], FIRST["secrets"])()
-        cls.done = Run(cls, cls.s, SIGN_IN + [("Countries", "Switzerland"), ("Which?", "1"), ("OpenSubtitles.com username", "subs-me")],
+        cls.done = Run(cls, cls.s, SIGN_IN + [("Countries", "Switzerland"), ("Which?", "1"), ("Which albums?", "2"), ("OpenSubtitles.com username", "subs-me")],
                       [("OpenSubtitles.com password", "os-secret"), ("Password", [JF_PASSWORD, DL_PASSWORD])])()
 
     def test_new_country_restarts_the_stack(self):
@@ -891,6 +893,10 @@ class ChangedAnswers(unittest.TestCase):
     def test_lidarr_switches_to_lossless(self):
         lidarr = self.s.arrs["lidarr"]
         self.assertEqual(lidarr.roots[0]["defaultQualityProfileId"], 2)
+
+    def test_lidarr_goes_back_to_only_what_you_have(self):
+        root = self.s.arrs["lidarr"].roots[0]
+        self.assertEqual((root["defaultMonitorOption"], root["defaultNewItemMonitorOption"]), ("existing", "new"))
 
     def test_opensubtitles_account_added(self):
         b = self.s.bazarr.settings

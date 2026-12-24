@@ -737,6 +737,17 @@ def ask_lidarr_quality(api, root):
             return answer == "1"
 
 
+def ask_lidarr_albums(root):
+    say("What Lidarr looks for, from each artist you have:")
+    say("  1. Everything they've done. On a big library that can be hundreds of albums")
+    say("  2. Only the albums you already have, plus new releases")
+    current = "2" if root and root.get("defaultMonitorOption") != "all" else "1"
+    while True:
+        answer = ask("Which albums?", current)
+        if answer in ("1", "2"):
+            return answer == "1"
+
+
 def set_up_arr(app, folder, user, password, jf_key, force_secrets):
     a = ARRS[app]
     api = arr_api(app)
@@ -753,12 +764,13 @@ def set_up_arr(app, folder, user, password, jf_key, force_secrets):
         lossless = ask_lidarr_quality(api, root)
         profile_id = lidarr_profile(api, lossless)
         metadata_id = next(p["id"] for p in api.get("/metadataprofile") if p["name"] == "Standard")
-        # Lidarr imports the artists in the folder as soon as it's added. Watching only the
-        # albums already there, and their new releases, keeps it from fetching every album of
-        # every artist you have.
+        # Lidarr imports the artists in the folder as soon as it's added, and these say which
+        # of their albums it watches.
+        everything = ask_lidarr_albums(root)
         wanted = {"name": os.path.basename(folder) or "Music", "path": folder, "defaultMetadataProfileId": metadata_id,
-                  "defaultQualityProfileId": profile_id, "defaultMonitorOption": "existing",
-                  "defaultNewItemMonitorOption": "new", "defaultTags": []}
+                  "defaultQualityProfileId": profile_id,
+                  "defaultMonitorOption": "all" if everything else "existing",
+                  "defaultNewItemMonitorOption": "all" if everything else "new", "defaultTags": []}
         if root is None:
             api.post("/rootfolder", wanted)
             say(f"Library folder {folder}: added")
