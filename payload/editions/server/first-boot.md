@@ -17,7 +17,7 @@ To open this page again later, press `Alt + Space` to open KRunner and type **Kh
 - Added the download apps (Sonarr, Radarr, Lidarr, Prowlarr, qBittorrent, Bazarr, Seerr), with downloads sent through ProtonVPN behind a kill switch. Run **Set Up Downloads** to start them
 - The Docker apps, Immich included, now update every night at 04:00
 - Added a start page (port 80, LAN + VPN only) that links to every service and shows which ones are up
-- The download apps' pages are themed in Catppuccin Mocha too, all but qBittorrent's. The theme goes on again by itself after every update
+- The download apps' pages are themed in Catppuccin Mocha too. The theme goes on again by itself after every update
 - Torrent sites you add in Prowlarr now reach Sonarr, Radarr and Lidarr whenever they have something for them. Before, an app could turn a site down without telling you
 - Lidarr now finds artists whose names aren't in Latin letters. It searches for their other spellings too (星街すいせい and Hoshimachi Suisei, for example), and understands how those uploads are named
 
@@ -141,6 +141,8 @@ The pages, from home or over the VPN (`10.73.0.1`):
 | Prowlarr | `http://<server-ip>:9696` | torrent sites |
 | qBittorrent | `http://<server-ip>:8090` | downloads in progress |
 | Bazarr | `http://<server-ip>:6767` | subtitles |
+
+To give qBittorrent its own look back, untick **Tools → Options → WebUI → Use alternative WebUI**. It also keeps its own look in languages other than English.
 
 A torrent whose file names use a character your drive can't store (exFAT refuses `:` and `?`, for example) shows an error in qBittorrent: remove it and pick another release.
 

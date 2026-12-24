@@ -22,7 +22,9 @@
 #
 # ./theme holds the apps' Catppuccin Mocha colours. linuxserver.io images
 # run what's in /custom-cont-init.d at every start; Seerr has no such
-# folder, so compose runs its script once the container is up.
+# folder, so compose runs its script once the container is up. qBittorrent
+# also fetches its own pages from its source, through the VPN, after an
+# update: they're inside its program, so there's nothing to add colours to.
 #
 # Docker publishes ports past ufw, so khione-docker-user-lockdown keeps
 # every web port here to the LAN and the WireGuard VPN.
@@ -82,6 +84,8 @@ services:
       WEBUI_PORT: 8090
     volumes:
       - /var/lib/arr/qbittorrent:/config
+      - ./theme:/khione-theme:ro
+      - ./theme/init:/custom-cont-init.d:ro
       - ${MEDIA_DIR}:${MEDIA_DIR}
     # Sonarr, Radarr and Lidarr wait for this: they check qBittorrent as they start, and
     # one that isn't up yet leaves a "can't connect" warning on their pages for 15 minutes.

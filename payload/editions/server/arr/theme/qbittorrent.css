@@ -1,0 +1,241 @@
+/* Khione Mocha for qBittorrent. qbittorrent.py links this file last on each of its pages.
+
+   Its stylesheets take nearly every colour from the names below, once for light and once for
+   dark. Both get the same ones here, whatever its colour scheme setting says.
+
+   Exact Catppuccin Mocha (https://catppuccin.com/palette), as in the other download apps:
+   accent mauve, crust text on accent fills, crust chrome, base content, surface0 inputs. */
+
+:root:root,
+:root:root.dark {
+  color-scheme: dark;
+
+  --color-accent-blue: #cba6f7;
+  --color-text-blue: #89b4fa;
+  --color-text-orange: #fab387;
+  --color-text-red: #f38ba8;
+  --color-text-green: #a6e3a1;
+  --color-text-disabled: #6c7086;
+  --color-text-default: #cdd6f4;
+  --color-background-primary: #1e1e2e;
+  --color-background-popup: #1e1e2e;
+  --color-background-default: #181825;
+  --color-border-default: #313244;
+  --color-border-blue: #cba6f7;
+
+  /* These three go together: "white" is the text on the other two, so it's dark here. The
+     quieter hovers further down are only for the places that name them. */
+  --color-background-blue: #cba6f7;
+  --color-background-hover: #b4befe;
+  --color-text-white: #11111b;
+  --color-icon-hover: brightness(0);
+}
+
+:root:root #torrentTrackersTableDiv tr {
+  --color-tracker-disabled: #7f849c;
+  --color-tracker-not-contacted: #fab387;
+  --color-tracker-working: #a6e3a1;
+  --color-tracker-updating: #89b4fa;
+  --color-tracker-not-working: #f38ba8;
+}
+
+a {
+  color: #cba6f7;
+}
+
+::selection {
+  background-color: #cba6f7;
+  color: #11111b;
+}
+
+* {
+  scrollbar-color: #45475a transparent;
+}
+
+/* Page */
+
+#desktopHeader,
+#desktopNavbar,
+#desktopFooterWrapper,
+#mochaToolbar {
+  background-color: #11111b;
+}
+
+.panel-header {
+  background-color: #181825;
+}
+
+.iconWrapper:hover {
+  border-color: #585b70;
+}
+
+.toolbox .iconWrapper:hover,
+#mochaToolbar a:hover img {
+  background-color: #313244;
+}
+
+/* Lists and menus: quiet hovers, with icons that keep their colours. */
+
+.dynamicTableDiv table.dynamicTable tbody tr:hover,
+#torrentFilesTableDiv .dynamicTable tr.nonAlt:hover,
+#addTorrentFilesTableDiv .dynamicTable tr.nonAlt:hover,
+ul.filterList span.link:hover {
+  background-color: #313244;
+  color: #cdd6f4;
+}
+
+.dynamicTableDiv table.dynamicTable tbody tr.selected {
+  background-color: #45475a;
+  color: #cdd6f4;
+}
+
+.contextMenu li a:hover,
+#desktopNavbar ul li a:hover,
+#desktopNavbar li ul li a:hover,
+#desktopNavbar li ul li div.anchor:hover,
+.vsb-menu li:hover {
+  background-color: #45475a;
+  color: #cba6f7;
+}
+
+.dynamicTable tr:is(:hover, .selected) img:not(.flags),
+.contextMenu li a:hover img:not(.highlightedCategoryIcon),
+#desktopNavbar a:hover img,
+ul.filterList span.link:hover :is(img, button),
+ul.filterList .selectedFilter > .link :is(img, button) {
+  filter: none;
+}
+
+/* One of these is picked in every group at once, so a solid fill would be too much. */
+ul.filterList .selectedFilter > span.link,
+ul.filterList .selectedFilter > span.link:hover {
+  background-color: #313244;
+  box-shadow: inset 3px 0 #cba6f7;
+  color: #cba6f7;
+}
+
+.contextMenu,
+.contextMenu li ul,
+#desktopNavbar li ul,
+.vsb-menu {
+  background-color: #313244;
+  border-color: #45475a;
+}
+
+.contextMenu .separator,
+.contextMenu .separatorBottom,
+li.divider {
+  border-color: #45475a;
+}
+
+#contextCategoryList img.highlightedCategoryIcon {
+  background-color: #cba6f7;
+}
+
+/* Forms */
+
+input:is([type="search"], [type="text"], [type="number"], [type="password"], [type="time"]),
+textarea,
+select,
+#torrentsFilterInput {
+  background-color: #313244;
+  border-color: #45475a;
+  color: #cdd6f4;
+}
+
+input:focus,
+textarea:focus,
+select:focus {
+  border-color: #cba6f7;
+}
+
+input::placeholder {
+  color: #7f849c;
+}
+
+input:is([type="button"], [type="submit"]),
+button:not(.categoryToggle, #rememberBtn) {
+  background-color: #313244;
+  border-color: #45475a;
+  color: #cdd6f4;
+}
+
+input:is([type="button"], [type="submit"]):hover,
+button:not(.categoryToggle, #rememberBtn, :disabled):hover {
+  background-color: #cba6f7;
+  border-color: #cba6f7;
+  color: #11111b;
+}
+
+:root:root :is(#rssButtonBar, #startSearchButton, #manageSearchPlugins) img {
+  filter: none;
+}
+
+:root:root button:not(.categoryToggle, :disabled):hover img {
+  filter: brightness(0);
+}
+
+:disabled {
+  color: #6c7086;
+}
+
+/* Windows */
+
+.mocha {
+  border: 1px solid #45475a;
+  box-shadow: 0 8px 24px #11111b;
+}
+
+.mochaTitlebar,
+.mocha .cornerSE {
+  background-color: #181825;
+}
+
+#modalOverlay {
+  background: #11111b99;
+}
+
+li:is(.disabled, .overflow) {
+  background-color: transparent;
+}
+
+.vsb-menu .multi li.grouped-option:hover {
+  color: #cba6f7;
+}
+
+#watched_folders_tab :is(td, th) {
+  border-color: #45475a;
+}
+
+/* Login: the page has a stylesheet of its own, without the names above. */
+
+body:has(#loginform) {
+  background-color: #1e1e2e;
+  color: #cdd6f4;
+}
+
+#loginButton {
+  background-color: #cba6f7;
+  border: 0;
+  border-radius: 3px;
+  color: #11111b;
+  cursor: pointer;
+  font-weight: bold;
+}
+
+#loginButton:hover {
+  background-color: #b4befe;
+}
+
+.login-input {
+  border: 1px solid #45475a;
+  border-radius: 3px;
+}
+
+.login-input:focus {
+  outline: 1px solid #cba6f7;
+}
+
+#error_msg {
+  color: #f38ba8;
+}

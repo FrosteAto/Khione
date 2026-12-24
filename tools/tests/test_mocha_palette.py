@@ -19,6 +19,7 @@ FILES = [
     "payload/editions/server/jellyfin-theme/base.css",
     "payload/editions/server/arr/theme/servarr.css",
     "payload/editions/server/arr/theme/bazarr.css",
+    "payload/editions/server/arr/theme/qbittorrent.css",
     "payload/editions/server/home/home.css",
     "payload/editions/desktop/dotfiles/config/feishin/Themes/khione-mocha.json",
     "payload/editions/desktop/dotfiles/config/feishin/Themes/khione-mocha.css",
@@ -35,6 +36,12 @@ class MochaOnly(unittest.TestCase):
                 found = {c.lower() for c in HEX.findall(text)}
                 found |= {"#%02x%02x%02x" % tuple(map(int, t)) for t in TRIPLET.findall(text)}
                 self.assertEqual(sorted(found - MOCHA), [])
+
+    def test_qbittorrents_icons_become_mocha(self):
+        text = (REPO / "payload/editions/server/arr/theme/qbittorrent.py").read_text(encoding="utf-8")
+        new = {c for value in re.findall(r'": "([^"]*#[^"]*)"', text) for c in HEX.findall(value)}
+        self.assertGreater(len(new), 5)
+        self.assertEqual(sorted(new - MOCHA), [])
 
     def test_json_files_parse(self):
         for rel in FILES:

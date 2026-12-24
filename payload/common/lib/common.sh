@@ -807,7 +807,7 @@ configure_arr() {
   sudo install -m644 "$assets_dir/gluetun-port.sh" /etc/arr/gluetun-port.sh
   # The apps' Mocha colours, which the containers pick up at every start.
   sudo install -d -m755 /etc/arr/theme /etc/arr/theme/init
-  sudo install -m644 "$assets_dir"/theme/{servarr.css,bazarr.css,seerr.mjs} /etc/arr/theme/
+  sudo install -m644 "$assets_dir"/theme/{servarr.css,bazarr.css,qbittorrent.css,qbittorrent.py,seerr.mjs} /etc/arr/theme/
   sudo install -m755 "$assets_dir/theme/init/khione-theme.sh" /etc/arr/theme/init/
 
   if [[ ! -f /etc/arr/.env ]]; then

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Khione Mocha for Sonarr, Radarr, Lidarr, Prowlarr and Bazarr. Runs inside each app's
+# Khione Mocha for Sonarr, Radarr, Lidarr, Prowlarr, Bazarr and qBittorrent. Runs inside each app's
 # container: linuxserver.io images run what's in /custom-cont-init.d at every start, just
 # before the app. It copies the stylesheet next to the app's own and links it from the app's
 # pages, so an update or a new container gets the theme without anything else to do.
@@ -33,6 +33,11 @@ ui="$app_root/bazarr/bin/frontend/build"
 if [ -d "$ui/assets" ] && cp "$theme/bazarr.css" "$ui/assets/khione.css"; then
   chmod 644 "$ui/assets/khione.css"
   link "$ui/index.html" "./assets/khione.css?v=$(md5sum <"$theme/bazarr.css" | cut -c1-8)"
+fi
+
+# qBittorrent's pages are inside its program, so it gets a themed copy of them.
+if [ -x "$app_root/qbittorrent-nox" ]; then
+  python3 "$theme/qbittorrent.py" "$app_root/qbittorrent-nox"
 fi
 
 exit 0
