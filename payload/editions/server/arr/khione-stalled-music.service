@@ -1,0 +1,26 @@
+[Unit]
+Description=Replace music downloads that have stopped getting anywhere
+After=docker.service arr.service
+ConditionPathExists=/etc/arr/docker-compose.yml
+
+[Service]
+Type=oneshot
+# Nothing to do until Set Up Downloads has switched the download apps on.
+ExecCondition=/usr/bin/systemctl is-active --quiet arr.service
+ExecStart=/usr/local/bin/khione-stalled-music
+TimeoutStartSec=20min
+StateDirectory=khione-stalled-music
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+# Docker's socket, and Lidarr on this machine.
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes

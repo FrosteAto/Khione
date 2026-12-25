@@ -1,0 +1,180 @@
+#!/usr/bin/python3 -I
+"""Replace music downloads that have stopped getting anywhere.
+
+Run every 30 minutes by khione-stalled-music.timer. Lidarr waits for a torrent for ever, even when
+nobody has the rest of it any more. Once one has gone 6 hours without receiving anything, this has
+Lidarr delete it with its partial files, never pick that upload again, and search for another.
+
+Only time a download could have used counts: not while it's queued or paused, while qBittorrent
+reports an error, while the VPN is down, or while qBittorrent can't find anyone at all. It leaves
+alone complete downloads, and ones Lidarr didn't pick itself, because it wouldn't search for those
+again. At most 10 are replaced each time, which spreads the searches out.
+
+It does nothing if Lidarr's own "redownload failed" settings are off (Settings, Download Clients).
+STATE_DIRECTORY/downloads.json remembers how far each download had got.
+"""
+import http.client
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+ARR_DIR = "/etc/arr"
+LIDARR = "http://127.0.0.1:8686/api/v1"
+PATIENCE = 6 * 3600
+AT_ONCE = 10
+LONGEST_GAP = 3600  # between two checks. After a longer one the server was off, so it doesn't count
+RUNNING = {"downloading", "forcedDL", "stalledDL", "metaDL", "forcedMetaDL"}
+GRABBED = 1  # Lidarr's number for "picked and sent to a download client" in its history
+
+# Run inside qBittorrent's container, where its web API needs no login.
+LOOK = """
+import json, urllib.request
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+def get(path):
+    with opener.open("http://127.0.0.1:8090/api/v2" + path, timeout=60) as response:
+        return json.load(response)
+print(json.dumps({
+    "reaches_others": not get("/app/preferences")["dht"] or get("/transfer/info")["dht_nodes"] > 0,
+    "torrents": [{k: t[k] for k in ("hash", "state", "size", "completed", "progress")} for t in get("/torrents/info")],
+}))
+"""
+
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+class Failed(Exception):
+    pass
+
+
+def compose(*args):
+    try:
+        done = subprocess.run(["docker", "compose", "-f", os.path.join(ARR_DIR, "docker-compose.yml"), *args],
+                              capture_output=True, text=True, check=False, timeout=180)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Failed(f"Docker didn't answer ({type(e).__name__})") from None
+    if done.returncode != 0:
+        raise Failed(f"Docker: {(done.stderr.strip().splitlines() or ['no reason given'])[-1][:200]}")
+    return done.stdout.strip()
+
+
+def containers():
+    """{service: (state, health)} for the download apps that are there."""
+    out = compose("ps", "--all", "--format", "json")
+    # One JSON object per line since Compose 2.21, one JSON list before that.
+    rows = json.loads(out) if out.startswith("[") else [json.loads(line) for line in out.splitlines() if line.strip()]
+    return {row.get("Service"): (row.get("State"), row.get("Health")) for row in rows}
+
+
+def lidarr(method, path, key, **query):
+    url = LIDARR + path + ("?" + urllib.parse.urlencode(query) if query else "")
+    try:
+        with opener.open(urllib.request.Request(url, headers={"X-Api-Key": key}, method=method), timeout=120) as response:
+            raw = response.read()
+        return json.loads(raw) if raw.strip() else None
+    except urllib.error.HTTPError as e:
+        e.close()
+        raise Failed(f"Lidarr answered {e.code} to {method} {path}") from None
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        raise Failed(f"Lidarr gave no usable answer ({getattr(e, 'reason', e)})") from None
+
+
+def load(path):
+    try:
+        with open(path) as f:
+            state = json.load(f)
+        return {"at": float(state["at"]), "online": bool(state["online"]), "downloads": dict(state["downloads"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"at": 0.0, "online": False, "downloads": {}}
+
+
+def save(path, state):
+    with open(path + ".tmp", "w") as f:
+        json.dump(state, f)
+    os.replace(path + ".tmp", path)
+
+
+def watch(state, torrents, online, now):
+    """Add the time since the last check to every download that got nothing in it."""
+    gap = now - state["at"]
+    counts = online and state["online"] and 0 < gap <= LONGEST_GAP
+    downloads = {}
+    for t in torrents:
+        seen = {"size": t["size"], "done": t["completed"], "running": t["state"] in RUNNING, "idle": 0}
+        before = state["downloads"].get(t["hash"])
+        # The size changes when a magnet link's details arrive, which is getting somewhere too.
+        if before and (before["size"], before["done"]) == (seen["size"], seen["done"]):
+            seen["idle"] = before["idle"] + (gap if counts and seen["running"] and before["running"] else 0)
+        downloads[t["hash"]] = seen
+    return {"at": now, "online": online, "downloads": downloads}
+
+
+def picked_by_lidarr(download, key):
+    found = lidarr("GET", "/history", key, downloadId=download, eventType=GRABBED, page=1, pageSize=1)["records"]
+    return bool(found) and found[0].get("downloadId") == download and found[0].get("eventType") == "grabbed"
+
+
+def replace_stalled(state, queue, key):
+    """Returns whether all went well."""
+    entries = {}
+    for entry in queue:
+        if entry.get("downloadId"):
+            entries.setdefault(entry["downloadId"].lower(), entry)  # one per album; any of them stands for the download
+    due = [h for h, d in state["downloads"].items() if d["running"] and d["idle"] >= PATIENCE and h in entries]
+    replaced, well = 0, True
+    for h in sorted(due, key=lambda h: -state["downloads"][h]["idle"]):
+        if replaced == AT_ONCE:
+            break
+        entry = entries[h]
+        try:
+            if not picked_by_lidarr(entry["downloadId"], key):
+                continue
+            lidarr("DELETE", f"/queue/{entry['id']}", key, removeFromClient="true", blocklist="true", skipRedownload="false")
+        except Failed as e:
+            print(f"{entry.get('title')}: {e}", file=sys.stderr)
+            well = False
+            continue
+        del state["downloads"][h]
+        replaced += 1
+        print(f"Nothing received in {PATIENCE // 3600} hours, so Lidarr is looking for another: {entry.get('title')}")
+    return well
+
+
+def check(path, key):
+    services = containers()
+    if any(services.get(name, ("missing",))[0] != "running" for name in ("gluetun", "qbittorrent", "lidarr")):
+        return True  # the download apps are off, or on their way up
+    settings = lidarr("GET", "/config/downloadclient", key)
+    if not (settings.get("autoRedownloadFailed", True) and settings.get("autoRedownloadFailedFromInteractiveSearch", True)):
+        return True
+    try:
+        seen = json.loads(compose("exec", "-T", "--user", "abc", "qbittorrent", "python3", "-I", "-c", LOOK))
+    except ValueError:
+        raise Failed("qBittorrent gave no usable answer") from None
+    # Gluetun's own health check only passes when it gets an answer from the internet through the VPN.
+    online = services["gluetun"][1] == "healthy" and seen["reaches_others"]
+    state = watch(load(path), [t for t in seen["torrents"] if t["progress"] < 1], online, time.time())
+    save(path, state)
+    if not online:
+        return True
+    well = replace_stalled(state, lidarr("GET", "/queue", key, page=1, pageSize=10000)["records"], key)
+    save(path, state)
+    return well
+
+
+def main():
+    try:
+        with open(os.path.join(ARR_DIR, ".env")) as f:
+            env = dict(line.rstrip("\n").split("=", 1) for line in f if "=" in line and not line.startswith("#"))
+        return 0 if check(os.path.join(os.environ["STATE_DIRECTORY"], "downloads.json"), env["LIDARR_API_KEY"]) else 1
+    except Failed as e:
+        print(e, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

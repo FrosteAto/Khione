@@ -1,0 +1,9 @@
+[Unit]
+Description=Look every 30 minutes for music downloads that have stopped getting anywhere
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=30min
+
+[Install]
+WantedBy=timers.target

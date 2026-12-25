@@ -60,6 +60,7 @@ SERVICES_ENABLE=(
   khione-lidarr-search.service   # Lidarr's searches go through it
   khione-qbittorrent-tidy.timer   # unfinished downloads on the system drive: room, names, moving on
   khione-youtube-import.timer   # albums YouTube had only part of, if you switched it on
+  khione-stalled-music.timer   # music downloads that have got nothing for 6 hours
   khione-home.service   # the start page, on port 80
   khione-home-status.timer khione-home-status.service
   khione-action-update-official.path

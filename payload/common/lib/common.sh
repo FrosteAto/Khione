@@ -914,6 +914,9 @@ EOF
   # Imports what YouTube had from albums it didn't have in full. Run the same way, in its container.
   sudo install -Dm644 "$assets_dir/khione-youtube-import" /usr/local/lib/khione/khione-youtube-import
   sudo install -m644 "$assets_dir"/{khione-youtube-import.service,khione-youtube-import.timer} /etc/systemd/system/
+  # Has Lidarr replace torrents nobody has the rest of any more.
+  sudo install -Dm755 "$assets_dir/khione-stalled-music" /usr/local/bin/khione-stalled-music
+  sudo install -m644 "$assets_dir"/{khione-stalled-music.service,khione-stalled-music.timer} /etc/systemd/system/
   systemctl_live daemon-reload
 
   # Sonarr, Radarr, Lidarr and Seerr reach Jellyfin, which runs on the

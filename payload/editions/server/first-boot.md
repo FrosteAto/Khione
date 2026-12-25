@@ -21,6 +21,7 @@ To open this page again later, press `Alt + Space` to open KRunner and type **Kh
 - Torrent sites you add in Prowlarr now reach Sonarr, Radarr and Lidarr whenever they have something for them. Before, an app could turn a site down without telling you
 - Lidarr now finds artists whose names aren't in Latin letters. It searches for their other spellings too (星街すいせい and Hoshimachi Suisei, for example), and understands how those uploads are named
 - Lidarr can take an album from YouTube when none of your sites have it. It's off until you say yes in **Set Up Downloads**
+- Music downloads that receive nothing for 6 hours are now replaced: Lidarr deletes the unfinished files, blocks that upload and searches for another
 
 ## Start page
 
@@ -138,6 +139,15 @@ Then:
 2. **Optional: show Sonarr and Radarr what you already have,** so they don't download it again: Series → Library Import in Sonarr, and Movies → Library Import in Radarr. Lidarr adds the artists in your music folder by itself, which can take a few hours on a big library. Set Up Downloads asks whether it should look for everything those artists have done, or only the albums you already have plus new releases. If you pick everything, it downloads albums as they turn up on your sites. To search for all of them at once, use Wanted → Search All in Lidarr.
 
 If Sonarr, Radarr or Lidarr can't find something, search for it in Prowlarr yourself (Search in its menu) and press the download button on a result. It goes to qBittorrent, and the right app imports it, or asks you what it is under Activity → Queue.
+
+### Music downloads that stall
+
+Some torrents stop for good, because nobody has the rest of the files any more. If a music download receives nothing for 6 hours, Khione has Lidarr delete it with its unfinished files, block that upload and search for another. It replaces up to 10 every half hour.
+
+- **What doesn't count towards the 6 hours:** time spent queued, paused or without the VPN.
+- **What it leaves alone:** complete downloads, everything in your library, and torrents you added yourself.
+- **To see what it replaced:** `journalctl -u khione-stalled-music`. Blocked uploads are in Lidarr under Activity → Blocklist, and you can remove one there to allow it again.
+- **To switch it off:** `sudo systemctl disable --now khione-stalled-music.timer`
 
 ### Music from YouTube
 
