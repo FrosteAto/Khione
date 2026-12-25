@@ -11,8 +11,11 @@ own, Lidarr misses most uploads by an artist like 星街すいせい:
 So for artists with a name or a release in another script, this also searches for their other
 names, and puts the ones it recognises into the form Lidarr reads: "Artist - Album (Year) rest".
 An upload is recognised when its name has one of the artist's names and just one of their
-releases. Every other search, and every download, goes to Prowlarr and back unchanged, except
-that Lidarr is asked not to strip accents, and that's done here instead, to Latin letters only.
+releases. Every other search, and every download, goes to Prowlarr and back unchanged, except:
+
+- Lidarr is asked not to strip accents, and that's done here instead, to Latin letters only.
+- A torrent's hash is passed on in capitals. That's how Lidarr writes down the uploads it blocks,
+  and up to version 3.1.6 it doesn't recognise one again if a site gives its hash in small letters.
 
 An artist's other names come from the catalogue Lidarr itself uses. STATE_DIRECTORY/names.json
 remembers them. Searches go through Prowlarr, so sites are still only reached over the VPN.
@@ -55,6 +58,7 @@ EMPTY_BRACKETS = re.compile(r"[\[({<「『【〈《〔][\s/|,:・~]*[\])}>」』
 LONE_BRACKET = re.compile(r"(?<!\S)[\])}>」』】〉》〕](?!\S)")
 DISCOGRAPHY = re.compile(r"(?i)discogra(ph|f)")
 VIDEO = re.compile(r"(?i)\b(hevc|[xh][ .]?26[45]|\d{3,4}[pi]|bd(rip|mv|iso)|mkv|mp4)\b")
+INFOHASH = re.compile(rb'(?<=name="infohash" value=")[0-9a-f]+(?=")', re.I)
 A_YEAR = re.compile(r"(?<!\d)((?:19|20)\d\d)(?!\d)")
 A_SHORT_DATE = re.compile(r"(?<!\d)(\d\d)(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?!\d)")  # 230125
 
@@ -491,6 +495,8 @@ def make_server(address, key, state):
             except Failed as e:
                 print(f"Prowlarr: {e}", file=sys.stderr, flush=True)
                 status, headers, body = 502, {}, b""
+            if parts.path.endswith("/api"):
+                body = INFOHASH.sub(lambda m: m.group().upper(), body)
             self.send_response(status)
             for name in ("Content-Type", "Content-Disposition", "Location", "Retry-After"):
                 if headers.get(name):

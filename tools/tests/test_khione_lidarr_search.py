@@ -146,7 +146,7 @@ class FakeProwlarr(Fake):
         channel = "".join(
             f'<item><title>{u["title"].replace("&", "&amp;").replace("<", "&lt;")}</title><guid>{u["guid"]}</guid>'
             f'<link>http://{headers["Host"]}/5/download?link=x</link>' + "".join(f"<category>{c}</category>" for c in u["categories"])
-            + f'<torznab:attr name="seeders" value="3"/></item>' for u in found)
+            + f'<torznab:attr name="seeders" value="3"/><torznab:attr name="infohash" value="{u.get("hash", "")}" /></item>' for u in found)
         return 200, {"Content-Type": "application/rss+xml; charset=utf-8"}, (
             f'<?xml version="1.0" encoding="UTF-8"?><rss version="1.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:torznab="{TORZNAB}">'
             f"<channel><title>Prowlarr</title>{channel}</channel></rss>").encode()
@@ -440,6 +440,16 @@ class LeftAlone(Case):
         self.prowlarr.add("Hoshimachi Suisei - Specter [FLAC]")
         _, _, body = self.get(t="music", q="", artist=SUISEI, album="Specter", cat="3000")
         self.assertEqual(ET.fromstring(body).find(f".//{{{TORZNAB}}}attr").get("value"), "3")
+
+    def test_a_blocked_torrent_is_recognised_again(self):
+        # Lidarr 3.1.6 writes its blocks down in capitals and compares them letter for letter.
+        self.prowlarr.add("Hoshimachi Suisei - abcdef [FLAC]", hash="abcdef0123")
+        self.prowlarr.add("David Bowie - abcdef [FLAC]", hash="ABCdef0123")
+        for query in ({"t": "music", "q": "", "artist": SUISEI}, {"t": "search", "q": "David Bowie"}, {"t": "music", "q": ""}):
+            _, _, body = self.get(cat="3000", **query)
+            found = [a.get("value") for a in ET.fromstring(body).iter(f"{{{TORZNAB}}}attr") if a.get("name") == "infohash"]
+            self.assertEqual(set(found), {"ABCDEF0123"}, query)
+            self.assertIn(b"abcdef [FLAC]", body)
 
     def test_lidarr_is_told_to_send_names_untouched(self):
         _, _, body = self.get(t="caps")
