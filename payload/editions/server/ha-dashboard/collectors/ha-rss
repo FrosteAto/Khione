@@ -13,9 +13,10 @@ MAX_ITEMS = 10
 
 FEEDS = {
     "rss_bbc": "https://feeds.bbci.co.uk/news/uk/rss.xml",
-    "rss_derbyshire": "https://www.derbytelegraph.co.uk/news/?service=rss",
     "rss_archlinux": "https://archlinux.org/feeds/news/",
 }
+# Your own local news: one feed address in this file. See first-boot.md.
+LOCAL = "/etc/khione/local-news"
 
 
 def fetch_articles(url):
@@ -35,6 +36,12 @@ def fetch_articles(url):
             break
     return articles
 
+
+try:
+    with open(LOCAL) as f:
+        FEEDS["rss_local"] = f.read().strip()
+except OSError:
+    pass
 
 os.makedirs(OUT_DIR, exist_ok=True)
 for name, url in FEEDS.items():

@@ -150,7 +150,7 @@ class Install(unittest.TestCase):
 
     def test_install_calls_it(self):
         text = INSTALL.read_text()
-        self.assertIn('configure_arr "${ARR_DIR_REL:+$REPO_ROOT/$ARR_DIR_REL}"', text)
+        self.assertIn('configure_arr "${ARR_DIR_REL:+$REPO_ROOT/$ARR_DIR_REL}" "$ARCH_USER"', text)
         self.assertIn("configure_docker_port_lockdown DOCKER_LAN_PORTS", text)
         self.assertIn('ARR_DIR_REL="editions/server/arr"', MODE.read_text())
 

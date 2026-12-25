@@ -77,6 +77,13 @@ clicking down to one run:
    no separate HACS install or GitHub authorization step anymore. If
    you're on an older HA version, install [HACS](https://get.hacs.xyz)
    by hand first and get pyscript through that instead.
+3. **Optional: add your local news.** Home shows UK and Arch Linux headlines. Most local
+   papers have an RSS feed too; put its address in one file and it joins them:
+
+   ```bash
+   sudo mkdir -p /etc/khione
+   echo "https://your-paper.example/rss" | sudo tee /etc/khione/local-news
+   ```
 
 ## Jellyfin (films, shows and music)
 

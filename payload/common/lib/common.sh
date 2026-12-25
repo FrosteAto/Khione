@@ -41,6 +41,13 @@ enable_multilib() {
   fi
 }
 
+# The time zone chosen when this machine was installed, for the containers.
+system_timezone() {
+  local zone
+  zone="$(readlink "${KHIONE_LOCALTIME:-/etc/localtime}" || true)"
+  if [[ "$zone" == *zoneinfo/* ]]; then echo "${zone#*zoneinfo/}"; else echo UTC; fi
+}
+
 # Graphics drivers for the GPUs in this machine, one package name per line. Mesa already
 # covers OpenGL; these add Vulkan, hardware video decoding (VA-API: AMD's ships in Mesa,
 # Intel's is intel-media-driver, which Jellyfin's transcoding also uses) and AMD's X11
@@ -673,7 +680,7 @@ configure_immich() {
       echo "# Managed by this repo's installer -- see payload/common/lib/common.sh"
       echo "UPLOAD_LOCATION=/var/lib/immich/library"
       echo "DB_DATA_LOCATION=/var/lib/immich/postgres"
-      echo "TZ=Europe/London"
+      echo "TZ=$(system_timezone)"
       echo "DB_USERNAME=postgres"
       echo "DB_DATABASE_NAME=immich"
       printf 'DB_PASSWORD=%s\n' "$db_password"
@@ -787,11 +794,11 @@ EOF
 #
 # /var/lib/arr is 700 root, as /var/lib/immich is: other local accounts
 # have no business reading the apps' databases or API keys. Each app's
-# folder belongs to 1000:1000, the PUID/PGID the linuxserver.io images
-# drop to (and the only owner an exFAT media drive offers).
+# folder belongs to the PUID/PGID the linuxserver.io images drop to: the
+# main user's, who also owns whatever an exFAT media drive holds.
 # ---------------------------------------------------------------------
 configure_arr() {
-  local assets_dir="$1"
+  local assets_dir="$1" arch_user="${2:-}"
   if [[ -z "$assets_dir" ]]; then
     echo "No download apps for this mode, skipping."
     return 0
@@ -816,9 +823,9 @@ configure_arr() {
     {
       echo "# Managed by Khione: configure_arr (payload/common/lib/common.sh) writes this once,"
       echo "# and Set Up Downloads (khione-arr-setup) fills in the empty lines."
-      echo "TZ=Europe/London"
-      echo "PUID=1000"
-      echo "PGID=1000"
+      echo "TZ=$(system_timezone)"
+      echo "PUID=$(id -u "$arch_user")"
+      echo "PGID=$(id -g "$arch_user")"
       echo "MEDIA_DIR="
       echo "WIREGUARD_PRIVATE_KEY="
       echo "SERVER_COUNTRIES="
@@ -841,19 +848,23 @@ configure_arr() {
     } | sudo install -m600 /dev/stdin /etc/arr/gluetun-auth.toml
   fi
 
+  # From the file rather than from the user: an older install keeps the ids it started with.
+  local uid gid
+  uid="$(sudo sed -n 's/^PUID=//p' /etc/arr/.env)"
+  gid="$(sudo sed -n 's/^PGID=//p' /etc/arr/.env)"
   sudo install -d -m700 /var/lib/arr
   local dir
   for dir in qbittorrent prowlarr sonarr radarr lidarr bazarr seerr; do
-    sudo install -d -m700 -o 1000 -g 1000 "/var/lib/arr/$dir"
+    sudo install -d -m700 -o "$uid" -g "$gid" "/var/lib/arr/$dir"
   done
   # Gluetun's port-forwarding command needs qBittorrent to skip its login
   # for localhost from the very first start. qBittorrent keeps its own
   # defaults for everything else; Set Up Downloads sets the rest.
   local qbt_conf=/var/lib/arr/qbittorrent/qBittorrent/qBittorrent.conf
   if [[ ! -f "$qbt_conf" ]]; then
-    sudo install -d -m700 -o 1000 -g 1000 "$(dirname "$qbt_conf")"
+    sudo install -d -m700 -o "$uid" -g "$gid" "$(dirname "$qbt_conf")"
     printf '[Preferences]\nWebUI\\LocalHostAuth=false\nWebUI\\Port=8090\n' |
-      sudo install -m600 -o 1000 -g 1000 /dev/stdin "$qbt_conf"
+      sudo install -m600 -o "$uid" -g "$gid" /dev/stdin "$qbt_conf"
   fi
 
   # Linux gives a UDP socket 208 KB for incoming packets, and qBittorrent overruns that at a few
@@ -1270,6 +1281,32 @@ apply_dotfiles() {
       sudo -u "$arch_user" mkdir -p "$USER_HOME/.themes"
       sudo -u "$arch_user" cp -r "${theme_entries[@]}" "$USER_HOME/.themes/"
     fi
+  fi
+}
+
+# The parts of the dotfiles that depend on the machine: Blender keeps full paths in its binary
+# settings, and OBS is set to record with the graphics chip through VA-API, which only the AMD
+# and Intel drivers here offer.
+fit_dotfiles() {
+  local arch_user="$1" config="$2" home="$3"
+  local pref profile="$config/obs-studio/basic/profiles/Untitled/basic.ini"
+  for pref in "$config"/blender/*/config/userpref.blend; do
+    [[ -f "$pref" ]] || continue
+    sudo -u "$arch_user" python3 -I - "$pref" "$home" <<'PY'
+import re, sys
+path, home = sys.argv[1], sys.argv[2].encode()
+with open(path, "rb") as f:
+    data = f.read()
+# Each path sits in a field of a fixed size, filled up with zeros.
+def fill(field):
+    new = home + field[1]
+    return new.ljust(len(field[0]), b"\0") if len(new) < len(field[0]) else field[0]
+with open(path, "wb") as f:
+    f.write(re.sub(rb"@HOME@([^\0]*)\0+", fill, data))
+PY
+  done
+  if [[ -f "$profile" ]] && ! gpu_driver_packages 2>/dev/null | grep -qE '^(vulkan-radeon|vulkan-intel)$'; then
+    sudo -u "$arch_user" sed -i 's/^RecEncoder=ffmpeg_vaapi_tex$/RecEncoder=obs_x264/' "$profile"
   fi
 }
 

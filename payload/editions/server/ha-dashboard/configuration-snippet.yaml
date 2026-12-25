@@ -239,9 +239,10 @@ command_line:
         - articles
       scan_interval: 300
   - sensor:
-      name: Khione RSS Derbyshire
-      unique_id: khione_rss_derbyshire
-      command: "cat /config/snapshots/rss_derbyshire.json"
+      # Empty until /etc/khione/local-news names a feed.
+      name: Khione RSS Local
+      unique_id: khione_rss_local
+      command: "cat /config/snapshots/rss_local.json 2>/dev/null || echo '{\"articles\": []}'"
       value_template: "{{ value_json.articles | length }}"
       unit_of_measurement: articles
       json_attributes:
@@ -252,8 +253,8 @@ command_line:
       # auto-slugs the entity_id from this display name, and a two-word
       # name produces sensor.khione_rss_arch_linux (extra underscore),
       # not sensor.khione_rss_archlinux, which is what home.js and
-      # unique_id both already assume. Confirmed live: BBC/Derbyshire's
-      # single-word tails happened to slug correctly by coincidence; this
+      # unique_id both already assume. Confirmed live: BBC's
+      # single-word tail happened to slug correctly by coincidence; this
       # one didn't. Note this only gets a fresh install the right slug --
       # HA never re-slugs an already-registered entity_id from a later
       # config edit, so an existing install can still be stuck on the old

@@ -5,7 +5,7 @@
 # ~/.local/share/applications/discord.desktop, which overrides the vanilla
 # /usr/share/applications/discord.desktop shipped by the pacman package to add
 # --ozone-platform=x11 (native Wayland ozone renders Discord's window far too
-# small on this rig's Electron build -- a separate, known-bad path, don't
+# small with its current Electron build -- a separate, known-bad path, don't
 # switch back without re-testing). ~/.local/bin/discord is a second, matching
 # override for anyone launching `discord` from a terminal (shadows
 # /usr/bin/discord in PATH).
@@ -16,8 +16,7 @@
 # quietly reintroducing the scaling bug on the next boot. This guard re-checks
 # both files any time either changes (or once at login) and restores them if
 # drifted, so a Discord self-update or package update can't undo the fix. It
-# does NOT touch monitor/output scale -- that's a separate, rejected approach
-# (0.75 on DP-2 is intentional and non-negotiable).
+# does NOT touch monitor/output scale.
 #
 # UPDATED (2026-11-07): ~/.local/bin/discord is no longer a dumb 1-line x11
 # wrapper -- it's now a supervising launcher that auto-recovers from a

@@ -240,7 +240,7 @@ configure_home_assistant_dashboard "${HA_DASHBOARD_DIR_REL:+$REPO_ROOT/$HA_DASHB
 configure_ha_desktop_shortcuts "${HA_DASHBOARD_DIR_REL:+$REPO_ROOT/$HA_DASHBOARD_DIR_REL}"
 configure_host_collectors "${HA_COLLECTORS_DIR_REL:+$REPO_ROOT/$HA_COLLECTORS_DIR_REL}"
 configure_immich "${IMMICH_DIR_REL:+$REPO_ROOT/$IMMICH_DIR_REL}"
-configure_arr "${ARR_DIR_REL:+$REPO_ROOT/$ARR_DIR_REL}"
+configure_arr "${ARR_DIR_REL:+$REPO_ROOT/$ARR_DIR_REL}" "$ARCH_USER"
 configure_docker_port_lockdown DOCKER_LAN_PORTS
 configure_jellyfin "$ARCH_USER"
 configure_jellyfin_theme "${JELLYFIN_THEME_DIR_REL:+$REPO_ROOT/$JELLYFIN_THEME_DIR_REL}" "$MOCHA_ENGINE_FILE"
@@ -295,6 +295,7 @@ configure_cursor_theme "$CURSOR_THEME_NAME" "$CURSOR_THEME_SIZE"
 
 section "Applying dotfiles"
 apply_dotfiles "$ARCH_USER" "$DOTFILES_DIR"
+fit_dotfiles "$ARCH_USER" "$USER_CONFIG" "$USER_HOME"
 
 section "Installing kitty translucency fix"
 install_kitty_translucency_fix "$ARCH_USER" "${KITTY_TRANSLUCENCY_FIX_REL:+$REPO_ROOT/$KITTY_TRANSLUCENCY_FIX_REL}"

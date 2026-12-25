@@ -985,7 +985,7 @@ class KhioneHomePanel extends HTMLElement {
     const zone = hass.states["zone.home"];
     const clothing = hass.states["sensor.khione_clothing_recommendation"];
     const rssBbc = hass.states["sensor.khione_rss_bbc"];
-    const rssDerbyshire = hass.states["sensor.khione_rss_derbyshire"];
+    const rssLocal = hass.states["sensor.khione_rss_local"];
     // HA fixes an entity_id at first registration and never re-slugs it
     // from a later config edit -- an install from before
     // configuration-snippet.yaml's one-word "ArchLinux" naming fix is
@@ -1075,13 +1075,13 @@ class KhioneHomePanel extends HTMLElement {
     const bbcArticles = ((rssBbc && rssBbc.attributes && rssBbc.attributes.articles) || []).map((a) => ({
       title: a && a.title, pubDate: a && a.pubDate, link: a && a.link, chipText: "National", chipCls: "soft",
     }));
-    const derbyArticles = ((rssDerbyshire && rssDerbyshire.attributes && rssDerbyshire.attributes.articles) || []).map((a) => ({
+    const localArticles = ((rssLocal && rssLocal.attributes && rssLocal.attributes.articles) || []).map((a) => ({
       title: a && a.title, pubDate: a && a.pubDate, link: a && a.link, chipText: "Local", chipCls: "soft",
     }));
     const archArticles = ((rssArch && rssArch.attributes && rssArch.attributes.articles) || []).map((a) => ({
       title: a && a.title, pubDate: a && a.pubDate, link: a && a.link, chipText: "Arch", chipCls: "purple", tag: "purple",
     }));
-    const newsFeed = sortByPubDateDesc(bbcArticles.concat(derbyArticles, archArticles)).slice(0, NEWS_LIMIT);
+    const newsFeed = sortByPubDateDesc(bbcArticles.concat(localArticles, archArticles)).slice(0, NEWS_LIMIT);
     root.getElementById("feed-news").innerHTML = buildFeedHtml(newsFeed);
 
     // ---- services ----

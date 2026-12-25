@@ -57,6 +57,8 @@ prepare_profile() {
 
 	cp -a "$REPO_ROOT/install.sh" "$installer_dir/install.sh"
 	cp -a "$REPO_ROOT/payload/." "$installer_dir/payload/"
+	# Left behind by running the tests, with this computer's folder names inside.
+	find "$installer_dir" -name __pycache__ -type d -prune -exec rm -rf {} +
 	chmod -R a+rX "$installer_dir"
 }
 
