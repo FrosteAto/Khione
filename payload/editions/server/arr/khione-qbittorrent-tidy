@@ -1,0 +1,169 @@
+#!/usr/bin/python3 -I
+"""Look after the downloads qBittorrent keeps on the system drive until they're complete.
+
+Set Up Downloads puts unfinished downloads on the system drive when that's an SSD and the media
+drive isn't. khione-qbittorrent-tidy.timer runs this every 5 minutes, inside qBittorrent's
+container, where its web API needs no login:
+
+1. Room. If the system drive has less than 50 GB free, unfinished downloads go back to the media
+   drive. They return once they'd all fit with room to spare.
+2. Names. A media drive formatted as exFAT or NTFS refuses " * : < > ? | and \\ in file names, so
+   a download with one could never be stored there. Those files are renamed.
+3. Anything complete but still on the system drive is sent on to the media drive.
+"""
+import json
+import re
+import shutil
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+API = "http://127.0.0.1:8090/api/v2"
+UNFINISHED = "/config/incomplete"
+STATE = "/config/khione-tidy.json"
+MOUNTS = "/proc/mounts"
+GB = 10**9
+KEEP_FREE = 50 * GB
+SEND_TRIES = 3
+
+FUSSY = {"exfat", "vfat", "msdos", "ntfs", "ntfs3", "fuseblk", "cifs", "smb3"}
+BAD = re.compile(r'[\x00-\x1f"*:<>?|\\]')
+SWAPS = {'"': "'", ":": "-", "*": "_", "<": "(", ">": ")", "|": "-", "\\": "-"}  # the rest just go
+
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def api(path, form=None):
+    data = urllib.parse.urlencode(form).encode() if form is not None else None
+    with opener.open(urllib.request.Request(API + path, data=data), timeout=60) as response:
+        text = response.read()
+    return json.loads(text) if form is None else None
+
+
+def load_state():
+    try:
+        with open(STATE) as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        state = {}
+    return {"no_room": bool(state.get("no_room")), "checked": list(state.get("checked", [])),
+            "sent": dict(state.get("sent", {}))}
+
+
+def save_state(state):
+    with open(STATE, "w") as f:
+        json.dump(state, f)
+
+
+def unfinished(torrent):
+    return torrent["progress"] < 1
+
+
+def keep_room(prefs, torrents, state):
+    if prefs["temp_path"].rstrip("/") != UNFINISHED:
+        return  # not where Set Up Downloads puts them
+    free = shutil.disk_usage("/config").free
+    if prefs["temp_path_enabled"]:
+        state["no_room"] = free < KEEP_FREE
+        if state["no_room"]:
+            api("/app/setPreferences", {"json": json.dumps({"temp_path_enabled": False})})
+            print(f"Only {free // GB} GB free on the system drive: unfinished downloads go back to the media drive.")
+    elif state["no_room"] and sum(t["size"] for t in torrents if unfinished(t)) < free - 2 * KEEP_FREE:
+        api("/app/setPreferences", {"json": json.dumps({"temp_path_enabled": True})})
+        state["no_room"] = False
+        print(f"{free // GB} GB free on the system drive: unfinished downloads go there again.")
+
+
+def filesystem(path):
+    """The type of the filesystem path is on."""
+    best, kind = "", ""
+    with open(MOUNTS) as f:
+        for line in f:
+            _, mount, fstype = line.split()[:3]
+            mount = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), mount)
+            if (path + "/").startswith(mount.rstrip("/") + "/") and len(mount) >= len(best):
+                best, kind = mount, fstype
+    return kind
+
+
+def allowed(path):
+    return "/".join(BAD.sub(lambda m: SWAPS.get(m.group(), ""), part).strip() or "_" for part in path.split("/"))
+
+
+def fix_names(torrent):
+    """Rename the files the media drive would refuse. True once there are none left."""
+    names = [f["name"] for f in api("/torrents/files?" + urllib.parse.urlencode({"hash": torrent["hash"]}))]
+    renamed = refused = 0
+    for old in [n for n in names if BAD.search(n)]:
+        new = allowed(old)
+        stem, dot, ending = new.rpartition(".")
+        number = 2
+        while new in names:
+            new = f"{stem} ({number}){dot}{ending}" if stem and "/" not in ending else f"{allowed(old)} ({number})"
+            number += 1
+        try:
+            api("/torrents/renameFile", {"hash": torrent["hash"], "oldPath": old, "newPath": new})
+        except urllib.error.HTTPError as e:
+            e.close()
+            refused += 1
+            continue
+        names.append(new)
+        renamed += 1
+    if renamed:
+        print(f"Renamed {renamed} file{'s' * (renamed > 1)} the media drive would refuse: {torrent['name']}")
+        if torrent["state"] == "error":
+            api("/torrents/start", {"hashes": torrent["hash"]})
+    if refused:
+        print(f"qBittorrent wouldn't rename {refused} file{'s' * (refused > 1)}: {torrent['name']}")
+    return bool(names) and not refused
+
+
+def send_on(torrent):
+    """Switching automatic management off and on makes qBittorrent put a torrent where it belongs."""
+    for enable in ("false", "true"):
+        api("/torrents/setAutoManagement", {"hashes": torrent["hash"], "enable": enable})
+    print(f"Complete but still on the system drive, so sent on: {torrent['name']}")
+
+
+def tidy():
+    prefs = api("/app/preferences")
+    torrents = api("/torrents/info")
+    state = load_state()
+    before = json.dumps(state)
+    keep_room(prefs, torrents, state)
+    # Torrents still fetching their list of files, or on the move, wait for the next run.
+    settled = [t for t in torrents if not re.search("meta|moving|checking", t["state"], re.I)]
+    checked = {t["hash"] for t in torrents} & set(state["checked"])
+    if filesystem(prefs["save_path"]) in FUSSY:
+        for torrent in settled:
+            if torrent["hash"] not in checked and fix_names(torrent):
+                checked.add(torrent["hash"])
+    state["checked"] = sorted(checked)
+    stuck = [t for t in settled if not unfinished(t) and t["auto_tmm"] and t["content_path"].startswith(UNFINISHED + "/")]
+    # A few tries each: if the media drive is full or gone, copying again every 5 minutes won't help.
+    state["sent"] = {t["hash"]: state["sent"].get(t["hash"], 0) + 1 for t in stuck}
+    for torrent in stuck:
+        if state["sent"][torrent["hash"]] <= SEND_TRIES:
+            send_on(torrent)
+        else:
+            state["sent"][torrent["hash"]] = SEND_TRIES + 1
+    if json.dumps(state) != before:
+        save_state(state)
+
+
+def main():
+    try:
+        tidy()
+    except urllib.error.HTTPError as e:
+        print(f"qBittorrent answered {e.code} to {urllib.parse.urlsplit(e.url).path}")
+        e.close()
+        return 1
+    except OSError as e:
+        # It's starting, stopping or too busy to answer. The next run is minutes away.
+        print(f"qBittorrent didn't answer: {getattr(e, 'reason', e)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

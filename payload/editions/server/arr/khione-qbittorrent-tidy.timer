@@ -1,0 +1,9 @@
+[Unit]
+Description=Look after qBittorrent's unfinished downloads every 5 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

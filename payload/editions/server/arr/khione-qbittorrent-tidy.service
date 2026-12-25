@@ -1,0 +1,26 @@
+[Unit]
+Description=Look after the downloads qBittorrent keeps on the system drive
+After=docker.service arr.service
+ConditionPathExists=/etc/arr/docker-compose.yml
+
+[Service]
+Type=oneshot
+# Nothing to do while the download apps are off.
+ExecCondition=/bin/sh -c '[ -n "$(/usr/bin/docker compose -f /etc/arr/docker-compose.yml ps --status running --quiet qbittorrent)" ]'
+# It runs inside qBittorrent's container, as the user qBittorrent runs as.
+StandardInput=file:/usr/local/lib/khione/khione-qbittorrent-tidy
+StandardOutput=journal
+ExecStart=/usr/bin/docker compose -f /etc/arr/docker-compose.yml exec -T --user abc qbittorrent python3 -I -
+TimeoutStartSec=10min
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+# Only Docker's socket.
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes

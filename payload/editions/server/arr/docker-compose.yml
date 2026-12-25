@@ -19,6 +19,8 @@
 # MEDIA_DIR is the drive holding Jellyfin's libraries, mounted at the same
 # path inside the containers. Downloads go to MEDIA_DIR/downloads, so once a
 # torrent finishes, moving it into the library is a rename on the same drive.
+# Until then it's in qBittorrent's own folder (/config/incomplete) if the system
+# drive is an SSD and the media drive isn't: Set Up Downloads decides.
 #
 # ./theme holds the apps' Catppuccin Mocha colours. linuxserver.io images
 # run what's in /custom-cont-init.d at every start; Seerr has no such

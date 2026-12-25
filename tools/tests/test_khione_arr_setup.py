@@ -186,7 +186,11 @@ class FakeQbittorrent(Fake):
                       "torrent_changed_tmm_enabled": True, "category_changed_tmm_enabled": False,
                       "max_ratio_enabled": False, "max_ratio": -1, "max_ratio_act": 0,
                       "max_seeding_time_enabled": False, "bypass_local_auth": True, "upnp": True,
-                      "random_port": False, "listen_port": 6881, "current_network_interface": ""}
+                      "random_port": False, "listen_port": 6881, "current_network_interface": "",
+                      # 5.3.2's defaults (sessionimpl.cpp).
+                      "temp_path": "/config/Downloads/temp", "queueing_enabled": False, "dont_count_slow_torrents": False,
+                      "max_active_downloads": 3, "max_active_torrents": 5, "max_active_uploads": 3,
+                      "max_connec": 500, "max_uploads": 20, "max_uploads_per_torrent": 4}
 
     def reload(self):
         """What qBittorrent reads from its settings file when it starts. 5.3 keeps the WebUI
@@ -521,6 +525,15 @@ exit 0
 STUBS = {
     "docker": DOCKER,
     "systemctl": SYSTEMCTL,
+    # The media folder is on one drive and everything else on another.
+    "findmnt": """#!/bin/sh
+for path; do :; done
+case "$path" in "$MEDIA"*) echo "$MEDIA_SOURCE" ;; *) echo /dev/system1 ;; esac
+""",
+    "lsblk": """#!/bin/sh
+for device; do :; done
+case "$device" in /dev/system1) echo "$SYSTEM_SPINS" ;; *) echo "$MEDIA_SPINS" ;; esac
+""",
     "aide": """#!/bin/sh
 echo "aide $*" >> "$STUB_LOG"
 cat "$AIDE_REPORT"
@@ -579,6 +592,8 @@ class Stack:
         (self.data / "seerr/settings.json").write_text(json.dumps({"main": {"apiKey": SEERR_KEY}}))
         self.dropin = self.tmp / "systemd/arr.service.d/khione-media.conf"
         self.active = self.tmp / "arr-active"
+        self.drives = {"MEDIA_SOURCE": "/dev/media1", "MEDIA_SPINS": "1", "SYSTEM_SPINS": "0"}
+        self.free = 700 * 10**9
 
         self.jellyfin = FakeJellyfin(self.media, music)
         self.gluetun = FakeGluetun()
@@ -625,7 +640,8 @@ class Run:
         self.env = {"PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "STUB_LOG": str(tmp / "stub.log"),
                     "FAKE_QBT": stack.urls["qbittorrent"], "ACTIVE": str(stack.active),
                     "AIDE_REPORT": str(tmp / "report"), "AIDE_NEW_DB": str(tmp / "aide.db.new.gz"),
-                    "AIDE_RC": str(aide_rc), "SUDO_USER": "dob"}
+                    "AIDE_RC": str(aide_rc), "SUDO_USER": "dob", "MEDIA": str(stack.media),
+                    **stack.drives}
         self.inputs = [(k, list(v) if isinstance(v, list) else v) for k, v in inputs]
         self.secrets = [(k, list(v) if isinstance(v, list) else v) for k, v in secrets]
         self.prompts = []
@@ -673,6 +689,7 @@ class Run:
             mock.patch.object(ks, "AIDE_NEW_DB", str(self.tmp / "aide.db.new.gz")),
             mock.patch.object(ks, "AIDE_REPORT_DIR", str(self.tmp)),
             mock.patch("os.geteuid", return_value=0),
+            mock.patch.object(arr.shutil, "disk_usage", lambda p: mock.Mock(free=s.free)),
             mock.patch.object(builtins, "input", self.input),
             mock.patch.object(ks.getpass, "getpass", self.getpass),
             mock.patch.object(sys, "argv", ["khione-arr-setup"]),
@@ -750,6 +767,21 @@ class FirstRun(unittest.TestCase):
                            "auto_tmm_enabled": True, "bypass_local_auth": True, "listen_port": 51413,
                            "current_network_interface": "tun0", "upnp": False}.items():
             self.assertEqual(qbt.prefs[key], value, key)
+
+    def test_unfinished_downloads_stay_on_the_ssd(self):
+        prefs = self.s.qbt.prefs
+        self.assertEqual((prefs["temp_path_enabled"], prefs["temp_path"]), (True, "/config/incomplete"))
+        folder = self.s.data / "qbittorrent/incomplete"
+        self.assertTrue((folder / ".nobackup").is_file())
+        self.assertIn("Unfinished downloads stay on this machine's SSD", self.done.output)
+        self.assertIn(f"{arr.DATA_DIR}/qbittorrent:/config\n", (REPO / "payload/editions/server/arr/docker-compose.yml").read_text())
+
+    def test_a_long_list_of_downloads_runs_quickly(self):
+        prefs = self.s.qbt.prefs
+        self.assertEqual({k: prefs[k] for k in ("queueing_enabled", "dont_count_slow_torrents", "max_active_downloads",
+                                                "max_active_torrents", "max_connec", "max_uploads")},
+                         {"queueing_enabled": True, "dont_count_slow_torrents": True, "max_active_downloads": 100,
+                          "max_active_torrents": 500, "max_connec": 2000, "max_uploads": 200})
 
     def test_one_login_everywhere(self):
         for app, fake in self.s.arrs.items():
@@ -963,6 +995,41 @@ class Answers(unittest.TestCase):
         self.assertIn("At least 8 characters", run.output)
         self.assertIn("Those didn't match.", run.output)
         self.assertTrue(pbkdf2_matches(s.qbt.hash, DL_PASSWORD))
+
+
+class Drives(unittest.TestCase):
+    """Where unfinished downloads go, and how many run at once."""
+
+    def prefs_after(self, drives=(), free=700 * 10**9, before=()):
+        s = Stack(self)
+        s.drives.update(drives)
+        s.free = free
+        s.qbt.prefs.update(before)
+        run = Run(self, s, FIRST["inputs"], FIRST["secrets"])()
+        self.assertEqual(run.rc, 0, run.output)
+        return s.qbt.prefs
+
+    def test_straight_to_the_media_drive_when_the_ssd_wouldnt_help(self):
+        for why, drives, free in (("system drive is a hard disk", {"SYSTEM_SPINS": "1"}, 700 * 10**9),
+                                  ("can't tell what the system drive is", {"SYSTEM_SPINS": ""}, 700 * 10**9),
+                                  ("media drive is an SSD", {"MEDIA_SPINS": "0"}, 700 * 10**9),
+                                  ("one drive for everything", {"MEDIA_SOURCE": "/dev/system1"}, 700 * 10**9),
+                                  ("not enough room", {}, 100 * 10**9)):
+            with self.subTest(why):
+                prefs = self.prefs_after(drives, free)
+                self.assertFalse(prefs["temp_path_enabled"])
+                self.assertEqual((prefs["max_active_downloads"], prefs["max_active_torrents"]), (20, 60))
+
+    def test_a_network_drive_counts_as_slow(self):
+        self.assertTrue(self.prefs_after({"MEDIA_SOURCE": "nas:/media"})["temp_path_enabled"])
+
+    def test_your_own_choices_are_kept(self):
+        prefs = self.prefs_after(before={"max_active_downloads": 30, "max_connec": 20000})
+        self.assertEqual((prefs["max_active_downloads"], prefs["max_connec"], prefs["max_uploads"]), (30, 20000, 200))
+
+    def test_stays_on_the_ssd_when_the_downloads_there_leave_less_room(self):
+        prefs = self.prefs_after(free=100 * 10**9, before={"temp_path_enabled": True, "temp_path": "/config/incomplete"})
+        self.assertTrue(prefs["temp_path_enabled"])
 
 
 class Helpers(unittest.TestCase):

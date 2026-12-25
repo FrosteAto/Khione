@@ -856,6 +856,18 @@ configure_arr() {
       sudo install -m600 -o 1000 -g 1000 /dev/stdin "$qbt_conf"
   fi
 
+  # Linux gives a UDP socket 208 KB for incoming packets, and qBittorrent overruns that at a few
+  # MB/s. Each packet dropped makes whoever sent it slow down.
+  sudo tee /etc/sysctl.d/90-khione-downloads.conf >/dev/null <<'EOF'
+# khione: room for fast downloads. See configure_arr in payload/common/lib/common.sh.
+net.core.rmem_default = 4194304
+net.core.rmem_max = 16777216
+net.core.wmem_default = 1048576
+net.core.wmem_max = 16777216
+net.core.netdev_max_backlog = 5000
+EOF
+  in_chroot || sudo sysctl -q -p /etc/sysctl.d/90-khione-downloads.conf
+
   sudo tee /etc/systemd/system/arr.service >/dev/null <<'EOF'
 [Unit]
 Description=Download apps behind the ProtonVPN kill switch (containerised, via docker compose)
@@ -883,6 +895,10 @@ EOF
   # Lidarr's searches go through this, so it finds artists whose names aren't in Latin letters.
   sudo install -Dm755 "$assets_dir/khione-lidarr-search" /usr/local/bin/khione-lidarr-search
   sudo install -m644 "$assets_dir/khione-lidarr-search.service" /etc/systemd/system/
+  # Looks after the downloads kept on the system drive until they're complete. It runs inside
+  # qBittorrent's container, so it's handed to python3 there rather than run from /usr/local/bin.
+  sudo install -Dm644 "$assets_dir/khione-qbittorrent-tidy" /usr/local/lib/khione/khione-qbittorrent-tidy
+  sudo install -m644 "$assets_dir"/{khione-qbittorrent-tidy.service,khione-qbittorrent-tidy.timer} /etc/systemd/system/
   systemctl_live daemon-reload
 
   # Sonarr, Radarr, Lidarr and Seerr reach Jellyfin, which runs on the

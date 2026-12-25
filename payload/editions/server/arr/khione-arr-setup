@@ -15,7 +15,8 @@ skips whatever is already done, and asks again so you can change an answer. Run
 5. Sets one username and password on Sonarr, Radarr, Lidarr, Prowlarr, Bazarr and
    qBittorrent. Seerr uses your Jellyfin accounts.
 6. qBittorrent: a category per kind of download, and no seeding, so each finished
-   download can be moved straight into the library.
+   download can be moved straight into the library. Unfinished downloads stay on this
+   machine's SSD if the media drive isn't one, and a long list of them runs quickly.
 7. Sonarr, Radarr and Lidarr: qBittorrent, the library folder, tidy file names, a 1080p
    (or, for music, lossless) quality profile, and telling Jellyfin about new files.
 8. Prowlarr: FlareSolverr, and Sonarr, Radarr and Lidarr, so the sites you add reach them.
@@ -30,6 +31,7 @@ import http.cookiejar
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -98,6 +100,23 @@ APP_WAIT = 300
 POLL_SECONDS = 3
 PULL_TRIES = 3
 PULL_PAUSE = 20
+
+# Torrents arrive in small random pieces, which a hard disk writes very slowly (exFAT worst of
+# all). So unfinished downloads go on the system drive, if that's an SSD with room for them.
+# khione-qbittorrent-tidy sends them back to the media drive if it fills up.
+UNFINISHED = "/config/incomplete"  # as qBittorrent's container sees DATA_DIR/qbittorrent/incomplete
+UNFINISHED_ROOM = 150  # GB free
+# qBittorrent's default for each setting, and what suits a server with a long list of downloads.
+# Only a setting that still has its default is changed, so your own choices are kept. Without a
+# queue everything starts at once, and "slow" ones not counting lets the next start when some stall.
+TUNING = {
+    "queueing_enabled": (False, True), "dont_count_slow_torrents": (False, True), "max_active_uploads": (3, 100),
+    "max_connec": (500, 2000), "max_uploads": (20, 200), "max_uploads_per_torrent": (4, 8),
+}
+# How many downloads run at once, and how many counting the stalled ones: on an SSD, or straight
+# onto the media drive.
+TUNING_SSD = {"max_active_downloads": (3, 100), "max_active_torrents": (5, 500)}
+TUNING_DISK = {"max_active_downloads": (3, 20), "max_active_torrents": (5, 60)}
 
 STEPS = 11
 
@@ -663,6 +682,31 @@ def set_up_login(qbt, bazarr, apps):
     return user, password, True
 
 
+def drive(path):
+    """(the drive path is on, whether it's a hard disk). None if that can't be told, as for a network drive."""
+    source = run(["findmnt", "-nvo", "SOURCE", "-T", path]).stdout.strip()
+    spins = run(["lsblk", "-ndro", "ROTA", source]).stdout.strip() if source.startswith("/dev/") else ""
+    return source, {"1": True, "0": False}.get(spins)
+
+
+def unfinished_on_ssd(downloads):
+    """Whether unfinished downloads should stay on the system drive until they're complete."""
+    system, system_spins = drive(DATA_DIR)
+    media, media_spins = drive(downloads)
+    return (system_spins is False and media != system and media_spins is not False
+            and shutil.disk_usage(DATA_DIR).free >= UNFINISHED_ROOM * 10**9)
+
+
+def make_unfinished_folder():
+    folder = os.path.join(DATA_DIR, "qbittorrent", os.path.basename(UNFINISHED))
+    env = read_env()
+    owner = (int(env.get("PUID", 1000)), int(env.get("PGID", 1000)))
+    os.makedirs(folder, exist_ok=True)
+    os.chown(folder, *owner)
+    # The nightly backup skips a folder with this file in it.
+    write_file(os.path.join(folder, ".nobackup"), "", 0o644, owner)
+
+
 def set_up_qbittorrent(qbt, downloads, port):
     categories = qbt.get("/torrents/categories") or {}
     for kind in ("shows", "films", "music"):
@@ -671,8 +715,14 @@ def set_up_qbittorrent(qbt, downloads, port):
             qbt.post("/torrents/createCategory", form={"category": kind, "savePath": path})
         elif categories[kind].get("savePath", "").rstrip("/") != path:
             qbt.post("/torrents/editCategory", form={"category": kind, "savePath": path})
+    prefs = qbt.get("/app/preferences")
+    # One already on the system drive stays there: what it's holding may be why there's less room now.
+    already = prefs.get("temp_path_enabled") is True and prefs.get("temp_path") == UNFINISHED
+    on_ssd = already or unfinished_on_ssd(downloads)
+    if on_ssd:
+        make_unfinished_folder()
     wanted = {
-        "save_path": downloads, "temp_path_enabled": False,
+        "save_path": downloads, "temp_path_enabled": on_ssd, **({"temp_path": UNFINISHED} if on_ssd else {}),
         # Each category's save path applies only with automatic torrent management.
         "auto_tmm_enabled": True, "torrent_changed_tmm_enabled": True, "category_changed_tmm_enabled": True,
         # No seeding: stop each torrent as it finishes, so Sonarr and co. can move it.
@@ -681,12 +731,15 @@ def set_up_qbittorrent(qbt, downloads, port):
         "bypass_local_auth": True,
         "upnp": False, "random_port": False, "listen_port": port, "current_network_interface": "tun0",
     }
-    prefs = qbt.get("/app/preferences")
+    tuning = {**TUNING, **(TUNING_SSD if on_ssd else TUNING_DISK)}
+    wanted.update({k: ours for k, (default, ours) in tuning.items() if prefs.get(k) == default})
     changes = {k: v for k, v in wanted.items() if prefs.get(k) != v}
     if changes:
         qbt.post("/app/setPreferences", form={"json": json.dumps(changes)})
     say(f"Categories shows, films and music; finished downloads stop at once; listening on port {port}."
         if changes else "Already set up.")
+    if on_ssd:
+        say("Unfinished downloads stay on this machine's SSD, and move to the media drive when they're complete.")
 
 
 def jellyfin_key(jf):
