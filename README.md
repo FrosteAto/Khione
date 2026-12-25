@@ -84,7 +84,7 @@ Jellyfin is installed and enabled from first boot, from the official repos, so i
 
 **Downloads**
 
-Sonarr, Radarr and Lidarr find new episodes, films and albums, Prowlarr searches torrent sites for them, and qBittorrent downloads them. If your system drive is an SSD, unfinished downloads stay there, because a hard drive is very slow at the small random writes torrents make. Finished ones are renamed and moved straight into your Jellyfin libraries, and Bazarr adds subtitles. A small Khione helper lets Lidarr find artists whose names aren't in Latin letters, such as Japanese ones. Seerr lets anyone with a Jellyfin account ask for a show or film. They run in Docker behind Gluetun, which sends qBittorrent and Prowlarr through ProtonVPN with port forwarding and acts as a kill switch: if the VPN drops, they have no internet at all, so your home address never shows. One KRunner entry, Set Up Downloads, asks for a ProtonVPN WireGuard key (a paid plan, for its P2P servers) and one login, checks the VPN works, then wires every app together. The web pages are LAN + VPN only and themed in Catppuccin Mocha, and the dashboard shows each app and the VPN.
+Sonarr, Radarr and Lidarr find new episodes, films and albums, Prowlarr searches torrent sites for them, and qBittorrent downloads them. If your system drive is an SSD, unfinished downloads stay there, because a hard drive is very slow at the small random writes torrents make. Finished ones are renamed and moved straight into your Jellyfin libraries, and Bazarr adds subtitles. A small Khione helper lets Lidarr find artists whose names aren't in Latin letters, such as Japanese ones. If you switch it on, Lidarr can also take an album from YouTube when no site has it: each song is recognised by its sound before it's kept, and a better copy from a site replaces it later. Seerr lets anyone with a Jellyfin account ask for a show or film. They run in Docker behind Gluetun, which sends qBittorrent and Prowlarr through ProtonVPN with port forwarding and acts as a kill switch: if the VPN drops, they have no internet at all, so your home address never shows. One KRunner entry, Set Up Downloads, asks for a ProtonVPN WireGuard key (a paid plan, for its P2P servers) and one login, checks the VPN works, then wires every app together. The web pages are LAN + VPN only and themed in Catppuccin Mocha, and the dashboard shows each app and the VPN.
 
 **Photos**
 
@@ -176,6 +176,7 @@ flowchart TD
         RADARR("<b>Radarr</b> :7878<br/>films")
         LIDARR("<b>Lidarr</b> :8686<br/>music, plus a<br/>search helper")
         BAZARR("<b>Bazarr</b> :6767<br/>subtitles")
+        YOUTUBE("<b>YouTube fallback</b><br/>for Lidarr, optional")
     end
 
     subgraph WATCH["<b>GUARDS</b>"]
@@ -217,7 +218,7 @@ flowchart TD
         DUCKDNS("<b>DuckDNS</b><br/>the VPN's name")
         QUAD9("<b>Quad9</b><br/>filtered DNS")
         CSAPI("<b>CrowdSec API</b><br/>blocklist")
-        REST("<b>Everything else</b><br/>updates, artwork")
+        REST("<b>Everything else</b><br/>updates, artwork,<br/>YouTube")
     end
 
     subgraph TUNNEL["<b>OUT VIA PROTONVPN</b>"]
@@ -245,7 +246,7 @@ flowchart TD
     class AWAY,ROUTER,HOME,RSYNCNET,DUCKDNS,QUAD9,CSAPI,REST outside
     class WG,UFW,LOCK,CROWDSEC,F2B network
     class HARDEN,AIDE,AUDITD,ARCHAUDIT,NETWATCH,NETNOISE,HEALTH guard
-    class START,SAMBA,COCKPIT,SSH,NAMES,HA,PANELS,JELLYFIN,IMMICH,IMMICHPARTS,SEERR,SONARR,RADARR,LIDARR,BAZARR,DRIVE service
+    class START,SAMBA,COCKPIT,SSH,NAMES,HA,PANELS,JELLYFIN,IMMICH,IMMICHPARTS,SEERR,SONARR,RADARR,LIDARR,BAZARR,YOUTUBE,DRIVE service
     class PACMAN,CONTAINERS,ARRSITES,RESTIC,ETCKEEPER,DDNS upkeep
     class PROWLARR,QBIT,FLARE,PROTON,SITES vpn
 

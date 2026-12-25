@@ -1,0 +1,127 @@
+"""Import the songs YouTube had from albums Lidarr turned away as incomplete.
+
+khione-youtube-import.service runs this inside the youtube container every 10 minutes.
+
+Lidarr refuses a download if any song on the album is missing, and YouTube often lacks one or two.
+For each download it refused, this asks Lidarr to import the songs that did turn up, one by one,
+then clears the entry from its queue. Every one of them has already passed the downloader's own
+check (see youtube-fixes.py). A song that fits no single place on the album is left in the queue,
+to import by hand, and so is everything else about that download.
+"""
+import json
+import os
+import re
+import sqlite3
+import sys
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+
+CLIENT = "YouTube (last resort)"  # as khione-arr-setup names it
+DATABASE = "/config/lidarr-downloader.db"
+QUALITY = "AAC-VBR"  # what Lidarr calls YouTube's sound
+POLL_SECONDS = 2
+IMPORT_TIMEOUT = 45 * 60  # Lidarr runs its commands in turn, so a busy one can take a while
+
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def lidarr(method, path, body=None, **query):
+    url = os.environ["LIDARR_URL"].rstrip("/") + "/api/v1" + path + ("?" + urllib.parse.urlencode(query) if query else "")
+    data = None if body is None else json.dumps(body).encode()
+    headers = {"X-Api-Key": os.environ["LIDARR_API_KEY"], "Content-Type": "application/json"}
+    with opener.open(urllib.request.Request(url, data, headers, method=method), timeout=120) as response:
+        raw = response.read()
+    return json.loads(raw) if raw.strip() else None
+
+
+def plain(title):
+    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", title or "").casefold())
+
+
+def fetched(album_id):
+    """The songs the downloader kept for an album, from its latest try: {(number, title): file}."""
+    db = sqlite3.connect(f"file:{DATABASE}?mode=ro", uri=True)
+    try:
+        rows = db.execute("SELECT track_number, track_title, file_path FROM track_downloads "
+                          "WHERE album_id = ? AND success ORDER BY id", (album_id,)).fetchall()
+    finally:
+        db.close()
+    return {(number, title): path for number, title, path in rows if path and os.path.isfile(path)}
+
+
+def place(number, title, tracks):
+    """The one track on the album a song is, or None."""
+    same = [t for t in tracks if plain(t["title"]) == plain(title)]
+    exact = [t for t in same if t.get("absoluteTrackNumber") == number]
+    return exact[0] if len(exact) == 1 else same[0] if len(same) == 1 else None
+
+
+def wait_for(command):
+    deadline = time.monotonic() + IMPORT_TIMEOUT
+    while command["status"] not in ("completed", "failed", "aborted", "cancelled", "orphaned"):
+        if time.monotonic() > deadline:
+            return
+        time.sleep(POLL_SECONDS)
+        command = lidarr("GET", f"/command/{command['id']}")
+
+
+def bring_in(entry, quality):
+    album = lidarr("GET", f"/album/{entry['albumId']}")
+    release = next(r for r in album["releases"] if r["monitored"])
+    tracks = lidarr("GET", "/track", albumReleaseId=release["id"])
+    there = {t["id"] for t in tracks if t.get("trackFileId")}
+    files, stays = [], []
+    for (number, title), path in fetched(entry["albumId"]).items():
+        track = place(number, title, tracks)
+        if track and track["id"] in there:
+            continue
+        if not track:
+            stays.append(title)
+            continue
+        files.append({"path": path, "artistId": album["artistId"], "albumId": album["id"], "albumReleaseId": release["id"],
+                      "trackIds": [track["id"]], "quality": quality, "indexerFlags": 0, "disableReleaseSwitching": True})
+    if files:
+        wait_for(lidarr("POST", "/command", {"name": "ManualImport", "files": files, "importMode": "move",
+                                             "replaceExistingFiles": False}))
+        there = {t["id"] for t in lidarr("GET", "/track", albumReleaseId=release["id"]) if t.get("trackFileId")}
+        stays += [os.path.basename(f["path"]) for f in files if f["trackIds"][0] not in there]
+    name = f"{album['artist']['artistName']} - {album['title']}"
+    if stays:
+        print(f"{name}: left in Lidarr's queue, because these didn't go in: {', '.join(stays)}")
+        return
+    # Its files go too: all that's left is what's in the library already.
+    lidarr("DELETE", f"/queue/{entry['id']}", removeFromClient="true", blocklist="false", skipRedownload="true")
+    print(f"{name}: {len(files)} songs imported; {len(there)} of {len(tracks)} are in the library.")
+
+
+def main():
+    # As the user the downloader runs as, not the root that `docker exec` starts with.
+    os.setgroups([])
+    os.setgid(int(os.environ["PGID"]))
+    os.setuid(int(os.environ["PUID"]))
+    try:
+        queue = lidarr("GET", "/queue", pageSize=10000)["records"]
+        refused = [e for e in queue if e.get("downloadClient") == CLIENT and e.get("albumId")
+                   and e.get("trackedDownloadState") == "importFailed"]
+        if not refused:
+            return 0
+        quality = next(q["quality"] for q in lidarr("GET", "/qualitydefinition") if q["quality"]["name"] == QUALITY)
+        for entry in refused:
+            bring_in(entry, {"quality": quality, "revision": {"version": 1, "real": 0, "isRepack": False}})
+    except urllib.error.HTTPError as e:
+        print(f"Lidarr answered {e.code} to {urllib.parse.urlsplit(e.url).path}", file=sys.stderr)
+        return 1
+    except urllib.error.URLError as e:
+        print(f"Lidarr didn't answer ({e.reason})", file=sys.stderr)
+        return 1
+    except sqlite3.Error as e:
+        print(f"The downloader's list couldn't be read ({e})", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

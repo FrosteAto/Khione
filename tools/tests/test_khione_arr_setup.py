@@ -3,7 +3,8 @@
     python3 -I tools/tests/test_khione_arr_setup.py -v
 
 Runs the command against fake apps on 127.0.0.1: Jellyfin, Gluetun's control server,
-qBittorrent, Sonarr, Radarr, Lidarr, Prowlarr, Bazarr and Seerr, with docker, systemctl,
+qBittorrent, Sonarr, Radarr, Lidarr, Prowlarr, Bazarr, Seerr and the YouTube downloader (with
+AcoustID, which checks its songs), with docker, systemctl,
 aide and ip replaced by stubs and the questions answered by the test. The fakes follow the
 shapes of the apps' APIs: the *arr apps' provider schemas with masked secrets, qBittorrent's
 form posts and PBKDF2 login, Bazarr's settings-<section>-<key> form, Seerr's first sign-in.
@@ -53,6 +54,7 @@ GLUETUN_KEY = "g" * 32
 BAZARR_KEY = "b" * 32
 SEERR_KEY = "seerr-key-1"
 MASK = "********"
+ACOUSTID_KEY = "acoustid01"
 
 
 class Fake:
@@ -102,6 +104,9 @@ def serve(fake, test):
 
         def do_PUT(self):
             self.answer("PUT")
+
+        def do_DELETE(self):
+            self.answer("DELETE")
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -275,10 +280,13 @@ def media_browser(app):
 
 def lidarr_profiles():
     unknown = {"quality": {"id": 0, "name": "Unknown"}, "items": [], "allowed": True}
+    high = {"id": 1004, "name": "High Quality Lossy", "allowed": True,
+            "items": [{"quality": {"id": i, "name": n}, "items": [], "allowed": True}
+                      for i, n in ((31, "MP3-VBR-V0"), (12, "AAC-VBR"), (4, "MP3-320"))]}
     lossless = {"id": 1005, "name": "Lossless", "items": [{"quality": {"id": 6, "name": "FLAC"}, "items": [], "allowed": True},
                                                           {"quality": {"id": 7, "name": "ALAC"}, "items": [], "allowed": True}],
                 "allowed": True}
-    return [{"id": 1, "name": "Any", "upgradeAllowed": False, "cutoff": 0, "items": [unknown, lossless]},
+    return [{"id": 1, "name": "Any", "upgradeAllowed": False, "cutoff": 0, "items": [unknown, high, lossless]},
             {"id": 2, "name": "Lossless", "upgradeAllowed": False, "cutoff": 1005, "items": [lossless]},
             {"id": 3, "name": "Standard", "upgradeAllowed": False, "cutoff": 0, "items": [unknown]}]
 
@@ -295,10 +303,10 @@ class FakeArr(Fake):
                        {"sonarr": "renameEpisodes", "radarr": "renameMovies", "lidarr": "renameTracks"}.get(app, "x"): False}
         self.roots = []
         self.profiles = lidarr_profiles() if app == "lidarr" else [{"id": 1, "name": "Any"}, {"id": 4, "name": "HD-1080p"}]
-        self.providers = {"downloadclient": [], "notification": [], "applications": [], "indexerProxy": []}
+        self.providers = {"downloadclient": [], "notification": [], "applications": [], "indexerProxy": [], "indexer": []}
         self.tags = []
         category = {"sonarr": "tvCategory", "radarr": "movieCategory", "lidarr": "musicCategory"}.get(app)
-        self.schema = {"downloadclient": [], "notification": [], "applications": [], "indexerProxy": []}
+        self.schema = {"downloadclient": [], "notification": [], "applications": [], "indexerProxy": [], "indexer": []}
         if app == "prowlarr":
             for name in ("Sonarr", "Radarr", "Lidarr", "Readarr"):
                 self.schema["applications"].append(provider(name, [field("prowlarrUrl"), field("baseUrl"),
@@ -317,6 +325,18 @@ class FakeArr(Fake):
                          protocol="torrent", priority=1, removeCompletedDownloads=True, removeFailedDownloads=True),
                 provider("Transmission", [field("host")], enable=True, protocol="torrent")]
             self.schema["notification"] = [media_browser(app), provider("Discord", [field("webHookUrl")])]
+        if app == "lidarr":
+            # Read from Lidarr 3's own schema.
+            self.schema["downloadclient"].append(
+                provider("Sabnzbd", [field("host", "localhost"), field("port", 8080), field("useSsl", False), field("urlBase"),
+                                     field("apiKey", "", "apiKey"), field("username", "", "userName"),
+                                     field("password", "", "password"), field("musicCategory", "music")],
+                         enable=True, protocol="usenet", priority=1, removeCompletedDownloads=True, removeFailedDownloads=True))
+            self.schema["indexer"] = [
+                provider("Newznab", [field("baseUrl"), field("apiPath", "/api"), field("apiKey", "", "apiKey"),
+                                     field("categories", [3000]), field("additionalParameters")],
+                         enableRss=True, enableAutomaticSearch=True, enableInteractiveSearch=True, protocol="usenet",
+                         priority=25, downloadClientId=0, presets=[{"name": "A shop"}])]
 
     def masked(self, item):
         item = copy.deepcopy(item)
@@ -372,6 +392,10 @@ class FakeArr(Fake):
         if path == "/qualityprofile" and method == "POST":
             self.profiles.append(dict(body, id=max(p["id"] for p in self.profiles) + 1))
             return 201, self.profiles[-1], None
+        if path.startswith("/qualityprofile/") and method == "PUT":
+            index = next(i for i, p in enumerate(self.profiles) if p["id"] == int(path.rsplit("/", 1)[1]))
+            self.profiles[index] = body
+            return 202, body, None
         if path == "/metadataprofile":
             return 200, [{"id": 1, "name": "Standard"}, {"id": 2, "name": "None"}], None
         if path == "/tag" and method == "GET":
@@ -399,6 +423,9 @@ class FakeArr(Fake):
                     return error
                 items[index] = body
                 return 202, self.masked(body), None
+            if method == "DELETE" and rest.isdigit():
+                items[:] = [p for p in items if p["id"] != int(rest)]
+                return 200, {}, None
         return 404, None, None
 
     def provider(self, kind, name):
@@ -503,6 +530,25 @@ class FakeSeerr(Fake):
         return 404, None, None
 
 
+class FakeYoutube(Fake):
+    """The YouTube downloader's health check, and AcoustID, which looks at the key first."""
+
+    def __init__(self):
+        super().__init__()
+        self.acoustid_up = True
+
+    def handle(self, method, path, query, headers, body):
+        if path == "/api/health":
+            return 200, {"status": "ok"}, None
+        if path == "/v2/lookup" and method == "POST":
+            if not self.acoustid_up:
+                return 503, "Service Unavailable", None
+            error = {"code": 3, "message": "invalid fingerprint"} if body["client"] == [ACOUSTID_KEY] else \
+                {"code": 4, "message": "invalid API key"}
+            return 400, {"error": error, "status": "error"}, None
+        return 404, None, None
+
+
 DOCKER = r'''#!/usr/bin/python3 -I
 import os, sys, urllib.request
 args = sys.argv[1:]
@@ -601,9 +647,10 @@ class Stack:
         self.arrs = {app: FakeArr(app) for app in ("sonarr", "radarr", "lidarr", "prowlarr")}
         self.bazarr = FakeBazarr()
         self.seerr = FakeSeerr()
+        self.youtube = FakeYoutube()
         self.urls = {"jellyfin": serve(self.jellyfin, test), "gluetun": serve(self.gluetun, test),
                      "qbittorrent": serve(self.qbt, test), "bazarr": serve(self.bazarr, test),
-                     "seerr": serve(self.seerr, test)}
+                     "seerr": serve(self.seerr, test), "youtube": serve(self.youtube, test)}
         for app, fake in self.arrs.items():
             self.urls[app] = serve(fake, test)
 
@@ -677,6 +724,7 @@ class Run:
             mock.patch.object(arr, "JELLYFIN", s.urls["jellyfin"]),
             mock.patch.object(arr, "URLS", urls),
             mock.patch.object(arr, "HOME_IP_URL", s.urls["gluetun"] + "/__trace"),
+            mock.patch.object(arr, "ACOUSTID_URL", s.urls["youtube"] + "/v2/lookup"),
             mock.patch.object(arr, "ARR_DIR", str(s.etc)),
             mock.patch.object(arr, "DATA_DIR", str(s.data)),
             mock.patch.object(arr, "DROPIN", str(s.dropin)),
@@ -940,6 +988,106 @@ class ChangedAnswers(unittest.TestCase):
         self.assertEqual((b["opensubtitlescom"]["username"], b["opensubtitlescom"]["password"]), ("subs-me", "os-secret"))
         self.assertEqual(b["general"]["enabled_providers"], arr.SUBTITLE_PROVIDERS + ["opensubtitlescom"])
         self.assertNotIn("os-secret", self.done.output)
+
+
+class YouTube(unittest.TestCase):
+    """Off unless you ask for it, and the last thing Lidarr turns to if you do."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.s = Stack(cls)
+        cls.first = Run(cls, cls.s, FIRST["inputs"], FIRST["secrets"])()
+        cls.before = read_env(cls.s)
+        cls.profiles = copy.deepcopy(cls.s.arrs["lidarr"].profiles)
+        # What a second run asks, with its earlier answers kept.
+        cls.again = SIGN_IN + [("Username", ""), ("Which?", ""), ("Which albums?", ""), ("OpenSubtitles.com username", "")]
+        yes = [("last resort?", "y"), ("Keep the AcoustID key", "")]
+        cls.on = Run(cls, cls.s, cls.again + yes, [("Password", JF_PASSWORD), ("AcoustID API key", ["wrong-key", ACOUSTID_KEY])])()
+        cls.env = read_env(cls.s)
+
+    def provider(self, kind):
+        return self.s.arrs["lidarr"].provider(kind, "YouTube (last resort)")
+
+    def compose_calls(self, run):
+        return [c.split("docker-compose.yml ", 1)[1] for c in run.stub_calls if c.startswith("docker compose") and "youtube" in c]
+
+    def test_off_unless_you_say_yes(self):
+        self.assertEqual(self.first.rc, 0, self.first.output)
+        self.assertTrue(any("last resort? (y/N)" in p for p in self.first.prompts))
+        self.assertNotIn("COMPOSE_PROFILES", self.before)
+        self.assertEqual(self.compose_calls(self.first), [])
+        [unchanged] = [p for p in self.profiles if p["name"] == "Any, upgraded to lossless"]
+        self.assertIn("AAC-VBR", [q["quality"]["name"] for q in unchanged["items"][1]["items"]])
+
+    def test_switched_on(self):
+        self.assertEqual(self.on.rc, 0, self.on.output)
+        self.assertEqual((self.env["COMPOSE_PROFILES"], self.env["ACOUSTID_API_KEY"]), ("youtube", ACOUSTID_KEY))
+        self.assertRegex(self.env["YOUTUBE_API_KEY"], r"^[0-9a-f]{32}$")
+        self.assertTrue((self.s.media / "downloads/youtube").is_dir())
+        # Without a restart, which would drop the VPN.
+        self.assertEqual(self.compose_calls(self.on), ["pull --quiet youtube youtube-tokens",
+                                                       "up --detach --no-deps youtube-tokens youtube"])
+        self.assertNotIn("systemctl restart arr.service", self.on.stub_calls)
+
+    def test_a_wrong_key_is_asked_for_again(self):
+        self.assertIn("AcoustID doesn't know that key.", self.on.output)
+        self.assertEqual(sum("AcoustID API key" in p for p in self.on.prompts), 2)
+
+    def test_keys_stay_out_of_sight(self):
+        for secret in (ACOUSTID_KEY, self.env["YOUTUBE_API_KEY"]):
+            self.assertNotIn(secret, self.on.output)
+            self.assertFalse([c for c in self.on.stub_calls if secret in c])
+
+    def test_lidarr_has_it_as_a_client_and_an_indexer(self):
+        client, indexer = self.provider("downloadclient"), self.provider("indexer")
+        self.assertEqual((values(client)["host"], values(client)["port"], values(client)["urlBase"], values(client)["apiKey"]),
+                         ("172.31.73.8", 5000, "/api/sabnzbd", self.env["YOUTUBE_API_KEY"]))
+        self.assertEqual((values(indexer)["baseUrl"], values(indexer)["apiPath"], values(indexer)["apiKey"]),
+                         ("http://172.31.73.8:5000", "/api/newznab/api", self.env["YOUTUBE_API_KEY"]))
+        # Its list of new things is every album you're missing, so Lidarr never reads that.
+        self.assertEqual((indexer["enableRss"], indexer["enableAutomaticSearch"], indexer["enableInteractiveSearch"]),
+                         (False, True, True))
+        self.assertEqual((client["priority"], indexer["priority"], indexer["downloadClientId"]), (50, 50, client["id"]))
+        self.assertNotIn("presets", indexer)
+
+    def test_anything_from_a_site_beats_it(self):
+        [profile] = [p for p in self.s.arrs["lidarr"].profiles if p["name"] == "Any, upgraded to lossless"]
+        order = [[q["quality"]["name"] for q in i["items"]] or i["quality"]["name"] for i in profile["items"]]
+        self.assertEqual(order, ["AAC-VBR", "Unknown", ["MP3-VBR-V0", "MP3-320"], ["FLAC", "ALAC"]])
+        self.assertTrue(profile["items"][0]["allowed"])
+        self.assertEqual((profile["cutoff"], profile["upgradeAllowed"]), (1005, True))
+        # Lidarr's own profiles are left as they were.
+        self.assertEqual(self.s.arrs["lidarr"].profiles[:3], self.profiles[:3])
+
+    def test_then_kept_changed_and_switched_off(self):
+        same = Run(self, self.s, self.again, [("Password", JF_PASSWORD)])()
+        self.assertEqual((same.rc, same.writes()), (0, []), same.output)
+        self.assertTrue(any("last resort? (Y/n)" in p for p in same.prompts))
+        self.assertEqual(read_env(self.s), self.env)
+
+        off = Run(self, self.s, self.again + [("last resort?", "n")], [("Password", JF_PASSWORD)])()
+        self.assertEqual(off.rc, 0, off.output)
+        self.assertEqual((self.provider("downloadclient"), self.provider("indexer")), (None, None))
+        self.assertEqual(self.compose_calls(off), ["rm --stop --force youtube youtube-tokens"])
+        self.assertEqual(read_env(self.s)["COMPOSE_PROFILES"], "")
+        self.assertIsNotNone(self.s.arrs["lidarr"].provider("downloadclient", "qBittorrent"))
+
+        self.s.youtube.acoustid_up = False
+        back = Run(self, self.s, self.again + [("last resort?", "y"), ("Keep the AcoustID key", "n")],
+                   [("Password", JF_PASSWORD), ("AcoustID API key", "unchecked")])()
+        self.s.youtube.acoustid_up = True
+        self.assertIn("can't be reached to check it", back.output)
+        self.assertEqual(read_env(self.s)["ACOUSTID_API_KEY"], "unchecked")
+        self.assertEqual(read_env(self.s)["YOUTUBE_API_KEY"], self.env["YOUTUBE_API_KEY"])
+        self.assertIsNotNone(self.provider("indexer"))
+
+        lossless = Run(self, self.s, self.again[:2] + [("Which?", "1")] + self.again[3:], [("Password", JF_PASSWORD)])()
+        self.assertIn("Skipped: YouTube has nothing lossless", lossless.output)
+        self.assertIsNone(self.provider("indexer"))
+        self.assertEqual(read_env(self.s)["COMPOSE_PROFILES"], "")
+        # As setUpClass left it, for the other tests.
+        Run(self, self.s, self.again[:2] + [("Which?", "2")] + self.again[3:] + [("last resort?", "y"), ("Keep the AcoustID key", "n")],
+            [("Password", JF_PASSWORD), ("AcoustID API key", ACOUSTID_KEY)])()
 
 
 class VpnChecks(unittest.TestCase):

@@ -1,0 +1,9 @@
+[Unit]
+Description=Look every 10 minutes for YouTube downloads Lidarr turned away
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target

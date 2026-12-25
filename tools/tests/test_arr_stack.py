@@ -62,13 +62,44 @@ class Compose(unittest.TestCase):
         shutil.copy(COMPOSE, d / "docker-compose.yml")
         (d / "gluetun-auth.toml").write_text("")
         (d / ".env").write_text("".join(f"{key}=x\n" for key in env_keys_written()).replace("MEDIA_DIR=x", "MEDIA_DIR=/mnt/media"))
-        out = subprocess.run(["docker", "compose", "config", "--format", "json"], cwd=d,
-                             capture_output=True, text=True, check=True).stdout
-        cls.config = json.loads(out)
+
+        def config():
+            result = subprocess.run(["docker", "compose", "config", "--format", "json"], cwd=d, capture_output=True, text=True, check=True)
+            return json.loads(result.stdout), result.stderr
+        cls.config, cls.warnings = config()
         cls.services = cls.config["services"]
+        with open(d / ".env", "a") as f:
+            f.write("COMPOSE_PROFILES=youtube\nACOUSTID_API_KEY=a\nYOUTUBE_API_KEY=y\n")
+        cls.with_youtube = config()[0]["services"]
 
     def test_nine_services(self):
         self.assertEqual(set(self.services), BEHIND_GLUETUN | set(ADDRESSES))
+
+    def test_youtube_only_when_set_up_downloads_switches_it_on(self):
+        self.assertEqual(self.warnings, "")
+        self.assertEqual(set(self.with_youtube) - set(self.services), {"youtube", "youtube-tokens"})
+        self.assertEqual({k: v for k, v in self.with_youtube.items() if k in self.services}, self.services)
+
+    def test_youtube(self):
+        youtube, tokens = self.with_youtube["youtube"], self.with_youtube["youtube-tokens"]
+        for service in (youtube, tokens):
+            # Its page has no login, so nothing but Lidarr gets to it.
+            self.assertNotIn("ports", service)
+            # The fixes are for one version.
+            self.assertRegex(service["image"], r"@sha256:[0-9a-f]{64}$")
+            self.assertEqual((service["cap_drop"], service["security_opt"]), (["ALL"], ["no-new-privileges:true"]))
+        self.assertEqual(youtube["networks"]["arr"]["ipv4_address"], "172.31.73.8")
+        self.assertEqual(set(tokens["networks"]), {"youtube"})
+        self.assertEqual(youtube["entrypoint"][-2:], ["/khione/youtube-fixes.py", "/app/entrypoint.sh"])
+        env = youtube["environment"]
+        self.assertEqual((env["LIDARR_API_KEY"], env["ACOUSTID_API_KEY"], env["DOWNLOAD_CLIENT_API_KEY"]), ("x", "a", "y"))
+        # It fetches what Lidarr sends it and nothing else, and never sees the library.
+        self.assertEqual((env["SCHEDULER_ENABLED"], env["SCHEDULER_AUTO_DOWNLOAD"], env["ACOUSTID_ENABLED"]), ("false", "false", "true"))
+        mounts = {v["target"]: v for v in youtube["volumes"]}
+        self.assertEqual(set(mounts), {"/config", "/khione/youtube-fixes.py", "/mnt/media/downloads/youtube"})
+        self.assertTrue(mounts["/khione/youtube-fixes.py"]["read_only"])
+        self.assertEqual(mounts["/mnt/media/downloads/youtube"]["source"], env["DOWNLOAD_PATH"])
+        self.assertFalse(tokens.get("environment") or tokens.get("volumes"))
 
     def test_the_kill_switch_containers_have_only_gluetuns_network(self):
         for name in BEHIND_GLUETUN:
@@ -163,6 +194,11 @@ class Install(unittest.TestCase):
         body = function_body("configure_arr")
         self.assertIn("/etc/systemd/system/arr.service", body)
         self.assertNotRegex(body, r"systemctl\S* enable[^\n]*arr\.service")
+
+    def test_youtube_is_installed(self):
+        body = function_body("configure_arr")
+        self.assertIn('"$assets_dir/youtube-fixes.py" /etc/arr/youtube-fixes.py', body)
+        self.assertRegex(body, r"for dir in [a-z ]*\byoutube; do")
 
     def test_every_theme_file_is_installed(self):
         body = function_body("configure_arr")

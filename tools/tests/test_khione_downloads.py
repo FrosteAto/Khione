@@ -135,6 +135,13 @@ class Collector(unittest.TestCase):
         self.assertEqual(snapshot.stat().st_mode & 0o777, 0o644)
         return json.loads(self.text)
 
+    def test_youtube_counts_only_if_its_there(self):
+        s = self.collect()
+        self.assertEqual(set(s["services"]), set(APPS))
+        rows = [row(app) for app in APPS] + [row("youtube", "restarting"), row("youtube-tokens")]
+        s = self.collect(CONTAINERS=json.dumps(rows))
+        self.assertEqual((s["state"], s["down"]), ("down", ["youtube"]))
+
     def test_all_up_and_protected(self):
         s = self.collect()
         self.assertEqual(s["state"], "ok")

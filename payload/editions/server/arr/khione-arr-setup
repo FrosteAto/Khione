@@ -19,10 +19,11 @@ skips whatever is already done, and asks again so you can change an answer. Run
    machine's SSD if the media drive isn't one, and a long list of them runs quickly.
 7. Sonarr, Radarr and Lidarr: qBittorrent, the library folder, tidy file names, a 1080p
    (or, for music, lossless) quality profile, and telling Jellyfin about new files.
-8. Prowlarr: FlareSolverr, and Sonarr, Radarr and Lidarr, so the sites you add reach them.
-9. Bazarr: English subtitles for new episodes and films.
-10. Seerr: your Jellyfin libraries, Sonarr and Radarr.
-11. Accepts its own changes into AIDE's baseline, but only if nothing else changed.
+8. YouTube, if you want it: Lidarr takes an album from there when no site has it.
+9. Prowlarr: FlareSolverr, and Sonarr, Radarr and Lidarr, so the sites you add reach them.
+10. Bazarr: English subtitles for new episodes and films.
+11. Seerr: your Jellyfin libraries, Sonarr and Radarr.
+12. Accepts its own changes into AIDE's baseline, but only if nothing else changed.
 """
 import argparse
 import base64
@@ -31,6 +32,7 @@ import http.cookiejar
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -59,6 +61,8 @@ URLS = {
     "lidarr": "http://127.0.0.1:8686",
     "bazarr": "http://127.0.0.1:6767",
     "seerr": "http://127.0.0.1:5055",
+    # No port is published for this one, so it's asked at its own address.
+    "youtube": "http://172.31.73.8:5000",
 }
 # Where the apps reach each other: fixed addresses on the stack's network (see the compose
 # file). qBittorrent, Prowlarr and FlareSolverr live inside Gluetun's network.
@@ -95,6 +99,17 @@ HOME_IP_URL = "https://1.1.1.1/cdn-cgi/trace"
 PROTON_KEYS_PAGE = "https://account.proton.me/u/0/vpn/WireGuard"
 DEFAULT_COUNTRY = "Netherlands"
 
+# The optional YouTube downloader: its services in the compose file, which share one profile, and
+# what Lidarr shows it as (khione-youtube-import looks for that name).
+YOUTUBE_SERVICES = ["youtube", "youtube-tokens"]
+YOUTUBE_PROFILE = "youtube"
+YOUTUBE = "YouTube (last resort)"
+YOUTUBE_IP = "172.31.73.8"
+YOUTUBE_PORT = 5000
+YOUTUBE_QUALITY = "AAC-VBR"  # Lidarr's name for the sound it gets
+ACOUSTID_KEYS_PAGE = "https://acoustid.org/new-application"
+ACOUSTID_URL = "https://api.acoustid.org/v2/lookup"
+
 VPN_WAIT = 180
 APP_WAIT = 300
 POLL_SECONDS = 3
@@ -118,7 +133,7 @@ TUNING = {
 TUNING_SSD = {"max_active_downloads": (3, 100), "max_active_torrents": (5, 500)}
 TUNING_DISK = {"max_active_downloads": (3, 20), "max_active_torrents": (5, 60)}
 
-STEPS = 11
+STEPS = 12
 
 
 class ApiError(Exception):
@@ -351,6 +366,12 @@ def apply_fields(item, fields, extra, force_secrets):
     return changed or force_secrets
 
 
+def remove_provider(api, kind, name):
+    for item in api.get(f"/{kind}"):
+        if item.get("name") == name:
+            api.call("DELETE", f"/{kind}/{item['id']}")
+
+
 def ensure_provider(api, kind, name, implementation, fields, extra=None, force_secrets=False, events=None):
     """Make one provider (download client, connection, app, proxy) look like this. By name."""
     extra = dict(extra or {})
@@ -361,6 +382,7 @@ def ensure_provider(api, kind, name, implementation, fields, extra=None, force_s
             raise Stop(f"{api.name} has no {implementation}. The app may have changed; tell Khione's maintainer.")
         item = dict(schema, name=name)
         item.pop("id", None)
+        item.pop("presets", None)
         if events:
             extra.update(events(item))
         apply_fields(item, fields, extra, True)
@@ -539,18 +561,22 @@ def stop_stack(why):
     raise Stop(f"{why}\nThe download apps are stopped again, and nothing else was set up.")
 
 
+def pull(*services):
+    # Registries sometimes turn away a burst of downloads; starting the stack fetches
+    # whatever is still missing, so a pull that keeps failing isn't fatal.
+    for attempt in range(PULL_TRIES):
+        if subprocess.run(compose("pull", "--quiet", *services), check=False).returncode == 0:
+            break
+        if attempt + 1 < PULL_TRIES:
+            say(f"Some downloads were turned away; trying again in {PULL_PAUSE} seconds...")
+            time.sleep(PULL_PAUSE)
+
+
 def start_and_check_vpn(changed):
     active = run(["systemctl", "is-active", "--quiet", "arr.service"]).returncode == 0
     if not active:
         say("Downloading the apps (about 2 GB the first time)...")
-        # Registries sometimes turn away a burst of downloads; starting the stack fetches
-        # whatever is still missing, so a pull that keeps failing isn't fatal.
-        for attempt in range(PULL_TRIES):
-            if subprocess.run(compose("pull", "--quiet"), check=False).returncode == 0:
-                break
-            if attempt + 1 < PULL_TRIES:
-                say(f"Some downloads were turned away; trying again in {PULL_PAUSE} seconds...")
-                time.sleep(PULL_PAUSE)
+        pull()
     run(["systemctl", "enable", "arr.service"])
     action = "restart" if active and changed else None if active else "start"
     if action:
@@ -851,6 +877,124 @@ def set_up_arr(app, folder, user, password, jf_key, force_secrets):
     say(f"Tells Jellyfin about new files: {result}")
 
 
+def rank_youtube_last(api):
+    """Put YouTube's quality below every other in Lidarr's profile, so any site's copy wins, and
+    replaces one from YouTube later. Lidarr has it among its best lossy ones, on a par with a
+    320 kbps MP3. If you've already moved it yourself, it stays where you put it."""
+    profile = next(p for p in api.get("/qualityprofile") if p["name"] == ANY_UPGRADING)
+    for group in profile["items"]:
+        inside = next((q for q in group.get("items") or [] if q["quality"]["name"] == YOUTUBE_QUALITY), None)
+        if inside:
+            group["items"].remove(inside)
+            profile["items"].insert(0, dict(inside, allowed=True))
+            api.put(f"/qualityprofile/{profile['id']}", profile)
+            return
+
+
+def acoustid_accepts(key):
+    """Whether AcoustID knows the key, or None if it can't be asked. It checks the key before the
+    (made-up) fingerprint, so a good key is refused for the fingerprint instead."""
+    acoustid = Api("AcoustID", ACOUSTID_URL)
+    try:
+        acoustid.post("", form={"client": key, "duration": 10, "fingerprint": "AQAAA", "format": "json"}, timeout=20)
+    except ApiError as e:
+        if re.search(r'"code":\s*4\b', str(e)):
+            return False
+        return True if e.code == 400 else None
+    except Unreachable:
+        return None
+    return True
+
+
+def ask_acoustid_key(current):
+    if current and ask_yes("Keep the AcoustID key you gave before?"):
+        return current
+    say("Every song is recognised by its sound before it's kept, which needs a free AcoustID key:")
+    say(f"  1. Open {ACOUSTID_KEYS_PAGE} and sign in")
+    say("  2. Name the application anything (like \"khione\"), and register it")
+    say("  3. Copy the API key it shows")
+    for _ in range(3):
+        key = ask_secret("AcoustID API key")
+        accepted = acoustid_accepts(key) if key else False
+        if accepted is None:
+            say("AcoustID can't be reached to check it, so it's taken as it is.")
+        if accepted is not False:
+            return key
+        say("AcoustID doesn't know that key.")
+    return None
+
+
+def switch_youtube_off(lidarr):
+    if lidarr:
+        remove_provider(lidarr, "indexer", YOUTUBE)
+        remove_provider(lidarr, "downloadclient", YOUTUBE)
+    # While the profile is still on: Compose doesn't touch services it can't see.
+    run(compose("rm", "--stop", "--force", *YOUTUBE_SERVICES))
+    write_env({"COMPOSE_PROFILES": ""})
+
+
+def set_up_youtube(roots, downloads, notes):
+    env = read_env()
+    was_on = env.get("COMPOSE_PROFILES") == YOUTUBE_PROFILE
+    lidarr, quality = None, None
+    if "lidarr" in roots:
+        lidarr = arr_api("lidarr")
+        root = next(r for r in lidarr.get("/rootfolder") if r["path"].rstrip("/") == roots["lidarr"].rstrip("/"))
+        quality = next(p["name"] for p in lidarr.get("/qualityprofile") if p["id"] == root["defaultQualityProfileId"])
+    if quality != ANY_UPGRADING:
+        say("Skipped: YouTube has nothing lossless, and that's all Lidarr takes." if lidarr else
+            "Skipped: it's for Lidarr, which isn't set up.")
+        if was_on:
+            switch_youtube_off(lidarr)
+        return
+    say("When none of your sites have an album, Lidarr can take it from YouTube instead. The sound is")
+    say("about as good as a 160 kbps MP3, and Lidarr replaces it when a site has better. It uses your")
+    say("home connection, not the VPN, because YouTube turns VPNs away. YouTube's terms don't allow")
+    say("downloading, so it's off unless you want it.")
+    if not ask_yes("Use YouTube as a last resort?", was_on):
+        if was_on:
+            switch_youtube_off(lidarr)
+            say("YouTube: switched off")
+        return
+    key = ask_acoustid_key(env.get("ACOUSTID_API_KEY", ""))
+    if not key:
+        say("YouTube: left as it was, without a key")
+        notes.append("YouTube: not set up (no AcoustID key). Run this again once you have one.")
+        return
+    folder = os.path.join(downloads, "youtube")
+    os.makedirs(folder, exist_ok=True)
+    try:
+        os.chown(folder, int(env.get("PUID", 1000)), int(env.get("PGID", 1000)))
+    except PermissionError:
+        pass  # exFAT, as in set_up_folders
+    client_key = env.get("YOUTUBE_API_KEY") or secrets.token_hex(16)
+    write_env({"COMPOSE_PROFILES": YOUTUBE_PROFILE, "ACOUSTID_API_KEY": key, "YOUTUBE_API_KEY": client_key})
+    if not was_on:
+        say("Downloading it (about 1.5 GB)...")
+        pull(*YOUTUBE_SERVICES)
+    # Only these two: restarting everything would drop the VPN.
+    started = run(compose("up", "--detach", "--no-deps", *reversed(YOUTUBE_SERVICES)))
+    if started.returncode != 0:
+        raise Stop(f"The YouTube downloader didn't start: {started.stderr.strip()[-300:]}")
+    youtube = Api("The YouTube downloader", URLS["youtube"])
+    wait_for(youtube.name, APP_WAIT, lambda: youtube.get("/api/health", timeout=10))
+
+    rank_youtube_last(lidarr)
+    client = ensure_provider(lidarr, "downloadclient", YOUTUBE, "Sabnzbd",
+                             {"host": YOUTUBE_IP, "port": YOUTUBE_PORT, "useSsl": False, "urlBase": "/api/sabnzbd",
+                              "apiKey": client_key, "musicCategory": "music"},
+                             {"enable": True, "priority": 50, "removeCompletedDownloads": True,
+                              "removeFailedDownloads": True}, force_secrets=not was_on)
+    client_id = next(c["id"] for c in lidarr.get("/downloadclient") if c["name"] == YOUTUBE)
+    # Never its list of new things: that's every album you're missing.
+    indexer = ensure_provider(lidarr, "indexer", YOUTUBE, "Newznab",
+                              {"baseUrl": f"http://{YOUTUBE_IP}:{YOUTUBE_PORT}", "apiPath": "/api/newznab/api",
+                               "apiKey": client_key, "categories": [3000, 3010, 3040]},
+                              {"enableRss": False, "enableAutomaticSearch": True, "enableInteractiveSearch": True,
+                               "priority": 50, "downloadClientId": client_id}, force_secrets=not was_on)
+    say(f"YouTube in Lidarr: {client if client == indexer else 'updated'}")
+
+
 def set_up_prowlarr(apps):
     api = arr_api("prowlarr")
     env = read_env()
@@ -1035,13 +1179,16 @@ def run_steps(jf, notes):
         say(f"{ARRS[app]['name']}:")
         set_up_arr(app, roots[app], user, password, jf_key, login_changed or key_new)
 
-    heading(8, "Prowlarr")
+    heading(8, "YouTube")
+    set_up_youtube(roots, downloads, notes)
+
+    heading(9, "Prowlarr")
     set_up_prowlarr(apps)
 
-    heading(9, "Bazarr")
+    heading(10, "Bazarr")
     set_up_bazarr(bazarr, apps, notes)
 
-    heading(10, "Seerr")
+    heading(11, "Seerr")
     set_up_seerr(me, jf_password, apps, roots, notes)
     return apps
 
@@ -1073,7 +1220,7 @@ def set_up():
     finally:
         jf.sign_out()
 
-    heading(11, "AIDE baseline")
+    heading(12, "AIDE baseline")
     ks.accept_aide_baseline("khione-arr-setup", made_by_us, "Set Up Downloads' settings")
 
     print("\nDone. The download apps' pages, from home or over the VPN:")

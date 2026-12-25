@@ -812,6 +812,7 @@ configure_arr() {
   sudo install -d -m755 /etc/arr
   sudo install -Dm644 "$assets_dir/docker-compose.yml" /etc/arr/docker-compose.yml
   sudo install -m644 "$assets_dir/gluetun-port.sh" /etc/arr/gluetun-port.sh
+  sudo install -m644 "$assets_dir/youtube-fixes.py" /etc/arr/youtube-fixes.py
   # The apps' Mocha colours, which the containers pick up at every start.
   sudo install -d -m755 /etc/arr/theme /etc/arr/theme/init
   sudo install -m644 "$assets_dir"/theme/{servarr.css,bazarr.css,qbittorrent.css,qbittorrent.py,seerr.mjs} /etc/arr/theme/
@@ -854,7 +855,7 @@ configure_arr() {
   gid="$(sudo sed -n 's/^PGID=//p' /etc/arr/.env)"
   sudo install -d -m700 /var/lib/arr
   local dir
-  for dir in qbittorrent prowlarr sonarr radarr lidarr bazarr seerr; do
+  for dir in qbittorrent prowlarr sonarr radarr lidarr bazarr seerr youtube; do
     sudo install -d -m700 -o "$uid" -g "$gid" "/var/lib/arr/$dir"
   done
   # Gluetun's port-forwarding command needs qBittorrent to skip its login
@@ -910,6 +911,9 @@ EOF
   # qBittorrent's container, so it's handed to python3 there rather than run from /usr/local/bin.
   sudo install -Dm644 "$assets_dir/khione-qbittorrent-tidy" /usr/local/lib/khione/khione-qbittorrent-tidy
   sudo install -m644 "$assets_dir"/{khione-qbittorrent-tidy.service,khione-qbittorrent-tidy.timer} /etc/systemd/system/
+  # Imports what YouTube had from albums it didn't have in full. Run the same way, in its container.
+  sudo install -Dm644 "$assets_dir/khione-youtube-import" /usr/local/lib/khione/khione-youtube-import
+  sudo install -m644 "$assets_dir"/{khione-youtube-import.service,khione-youtube-import.timer} /etc/systemd/system/
   systemctl_live daemon-reload
 
   # Sonarr, Radarr, Lidarr and Seerr reach Jellyfin, which runs on the

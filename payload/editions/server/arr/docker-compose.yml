@@ -14,7 +14,7 @@
 #   172.31.73.2  gluetun: qBittorrent 8090, Prowlarr 9696, FlareSolverr 8191
 #   172.31.73.3  sonarr 8989     172.31.73.4  radarr 7878
 #   172.31.73.5  lidarr 8686     172.31.73.6  bazarr 6767
-#   172.31.73.7  seerr 5055
+#   172.31.73.7  seerr 5055      172.31.73.8  youtube 5000 (optional)
 #
 # MEDIA_DIR is the drive holding Jellyfin's libraries, mounted at the same
 # path inside the containers. Downloads go to MEDIA_DIR/downloads, so once a
@@ -27,6 +27,10 @@
 # folder, so compose runs its script once the container is up. qBittorrent
 # also fetches its own pages from its source, through the VPN, after an
 # update: they're inside its program, so there's nothing to add colours to.
+#
+# The youtube service is optional: Set Up Downloads switches it on by putting its
+# profile in .env (COMPOSE_PROFILES). It's outside the kill switch on purpose, since
+# YouTube turns VPN addresses away: it uses your home connection, and never torrents.
 #
 # Docker publishes ports past ufw, so khione-docker-user-lockdown keeps
 # every web port here to the LAN and the WireGuard VPN.
@@ -235,9 +239,72 @@ services:
         ipv4_address: 172.31.73.7
     restart: always
 
+  # Lidarr YouTube Downloader: to Lidarr it's one more indexer and one more download client.
+  # Its web page has no login and isn't needed, so no port is published. Both images are held
+  # at one version because youtube-fixes.py changes the code of that version. yt-dlp, the part
+  # that has to keep up with YouTube, updates itself each time the container starts.
+  youtube:
+    image: angrido/lidarr-downloader@sha256:f27bb00a1859b9c3deabe985011f2c6a3623db19975b8d530ce34c3cf1589645   # 2.0.2
+    profiles: [youtube]
+    entrypoint: ["/usr/bin/tini", "--", "python3", "-I", "/khione/youtube-fixes.py", "/app/entrypoint.sh"]
+    depends_on:
+      - youtube-tokens
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+      UMASK: "022"
+      TZ: ${TZ}
+      LIDARR_URL: http://172.31.73.5:8686
+      LIDARR_API_KEY: ${LIDARR_API_KEY}
+      # Only Lidarr puts anything in the library: this one isn't told where that is.
+      DOWNLOAD_PATH: ${MEDIA_DIR}/downloads/youtube
+      LIDARR_PATH: /config/no-library
+      DOWNLOAD_CLIENT_ENABLED: "true"
+      DOWNLOAD_CLIENT_API_KEY: ${YOUTUBE_API_KEY:-}
+      SCHEDULER_ENABLED: "false"
+      SCHEDULER_AUTO_DOWNLOAD: "false"
+      # The best sound YouTube gives without an account (AAC, about 128 kbps), kept as it is.
+      YTDLP_FORMAT: "140"
+      AUDIO_FORMAT: m4a
+      # One song at a time, so YouTube doesn't mistake this for an attack.
+      DOWNLOAD_CLIENT_CONCURRENT_ALBUMS: "1"
+      CONCURRENT_TRACKS: "1"
+      # Every song is recognised by its sound before it's kept.
+      ACOUSTID_ENABLED: "true"
+      ACOUSTID_API_KEY: ${ACOUSTID_API_KEY:-}
+      ACOUSTID_ACCEPT_SCORE: "0.9"
+      YT_POT_PROVIDER_URL: http://youtube-tokens:4416
+    volumes:
+      - /var/lib/arr/youtube:/config
+      - ./youtube-fixes.py:/khione/youtube-fixes.py:ro
+      - ${MEDIA_DIR}/downloads/youtube:${MEDIA_DIR}/downloads/youtube
+    networks:
+      arr:
+        ipv4_address: 172.31.73.8
+      youtube: {}
+    # Root only until it has fixed its files and folders; then PUID.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 2g
+    restart: always
+
+  # Makes the tokens YouTube asks a real browser for. Only the youtube service can reach it.
+  youtube-tokens:
+    image: brainicism/bgutil-ytdlp-pot-provider@sha256:e19ed26b0ea9cf9ecbc7eb7bcdc5b54a01a42ed71cbe542e2ad184fecf6b65e1
+    profiles: [youtube]
+    init: true
+    networks:
+      youtube: {}
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    restart: always
+
 networks:
   arr:
     ipam:
       config:
         - subnet: 172.31.73.0/24
           gateway: 172.31.73.1
+  youtube: {}

@@ -29,6 +29,8 @@ GLUETUN = "http://127.0.0.1:8000"
 HOME_IP_URL = "https://1.1.1.1/cdn-cgi/trace"
 SERVICES = ["gluetun", "qbittorrent", "prowlarr", "flaresolverr", "sonarr", "radarr", "lidarr",
             "bazarr", "seerr"]
+# Only looked at if they're there: Set Up Downloads asks whether you want them.
+OPTIONAL = ["youtube", "youtube-tokens"]
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -50,7 +52,7 @@ def containers():
     for row in rows:
         state = row.get("State") or "unknown"
         found[row.get("Service")] = "unhealthy" if state == "running" and row.get("Health") == "unhealthy" else state
-    return {name: found.get(name, "missing") for name in SERVICES}
+    return {name: found.get(name, "missing") for name in SERVICES + [name for name in OPTIONAL if name in found]}
 
 
 def get_json(url, headers=None):

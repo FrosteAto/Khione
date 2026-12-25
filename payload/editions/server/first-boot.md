@@ -20,6 +20,7 @@ To open this page again later, press `Alt + Space` to open KRunner and type **Kh
 - The download apps' pages are themed in Catppuccin Mocha too. The theme goes on again by itself after every update
 - Torrent sites you add in Prowlarr now reach Sonarr, Radarr and Lidarr whenever they have something for them. Before, an app could turn a site down without telling you
 - Lidarr now finds artists whose names aren't in Latin letters. It searches for their other spellings too (星街すいせい and Hoshimachi Suisei, for example), and understands how those uploads are named
+- Lidarr can take an album from YouTube when none of your sites have it. It's off until you say yes in **Set Up Downloads**
 
 ## Start page
 
@@ -126,6 +127,7 @@ The apps stay off until you set them up. You need a paid ProtonVPN plan (for its
 - one username and password for every app's page
 - Lidarr's music quality: lossless only, or anything now and lossless when it turns up
 - what Lidarr looks for from each artist: everything they've done, or only the albums you have plus new releases
+- whether Lidarr may use YouTube when your sites have nothing (see **Music from YouTube** below). This needs a free AcoustID key
 - optionally, an OpenSubtitles.com account, for more subtitles
 
 It checks that the VPN works and hides your address before it sets up anything else, and stops if it doesn't. Running it again is safe: it offers your earlier answers and changes only what you change.
@@ -137,7 +139,21 @@ Then:
 
 If Sonarr, Radarr or Lidarr can't find something, search for it in Prowlarr yourself (Search in its menu) and press the download button on a result. It goes to qBittorrent, and the right app imports it, or asks you what it is under Activity → Queue.
 
-The pages, from home or over the VPN (`10.73.0.1`):
+### Music from YouTube
+
+Off unless you say yes in Set Up Downloads, and only for "any quality" music, since YouTube has nothing lossless. Lidarr then has one more place to look, called **YouTube (last resort)**. It isn't in Prowlarr, because it only knows the albums Lidarr is missing.
+
+- **When it's used:** Lidarr takes the YouTube version of an album only if a search finds nothing on your sites. Any copy from a site replaces it later.
+- **Which songs it keeps:** each one is recognised by its sound (AcoustID), so covers and remakes are turned away. A song AcoustID doesn't know is kept only from the artist's own channel.
+- **Albums YouTube has only part of:** Lidarr refuses these, so Khione adds the songs that were found within 10 minutes. The album still shows as missing the rest.
+- **Speed:** one song at a time, a few minutes an album, so that YouTube doesn't block you. Wanted → Search All can line up days of work.
+- **Your connection:** it uses your home address, not the VPN, because YouTube turns VPNs away. YouTube's terms don't allow downloading, so whether to use it is up to you.
+
+To pick a YouTube version yourself, open an album in Lidarr and use Interactive Search. To switch it all off, run Set Up Downloads again and say no.
+
+### Pages
+
+From home or over the VPN (`10.73.0.1`):
 
 | App | Address | For |
 | --- | --- | --- |
