@@ -266,9 +266,12 @@ services:
       # The best sound YouTube gives without an account (AAC, about 128 kbps), kept as it is.
       YTDLP_FORMAT: "140"
       AUDIO_FORMAT: m4a
-      # One song at a time, so YouTube doesn't mistake this for an attack.
+      # One song at a time, with a pause of 5 to 10 seconds, so YouTube doesn't mistake this for
+      # an attack: about 200 an hour, when it allows someone without an account around 300.
       DOWNLOAD_CLIENT_CONCURRENT_ALBUMS: "1"
       CONCURRENT_TRACKS: "1"
+      YT_SLEEP_INTERVAL: "5"
+      YT_MAX_SLEEP_INTERVAL: "10"
       # Every song is recognised by its sound before it's kept.
       ACOUSTID_ENABLED: "true"
       ACOUSTID_API_KEY: ${ACOUSTID_API_KEY:-}

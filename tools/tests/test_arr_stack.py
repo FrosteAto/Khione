@@ -93,6 +93,9 @@ class Compose(unittest.TestCase):
         self.assertEqual(youtube["entrypoint"][-2:], ["/khione/youtube-fixes.py", "/app/entrypoint.sh"])
         env = youtube["environment"]
         self.assertEqual((env["LIDARR_API_KEY"], env["ACOUSTID_API_KEY"], env["DOWNLOAD_CLIENT_API_KEY"]), ("x", "a", "y"))
+        # Slowly enough that YouTube doesn't block the house.
+        self.assertEqual((env["DOWNLOAD_CLIENT_CONCURRENT_ALBUMS"], env["CONCURRENT_TRACKS"]), ("1", "1"))
+        self.assertGreaterEqual(int(env["YT_SLEEP_INTERVAL"]), 5)
         # It fetches what Lidarr sends it and nothing else, and never sees the library.
         self.assertEqual((env["SCHEDULER_ENABLED"], env["SCHEDULER_AUTO_DOWNLOAD"], env["ACOUSTID_ENABLED"]), ("false", "false", "true"))
         mounts = {v["target"]: v for v in youtube["volumes"]}
