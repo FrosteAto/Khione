@@ -40,6 +40,8 @@ def load(name):
 
 
 fixes = load("youtube-fixes.py")
+songs = load("youtube_songs.py")
+sys.modules["khione_songs"] = songs
 importer = load("khione-youtube-import")
 
 # The downloader's code around each line that's changed, cut down to what decides something.
@@ -60,6 +62,7 @@ def prune(jobs):
     return jobs
 ''',
     "downloader.py": '''import re
+import yt_dlp
 
 
 def _client_fallback_chain(config, is_music):
@@ -70,8 +73,37 @@ def _fold(text):
     return (text or "").casefold()
 
 
-def _is_topic_channel(channel_name, artist_name):
+def _is_official_channel(channel_name, artist_name):
+    ch = _fold(channel_name)
+    ar = _fold(artist_name)
+    if ar and ar in ch:
+        return True
     return False
+
+
+def _is_topic_channel(channel_name, artist_name):
+    ch = _fold(channel_name)
+    ar = _fold(artist_name)
+    return ch.endswith("- topic") and ar in ch
+
+
+def pick_album(results, artist):
+    artist_lower = artist.lower()
+    for r in results:
+        r_artist_field = r.get("artist") or ""
+        r_artists_list = r.get("artists") or []
+        r_artist_blob = (r_artist_field + " " + " ".join(a["name"] for a in r_artists_list)).lower()
+        if artist_lower not in r_artist_blob:
+            continue
+        return r
+
+
+def title_there(track_title_original, yt_title_raw):
+    track_norm, yt_norm = _fold(track_title_original), _fold(yt_title_raw)
+    if True:
+        if track_norm and track_norm not in yt_norm:
+            return False
+    return True
 
 
 def order(config=None, is_music=True):
@@ -79,7 +111,8 @@ def order(config=None, is_music=True):
     return clients_to_try
 
 
-def candidate(base_artist, channel, entry_artists=(), uploader_field="", provisional=False):
+def candidate(base_artist, channel, entry_artists=(), uploader_field="", provisional=False,
+              track_title_original="Song", yt_title_raw="Song"):
     if True:
         return {
             "provisional": provisional,
@@ -93,7 +126,35 @@ def candidate(base_artist, channel, entry_artists=(), uploader_field="", provisi
         return "verified"
     return "mismatch"
 ''',
-    "processing.py": '''def keep(vresult, candidate, album_ctx=None, track_title="", verify_fingerprint=dict):
+    "processing.py": '''import models
+
+
+def look(dedupe_plan, album, artist_name, album_title, search_artist_source, _resolve_track_artists, search):
+    if True:
+        _resolve_track_artists(
+            dedupe_plan.download, artist_name, album_title,
+            search_artist_source,
+        )
+    found = []
+    for track in dedupe_plan.download:
+        track_title, track_artist, banned_url_set = track["title"], track.get("artist") or artist_name, set()
+        base_query = f"{track_artist} {track_title} official audio"
+
+        def _search_candidates():
+            return search(base_query)
+
+        if True:
+            if album.get("playlist"):
+                print(
+                    "   No album-playlist match for '%s';"
+                    " falling back to per-track search", track_title,
+                )
+            candidates = _search_candidates()
+        found.append(candidates)
+    return found
+
+
+def keep(vresult, candidate, album_ctx=None, track_title="", verify_fingerprint=dict):
     album_ctx = album_ctx or {}
     best_unverified_candidate = None
     if True:
@@ -117,7 +178,8 @@ def candidate(base_artist, channel, entry_artists=(), uploader_field="", provisi
 
 def patched(name):
     module = {}
-    exec(fixes.fixed(name, APP[name]), module)
+    with mock.patch.dict(sys.modules, {"yt_dlp": mock.Mock(), "models": mock.Mock()}):
+        exec(fixes.fixed(name, APP[name]), module)
     return module
 
 
@@ -148,6 +210,43 @@ class Fixes(unittest.TestCase):
         for artist, channel in (("中原めいこ", "Karaoke Channel"), ("中原めいこ", "中原めいこ Meiko Nakahara lovers"),
                                 ("Queen", "Queen Karaoke"), ("", "Anyone"), ("Official", "Channel")):
             self.assertFalse(candidate(artist, channel)["by_artist"], channel)
+
+        # And only with the whole title: a video can leave out which version it is.
+        self.assertFalse(candidate("X", "X", track_title_original="Song (extended mix)")["by_artist"])
+
+    def test_knows_the_artist_by_other_names(self):
+        self.enterContext(mock.patch.dict(songs._names, clear=True))
+        app = patched("downloader.py")
+        albums = [{"artist": "Someone"}, {"artists": [{"name": "Masaru Imada"}]}]
+        self.assertIsNone(app["pick_album"](albums, "今田勝"))
+        songs.learn(["今田勝", "Masaru Imada"])
+        self.assertEqual(app["pick_album"](albums, "今田勝"), albums[1])
+        self.assertTrue(app["_is_topic_channel"]("Masaru Imada - Topic", "今田勝"))
+        self.assertTrue(app["_is_official_channel"]("Masaru Imada", "今田勝"))
+        self.assertFalse(app["_is_official_channel"]("Masaru Imada fans", "今田勝"))
+        self.assertTrue(app["candidate"]("今田勝", "Masaru Imada - Topic")["by_artist"])
+
+    def test_a_title_in_two_languages(self):
+        there = patched("downloader.py")["title_there"]
+        self.assertTrue(there("青い影 = A Whiter Shade Of Pale", "Shigeo Sekito - 青い影"))
+        self.assertTrue(there("Big in Japan (extended mix)", "ROBERT PATTON / BIG IN JAPAN"))
+        self.assertFalse(there("青い影 = A Whiter Shade Of Pale", "Shigeo Sekito - Yesterday"))
+
+    def test_the_catalogue_first_then_everyones_videos(self):
+        track = {"title": "Hunter (extended mix)", "foreignRecordingId": "r"}
+        album = {"tracks": [track]}
+        plan = mock.Mock(download=[track])
+        look = patched("processing.py")["look"]
+
+        def credit(tracks, of):
+            self.assertEqual((tracks, of), ([track], album))
+            track.update(by=["Priscilla", "B"], artist="Priscilla & B")
+        with mock.patch.object(songs, "credit_songs", credit), \
+                mock.patch.object(songs, "from_catalogue", side_effect=[["found"], []]) as catalogue:
+            args = (plan, album, "Various Artists", "Album", "album", lambda *a: None, lambda query: [query])
+            self.assertEqual(look(*args), [["found"]])
+            catalogue.assert_called_with(track, album, "Priscilla", set())
+            self.assertEqual(look(*args), [["Priscilla Hunter (extended mix) official audio"]])
 
     def test_a_remake_isnt_the_song(self):
         verify = patched("fingerprint.py")["verify_fingerprint"]
@@ -188,6 +287,146 @@ class Fixes(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout), (1, ""))
         self.assertIn("processing.py isn't the version", result.stderr)
         self.assertEqual((app / "download_client.py").read_text(), APP["download_client.py"])
+
+
+def credit(name, joined="", artist=None, sort=None, aliases=(), number="a1"):
+    return {"name": name, "joinphrase": joined, "artist": {"id": number, "name": artist or name, "sort-name": sort or name,
+                                                           "aliases": [{"name": a} for a in aliases]}}
+
+
+def song(title, seconds, *artists, video="v1"):
+    return {"title": title, "duration_seconds": seconds, "artists": [{"name": a} for a in artists], "videoId": video}
+
+
+class Titles(unittest.TestCase):
+    def test_the_same_song(self):
+        for wanted, found in (
+                ("ダイヤルまわして……", "ダイヤルまわして… - Dial Mawashite..."),
+                ("Hibi No Moyou", "ヒビノモヨウ - Hibi No Moyou (feat. Kasane Teto)"),
+                ("風色メトロに乗って/ Riding the Wind-Colored Metro", "風色メトロに乗って - Kazeiro Metro ni Notte"),
+                ("青い影 = A Whiter Shade Of Pale", "A Whiter Shade of Pale"),
+                ("MINT BREEZE", "ＭＩＮＴ ＢＲＥＥＺＥ - MINT BREEZE"),
+                ("Happy X'Mas (War Is Over) (extended mix)", "Happy X’mas (War is Over) (Extended mix)"),
+                ("Rudolph the Red-Nosed Reindeer", "Rudolph The Red-Nosed Reindeer (Stereo LP Version)"),
+                ("Heroes", "\"Heroes\" - 2017 Remaster"), ("Café", "Cafe"), ("(Intro)", "Intro"),
+                ("Song (live)", "Song - Live"), ("Segu Blue (Poyi)", "Segu Blue"), ("!?", "!?")):
+            self.assertEqual(songs.compare(wanted, found), "same", (wanted, found))
+
+    def test_maybe_the_same_song(self):
+        for wanted, found in (("Tabeli Te", "Tabali te"), ("Fly Away (extended mix)", "Fly Away")):
+            self.assertEqual(songs.compare(wanted, found), "maybe", (wanted, found))
+
+    def test_another_song_or_version(self):
+        for wanted, found in (
+                ("Song", "Song (Live)"), ("Song (live)", "Song"), ("Song", "Song (Instrumental)"), ("Song (instrumental)", "Song"),
+                ("Song", "Song - Karaoke Version"), ("曲", "曲 (カラオケ)"), ("Song", "Song (feat. X) [Remix]"), ("Song", "Song (from Live 8)"),
+                ("SEVEN DAYS WAR", "SEVEN DAYS WAR (FOUR PIECES BAND MIX)"), ("Dystopia (Japanese version)", "Dystopia"),
+                ("Backstreets (beginning)", "Backstreets (conclusion)"), ("Suite, Part 1", "Suite, Part 2"),
+                ("ザ・ワード I = The Word I", "ザ・ワード II = The Word II"), ("Bassekou", "Segu tonjon"),
+                ("頓珍漢の宴 – MV edit –", "祭りだヘイカモン – MV edit –"), ("かき", "がき"), ("", "Song"), ("Song", "")):
+            self.assertIsNone(songs.compare(wanted, found), (wanted, found))
+
+    def test_not_a_song_that_fits_another_track_better(self):
+        self.assertEqual(songs.best_fit("Last Dance (rooftop)", "Last Dance", ["Last Dance (rooftop)", "Else"]), "same")
+        self.assertIsNone(songs.best_fit("Last Dance (rooftop)", "Last Dance", ["Last Dance (rooftop)", "Last Dance"]))
+        self.assertEqual(songs.best_fit("Last Dance", "Last Dance", ["Last Dance (rooftop)", "Last Dance"]), "same")
+
+    def test_in_a_videos_title(self):
+        self.assertEqual(songs.in_title("Black Out", "OVERLOAD / BLACK OUT【頭文字D/INITIAL D】"), "same")
+        self.assertEqual(songs.in_title("Black Out (extended mix)", "OVERLOAD / BLACK OUT"), "maybe")
+        self.assertEqual(songs.in_title("愛", "愛"), "same")
+        for wanted, video in (("Black Out", "Overload - Black Out (Live)"), ("Song (take two)", "Artist - Song"),
+                              ("Song (live)", "Artist - Song"), ("愛 = Ai", "Pain"), ("もっと", "篠原涼子「もっと」カラオケ")):
+            self.assertIsNone(songs.in_title(wanted, video), (wanted, video))
+
+
+class Catalogue(unittest.TestCase):
+    def setUp(self):
+        for known in (songs._names, songs._shown):
+            self.enterContext(mock.patch.dict(known, clear=True))
+        self.enterContext(mock.patch.object(songs, "_client", None))
+        self.asked, self.answers = [], {}
+        client = mock.Mock(search=lambda query, filter, limit: self.asked.append((query, filter)) or self.answers.get(query, []))
+        self.downloader = mock.Mock(_ytmusicapi_client=mock.Mock(return_value=client))
+        self.metadata = mock.Mock()
+        self.enterContext(mock.patch.dict(sys.modules, {"downloader": self.downloader, "metadata": self.metadata}))
+
+    def musicbrainz(self, credits, album=()):
+        """The answer for an album whose songs r1, r2... have these credits."""
+        tracks = [{"recording": {"id": f"r{i}", "artist-credit": c}} for i, c in enumerate(credits, 1)]
+        self.metadata._musicbrainz_get.return_value.json.return_value = {"artist-credit": list(album), "media": [{"tracks": tracks}]}
+
+    def album(self, owner, *titles, seconds=200):
+        return {"artist": {"artistName": owner}, "releases": [{"foreignReleaseId": "no"}, {"foreignReleaseId": "yes", "monitored": True}],
+                "tracks": [{"title": t, "duration": seconds * 1000, "foreignRecordingId": f"r{i}"} for i, t in enumerate(titles, 1)]}
+
+    def find(self, album, number=0, banned=()):
+        track = album["tracks"][number]
+        return songs.from_catalogue(track, album, (track.get("by") or [album["artist"]["artistName"]])[0], banned)
+
+    def test_who_a_compilations_songs_are_by(self):
+        album = self.album("Various Artists", "One", "Two", "Three")
+        various = credit("Various Artists", number=songs.NOBODY, aliases=["V.A."])
+        self.musicbrainz([[credit("Suzy Lazy", sort="Lazy, Suzy")], [credit("Koda Kumi", " & ", artist="倖田來未"), credit("BoA")]], [various])
+        songs.credit_songs(album["tracks"], album)
+        (url, query), _ = self.metadata._musicbrainz_get.call_args
+        self.assertTrue(url.endswith("/release/yes"))
+        self.assertEqual(query["inc"], "recordings+artist-credits+aliases")
+        self.assertEqual([(t.get("artist"), t.get("by")) for t in album["tracks"]],
+                         [("Suzy Lazy", ["Suzy Lazy"]), ("Koda Kumi & BoA", ["Koda Kumi", "BoA"]), (None, None)])
+        self.assertTrue(songs.is_artist("倖田來未&BoA", "Koda Kumi"))
+        self.assertFalse(songs.is_artist("V.A.", "Various Artists"))
+
+    def test_the_albums_own_artist_stays_as_written(self):
+        album = self.album("関藤繁生", "青い影 = A Whiter Shade Of Pale")
+        self.musicbrainz([[credit("セキトオ・シゲオ", artist="関藤繁生", sort="Sekito, Shigeo")]])
+        songs.credit_songs(album["tracks"], album)
+        self.assertNotIn("artist", album["tracks"][0])
+        self.assertTrue(songs.is_artist("Shigeo Sekito", "関藤繁生"))
+        self.answers = {"Shigeo Sekito 青い影 = A Whiter Shade Of Pale": [song("A Whiter Shade of Pale", 201, "Shigeo Sekito")]}
+        self.assertTrue(self.find(album)[0]["from_official_album"])
+        self.assertEqual([q for q, _ in self.asked], ["セキトオ・シゲオ 青い影 = A Whiter Shade Of Pale", *self.answers])
+
+    def test_without_an_answer_it_goes_on(self):
+        album = self.album("Artist", "Song")
+        for answer in ({"return_value": None}, {"side_effect": OSError("down")}):
+            self.metadata._musicbrainz_get = mock.Mock(**answer)
+            songs.credit_songs(album["tracks"], album)
+        songs.credit_songs(album["tracks"], {"releases": []})
+        self.assertEqual(set(album["tracks"][0]), {"title", "duration", "foreignRecordingId"})
+        self.answers = {"Artist Song": [song("Song", 200, "Artist")]}
+        self.assertEqual(len(self.find(album)), 1)
+
+    def test_surely_the_song(self):
+        self.answers = {"Artist Song": [song("Song", 200, "Else", video="cover"), song("Song (Live)", 200, "Artist", video="live"),
+                                        song("Song", 203, "Artist", video="near"), song("SONG", 201, "Someone", "Artist", video="it")]}
+        [found] = self.find(self.album("Artist", "Song"))
+        self.assertEqual((found["url"], found["channel"]), ("https://music.youtube.com/watch?v=it", "Someone / Artist"))
+        self.assertEqual((found["from_official_album"], found["by_artist"], found["score"]), (True, True, 1.0))
+        self.assertEqual(self.asked, [("Artist Song", "songs")])
+        # Banned because AcoustID had another recording of it, which doesn't matter now.
+        self.assertEqual(len(self.find(self.album("Artist", "Song"), banned={found["url"]})), 1)
+
+    def test_its_sound_has_to_prove_it(self):
+        self.answers = {"Artist Song": [song("Song", 206, "Artist", video="longer"), song("Songs", 200, "Artist", video="spelt")]}
+        found = self.find(self.album("Artist", "Song"))
+        self.assertEqual([(f["url"][-6:], f["from_official_album"], f["by_artist"]) for f in found],
+                         [("longer", False, True), ("=spelt", False, False)])
+        self.assertEqual(len(self.find(self.album("Artist", "Song"), banned={found[0]["url"]})), 1)
+
+    def test_not_in_the_catalogue(self):
+        self.answers = {"Artist Song": [song("Song", 230, "Artist"), song("Song", None, "Artist"), song("Song", 200, "Artist", video=None),
+                                        song("Other", 200, "Artist"), {"title": None}]}
+        self.assertEqual(self.find(self.album("Artist", "Song")), [])
+        self.assertEqual(self.find(self.album("Artist", "Song", seconds=0)), [])
+
+    def test_a_failed_search_is_tried_once_more_then_left(self):
+        client = self.downloader._ytmusicapi_client.return_value
+        client.search = mock.Mock(side_effect=OSError("down"))
+        self.assertEqual(self.find(self.album("Artist", "Song")), [])
+        self.assertEqual(client.search.call_count, 2)
+        self.downloader._ytmusicapi_client.return_value = None
+        self.assertEqual(self.find(self.album("Artist", "Song")), [])
 
 
 class FakeLidarr:

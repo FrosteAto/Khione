@@ -18,6 +18,9 @@ changes nothing and stops, because without these the wrong songs get in:
 5. The same goes for every song while AcoustID can't be reached.
 6. It kept 200 albums at most, waiting ones included. With more than that in its queue it dropped
    each finished one before Lidarr had imported it. Lidarr clears them itself once it's done.
+7. It missed songs that are there: every song on a compilation was looked for as "Various Artists",
+   and an artist or a title written in another alphabet wasn't recognised. youtube_songs.py finds
+   out who each song is by and looks in YouTube Music's own catalogue first.
 """
 import os
 import sys
@@ -31,21 +34,25 @@ FIXES = {
         '    text = unicodedata.normalize("NFKC", text or "").casefold()\n'
         '    return re.sub(r"[\\W_]+", " ", text).strip() or text.strip()\n')],
     "downloader.py": [(
+        'import yt_dlp\n', 'import khione_songs\nimport yt_dlp\n'), (
+        '        if artist_lower not in r_artist_blob:\n',
+        '        if artist_lower not in r_artist_blob and not any(\n'
+        '            khione_songs.is_artist(a.get("name") if isinstance(a, dict) else str(a), artist)\n'
+        '            for a in [r_artist_field, *r_artists_list]\n        ):\n'), (
+        '    if ar and ar in ch:\n        return True\n',
+        '    if (ar and ar in ch) or khione_songs.own_channel([channel_name], artist_name):\n        return True\n'), (
+        '    return ch.endswith("- topic") and ar in ch\n',
+        '    return ch.endswith("- topic") and (ar in ch or khione_songs.own_channel([channel_name], artist_name))\n'), (
+        '        if track_norm and track_norm not in yt_norm:\n',
+        '        if track_norm and track_norm not in yt_norm and not khione_songs.in_title(track_title_original, yt_title_raw):\n'), (
         '    clients_to_try = _client_fallback_chain(config, is_music) + [None]\n',
         '    clients_to_try = [None] + _client_fallback_chain(config, is_music)\n'), (
-        'def _is_topic_channel(channel_name, artist_name):\n',
-        'def _own_channel(names, artist):\n'
-        '    def bare(name):\n'
-        '        name = re.sub(r" - topic$|vevo$|\\b(?:official|channel)\\b|公式|オフィシャル|チャンネル", "", _fold(name).strip())\n'
-        '        return re.sub(r"[\\W_]+", "", name)\n'
-        '    return bool(bare(artist or "")) and bare(artist) in [bare(n) for n in names if n]\n\n\n'
-        'def _is_topic_channel(channel_name, artist_name):\n'), (
         '            "provisional": provisional,\n        }\n',
         '            "provisional": provisional,\n'
-        '            "by_artist": _own_channel(\n'
+        '            "by_artist": khione_songs.own_channel(\n'
         '                [*channel.split(" / "), uploader_field]\n'
         '                + [a.get("name") if isinstance(a, dict) else str(a) for a in entry_artists], base_artist,\n'
-        '            ),\n        }\n')],
+        '            ) and khione_songs.in_title(track_title_original, yt_title_raw) == "same",\n        }\n')],
     "fingerprint.py": [(
         'def verify_fingerprint(\n',
         'def _same_title(a, b):\n'
@@ -60,6 +67,18 @@ FIXES = {
         '    if best.get("acoustid_score", 0.0) >= accept_score_threshold and _same_title(\n'
         '        best.get("acoustid_recording_title"), expected_title,\n    ):\n')],
     "processing.py": [(
+        'import models\n', 'import khione_songs\nimport models\n'), (
+        '            dedupe_plan.download, artist_name, album_title,\n            search_artist_source,\n        )\n',
+        '            dedupe_plan.download, artist_name, album_title,\n            search_artist_source,\n        )\n'
+        '        khione_songs.credit_songs(dedupe_plan.download, album)\n'), (
+        '        base_query = f"{track_artist} {track_title} official audio"\n',
+        '        main_artist = (track.get("by") or [track_artist])[0]\n'
+        '        base_query = f"{main_artist} {track_title} official audio"\n'), (
+        '                    " falling back to per-track search", track_title,\n                )\n            candidates = _search_candidates()\n',
+        '                    " falling back to per-track search", track_title,\n                )\n'
+        '            candidates = khione_songs.from_catalogue(\n'
+        '                track, album, main_artist, banned_url_set,\n'
+        '            ) or _search_candidates()\n'), (
         '                    expected_release_group_id=album_ctx.get("album_mbid"),\n',
         '                    expected_release_group_id=album_ctx.get("album_mbid"),\n'
         '                    expected_title=track_title,\n'), (

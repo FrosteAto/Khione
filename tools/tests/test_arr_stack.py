@@ -96,8 +96,11 @@ class Compose(unittest.TestCase):
         # It fetches what Lidarr sends it and nothing else, and never sees the library.
         self.assertEqual((env["SCHEDULER_ENABLED"], env["SCHEDULER_AUTO_DOWNLOAD"], env["ACOUSTID_ENABLED"]), ("false", "false", "true"))
         mounts = {v["target"]: v for v in youtube["volumes"]}
-        self.assertEqual(set(mounts), {"/config", "/khione/youtube-fixes.py", "/mnt/media/downloads/youtube"})
-        self.assertTrue(mounts["/khione/youtube-fixes.py"]["read_only"])
+        self.assertEqual(set(mounts), {"/config", "/khione/youtube-fixes.py", "/app/khione_songs.py", "/mnt/media/downloads/youtube"})
+        for ours in ("/khione/youtube-fixes.py", "/app/khione_songs.py"):
+            self.assertTrue(mounts[ours]["read_only"])
+            # Docker makes a folder of a file that isn't there.
+            self.assertTrue((COMPOSE.parent / Path(mounts[ours]["source"]).name).is_file())
         self.assertEqual(mounts["/mnt/media/downloads/youtube"]["source"], env["DOWNLOAD_PATH"])
         self.assertFalse(tokens.get("environment") or tokens.get("volumes"))
 
@@ -197,7 +200,8 @@ class Install(unittest.TestCase):
 
     def test_youtube_is_installed(self):
         body = function_body("configure_arr")
-        self.assertIn('"$assets_dir/youtube-fixes.py" /etc/arr/youtube-fixes.py', body)
+        for name in ("youtube-fixes.py", "youtube_songs.py"):
+            self.assertIn(f'"$assets_dir/{name}" /etc/arr/{name}', body)
         self.assertRegex(body, r"for dir in [a-z ]*\byoutube; do")
 
     def test_every_theme_file_is_installed(self):

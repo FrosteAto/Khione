@@ -813,6 +813,7 @@ configure_arr() {
   sudo install -Dm644 "$assets_dir/docker-compose.yml" /etc/arr/docker-compose.yml
   sudo install -m644 "$assets_dir/gluetun-port.sh" /etc/arr/gluetun-port.sh
   sudo install -m644 "$assets_dir/youtube-fixes.py" /etc/arr/youtube-fixes.py
+  sudo install -m644 "$assets_dir/youtube_songs.py" /etc/arr/youtube_songs.py
   # The apps' Mocha colours, which the containers pick up at every start.
   sudo install -d -m755 /etc/arr/theme /etc/arr/theme/init
   sudo install -m644 "$assets_dir"/theme/{servarr.css,bazarr.css,qbittorrent.css,qbittorrent.py,seerr.mjs} /etc/arr/theme/
