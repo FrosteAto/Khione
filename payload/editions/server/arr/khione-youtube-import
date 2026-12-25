@@ -60,15 +60,23 @@ def place(number, title, tracks):
 
 
 def wait_for(command):
+    """Whether Lidarr got through the command in time."""
     deadline = time.monotonic() + IMPORT_TIMEOUT
     while command["status"] not in ("completed", "failed", "aborted", "cancelled", "orphaned"):
         if time.monotonic() > deadline:
-            return
+            return False
         time.sleep(POLL_SECONDS)
         command = lidarr("GET", f"/command/{command['id']}")
+    return True
+
+
+def importing():
+    """Whether Lidarr still has an import to get to: asking again would only queue the same songs twice."""
+    return any(c["name"] == "ManualImport" and c["status"] in ("queued", "started") for c in lidarr("GET", "/command"))
 
 
 def bring_in(entry, quality):
+    """Import one download's songs. False if Lidarr is too busy to get to them now."""
     album = lidarr("GET", f"/album/{entry['albumId']}")
     release = next(r for r in album["releases"] if r["monitored"])
     tracks = lidarr("GET", "/track", albumReleaseId=release["id"])
@@ -83,18 +91,21 @@ def bring_in(entry, quality):
             continue
         files.append({"path": path, "artistId": album["artistId"], "albumId": album["id"], "albumReleaseId": release["id"],
                       "trackIds": [track["id"]], "quality": quality, "indexerFlags": 0, "disableReleaseSwitching": True})
+    name = f"{album['artist']['artistName']} - {album['title']}"
     if files:
-        wait_for(lidarr("POST", "/command", {"name": "ManualImport", "files": files, "importMode": "move",
-                                             "replaceExistingFiles": False}))
+        if not wait_for(lidarr("POST", "/command", {"name": "ManualImport", "files": files, "importMode": "move",
+                                                    "replaceExistingFiles": False})):
+            print(f"{name}: Lidarr is busy and will import its {len(files)} songs when it gets to them.")
+            return False
         there = {t["id"] for t in lidarr("GET", "/track", albumReleaseId=release["id"]) if t.get("trackFileId")}
         stays += [os.path.basename(f["path"]) for f in files if f["trackIds"][0] not in there]
-    name = f"{album['artist']['artistName']} - {album['title']}"
     if stays:
         print(f"{name}: left in Lidarr's queue, because these didn't go in: {', '.join(stays)}")
-        return
+        return True
     # Its files go too: all that's left is what's in the library already.
     lidarr("DELETE", f"/queue/{entry['id']}", removeFromClient="true", blocklist="false", skipRedownload="true")
     print(f"{name}: {len(files)} songs imported; {len(there)} of {len(tracks)} are in the library.")
+    return True
 
 
 def main():
@@ -106,11 +117,12 @@ def main():
         queue = lidarr("GET", "/queue", pageSize=10000)["records"]
         refused = [e for e in queue if e.get("downloadClient") == CLIENT and e.get("albumId")
                    and e.get("trackedDownloadState") == "importFailed"]
-        if not refused:
+        if not refused or importing():
             return 0
         quality = next(q["quality"] for q in lidarr("GET", "/qualitydefinition") if q["quality"]["name"] == QUALITY)
         for entry in refused:
-            bring_in(entry, {"quality": quality, "revision": {"version": 1, "real": 0, "isRepack": False}})
+            if not bring_in(entry, {"quality": quality, "revision": {"version": 1, "real": 0, "isRepack": False}}):
+                break
     except urllib.error.HTTPError as e:
         print(f"Lidarr answered {e.code} to {urllib.parse.urlsplit(e.url).path}", file=sys.stderr)
         return 1

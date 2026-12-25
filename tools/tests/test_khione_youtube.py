@@ -184,6 +184,7 @@ class FakeLidarr:
         self.folder = folder
         self.albums, self.tracks, self.queue, self.calls = {}, {}, [], []
         self.wont_import = set()
+        self.commands, self.busy = [], False
 
     def album(self, number, titles, there=()):
         self.albums[number] = {"id": number, "artistId": 7, "title": f"Album {number}", "artist": {"artistName": "Artist"},
@@ -205,6 +206,11 @@ class FakeLidarr:
             return self.tracks[int(query["albumReleaseId"])]
         if path == "/qualitydefinition":
             return [{"quality": {"id": 4, "name": "MP3-320"}}, {"quality": {"id": 12, "name": "AAC-VBR"}}]
+        if path == "/command" and method == "GET":
+            return self.commands
+        if path == "/command" and self.busy:
+            self.commands.append({"id": 5, "name": body["name"], "status": "queued"})
+            return self.commands[-1]
         if path == "/command":
             for f in body["files"]:
                 [track] = [t for tracks in self.tracks.values() for t in tracks if [t["id"]] == f["trackIds"]]
@@ -213,7 +219,7 @@ class FakeLidarr:
                     os.remove(f["path"])
             return {"id": 5, "status": "queued"}
         if path == "/command/5":
-            return {"id": 5, "status": "completed"}
+            return {"id": 5, "status": "queued" if self.busy else "completed"}
         if path.startswith("/queue/") and method == "DELETE":
             self.queue = [e for e in self.queue if e["id"] != int(path.rsplit("/", 1)[1])]
             return {}
@@ -327,6 +333,25 @@ class Import(unittest.TestCase):
         self.fake.entry(1)
         self.assertIn("didn't go in: 1-1.m4a", self.run_it())
         self.assertEqual(len(self.fake.queue), 1)
+
+    def test_a_busy_lidarr_is_asked_once(self):
+        for number in (1, 2):
+            self.fake.album(number, ["A"])
+            self.fetched(number, 1, "A")
+            self.fake.entry(number)
+        self.fake.busy = True
+        with mock.patch.object(importer, "IMPORT_TIMEOUT", 0):
+            self.assertIn("Artist - Album 1: Lidarr is busy and will import its 1 songs", self.run_it())
+            self.assertEqual(self.run_it(), "")
+        self.assertEqual(([c[0] for c in self.fake.calls], len(self.fake.queue)), (["POST"], 2))
+
+    def test_finished_imports_dont_hold_it_up(self):
+        self.fake.album(1, ["A"])
+        self.fetched(1, 1, "A")
+        self.fake.entry(1)
+        self.fake.commands = [{"id": 4, "name": "ManualImport", "status": "completed"}, {"id": 3, "name": "RescanFolders", "status": "queued"}]
+        self.run_it()
+        self.assertEqual([c[0] for c in self.fake.calls], ["POST", "DELETE"])
 
     def test_the_latest_try_wins(self):
         self.fake.album(1, ["A"])
