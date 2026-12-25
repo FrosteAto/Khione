@@ -21,6 +21,8 @@ changes nothing and stops, because without these the wrong songs get in:
 7. It missed songs that are there: every song on a compilation was looked for as "Various Artists",
    and an artist or a title written in another alphabet wasn't recognised. youtube_songs.py finds
    out who each song is by and looks in YouTube Music's own catalogue first.
+8. Lidarr takes accents off what it searches for unless a site asks it not to, and to it ド is an
+   accented ト. So albums by Bassekou Kouyaté, say, were never recognised as the ones it wanted.
 """
 import os
 import sys
@@ -29,6 +31,8 @@ APP = "/app"
 FIXES = {
     "download_client.py": [(
         '_HISTORY_LIMIT = 200\n', '_HISTORY_LIMIT = 1_000_000\n'), (
+        '<search available="yes" ', '<search available="yes" searchEngine="raw" '), (
+        '<audio-search available="yes"\'\n', '<audio-search available="yes" searchEngine="raw"\'\n'), (
         '    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()\n',
         '    import unicodedata\n'
         '    text = unicodedata.normalize("NFKC", text or "").casefold()\n'

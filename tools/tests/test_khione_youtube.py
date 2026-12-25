@@ -19,6 +19,7 @@ import tempfile
 import threading
 import unittest
 import urllib.parse
+import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -53,6 +54,16 @@ _HISTORY_LIMIT = 200
 
 def _norm(text):
     return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
+
+
+def caps():
+    return (
+        '    <search available="yes" supportedParams="q"/>\\n'
+        '    <music-search available="yes"'
+        ' supportedParams="q,artist,album,year"/>\\n'
+        '    <audio-search available="yes"'
+        ' supportedParams="q,artist,album,year"/>\\n'
+    )
 
 
 def prune(jobs):
@@ -191,6 +202,12 @@ class Fixes(unittest.TestCase):
         self.assertTrue(norm("おくりもの"))
         self.assertEqual(norm("ＡＢＣ"), "abc")
         self.assertEqual(norm("!!!"), "!!!")
+
+    def test_lidarr_asks_for_names_as_they_are(self):
+        searches = ET.fromstring(f"<searching>{patched('download_client.py')['caps']()}</searching>")
+        self.assertEqual([(s.tag, s.get("searchEngine"), s.get("supportedParams")) for s in searches],
+                         [("search", "raw", "q"), ("music-search", None, "q,artist,album,year"),
+                          ("audio-search", "raw", "q,artist,album,year")])
 
     def test_a_long_queue_doesnt_push_finished_albums_out(self):
         jobs = ["completed"] * 5 + ["queued"] * 1700
