@@ -16,6 +16,8 @@ changes nothing and stops, because without these the wrong songs get in:
    kept whoever uploaded it, karaoke versions included. A channel that only has the artist's name
    in its own, as a fan's often does, isn't the artist's.
 5. The same goes for every song while AcoustID can't be reached.
+6. It kept 200 albums at most, waiting ones included. With more than that in its queue it dropped
+   each finished one before Lidarr had imported it. Lidarr clears them itself once it's done.
 """
 import os
 import sys
@@ -23,6 +25,7 @@ import sys
 APP = "/app"
 FIXES = {
     "download_client.py": [(
+        '_HISTORY_LIMIT = 200\n', '_HISTORY_LIMIT = 1_000_000\n'), (
         '    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()\n',
         '    import unicodedata\n'
         '    text = unicodedata.normalize("NFKC", text or "").casefold()\n'

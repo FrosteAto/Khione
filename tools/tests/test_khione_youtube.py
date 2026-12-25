@@ -46,9 +46,18 @@ importer = load("khione-youtube-import")
 APP = {
     "download_client.py": '''import re
 
+_HISTORY_LIMIT = 200
+
 
 def _norm(text):
     return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
+
+
+def prune(jobs):
+    finished = [j for j in jobs if j == "completed"]
+    while len(jobs) > _HISTORY_LIMIT and finished:
+        jobs.remove(finished.pop(0))
+    return jobs
 ''',
     "downloader.py": '''import re
 
@@ -120,6 +129,10 @@ class Fixes(unittest.TestCase):
         self.assertTrue(norm("おくりもの"))
         self.assertEqual(norm("ＡＢＣ"), "abc")
         self.assertEqual(norm("!!!"), "!!!")
+
+    def test_a_long_queue_doesnt_push_finished_albums_out(self):
+        jobs = ["completed"] * 5 + ["queued"] * 1700
+        self.assertEqual(patched("download_client.py")["prune"](list(jobs)), jobs)
 
     def test_youtubes_own_player_choice_first(self):
         self.assertEqual(patched("downloader.py")["order"](), [None, "android", "web"])
