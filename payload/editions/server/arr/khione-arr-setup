@@ -949,8 +949,8 @@ def set_up_youtube(roots, downloads, notes):
         return
     say("When none of your sites have an album, Lidarr can take it from YouTube instead. The sound is")
     say("about as good as a 160 kbps MP3, and Lidarr replaces it when a site has better. It uses your")
-    say("home connection, not the VPN, because YouTube turns VPNs away. YouTube's terms don't allow")
-    say("downloading, so it's off unless you want it.")
+    say("home connection, not the VPN, because YouTube often refuses VPN addresses. YouTube's terms")
+    say("don't allow downloading, so it's off unless you want it.")
     if not ask_yes("Use YouTube as a last resort?", was_on):
         if was_on:
             switch_youtube_off(lidarr)

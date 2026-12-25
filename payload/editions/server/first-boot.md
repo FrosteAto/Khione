@@ -36,7 +36,7 @@ Each service has a dot, checked every minute:
 
 Home Assistant runs as a container. The very first start downloads its image, so give it a few minutes after boot, then open `http://<server-ip>:8123` and create your account (one time — it survives reinstalls if you keep `/var/lib/hass`).
 
-- Zigbee: plug in the coordinator dongle, run `sudo systemctl restart home-assistant` so it picks up `/dev/zigbee` (a udev rule creates this automatically, no manual device line needed), then enable the ZHA integration.
+- Zigbee: plug in the coordinator dongle, run `sudo systemctl restart home-assistant` so it picks up `/dev/zigbee` (a udev rule creates this automatically for the SONOFF ZBDongle-E and ZBDongle-P; for another dongle, add its line to `/etc/udev/rules.d/99-hass-zigbee.rules` first, as the notes in that file show), then enable the ZHA integration.
 - To update HA: `sudo docker pull ghcr.io/home-assistant/home-assistant:stable && sudo systemctl restart home-assistant`
 
 ## Home Assistant dashboard
@@ -114,7 +114,7 @@ Away from home, connect the VPN first. Jellyfin is LAN + VPN only, at `http://10
 
 ## Downloads (Sonarr, Radarr, Lidarr)
 
-Sonarr (shows), Radarr (films) and Lidarr (music) look out for what you add, Prowlarr searches torrent sites for it, and qBittorrent downloads it. Finished downloads are renamed and moved into your Jellyfin library folders, and Bazarr adds English subtitles. Seerr lets anyone with a Jellyfin account ask for a show or film.
+Sonarr (shows), Radarr (films) and Lidarr (music) look out for what you add, Prowlarr searches torrent sites for it, and qBittorrent downloads it. Finished downloads are renamed and moved into your Jellyfin library folders, and Bazarr adds English subtitles. If your system drive is an SSD with 150 GB free and your media is on a hard drive, unfinished downloads stay on the SSD, which is much faster. Seerr lets anyone with a Jellyfin account ask for a show or film.
 
 qBittorrent and Prowlarr reach the internet only through ProtonVPN. If the VPN drops, they stop until it's back, and your home address never shows. The Home dashboard shows the apps and the VPN: the VPN tile is green only when the tunnel is up and hides your address.
 
@@ -145,9 +145,9 @@ Off unless you say yes in Set Up Downloads, and only for "any quality" music, si
 
 - **When it's used:** Lidarr takes the YouTube version of an album only if a search finds nothing on your sites. Any copy from a site replaces it later.
 - **Which songs it keeps:** each one is recognised by its sound (AcoustID), so covers and remakes are turned away. A song AcoustID doesn't know is kept only from the artist's own channel.
-- **Albums YouTube has only part of:** Lidarr refuses these, so Khione adds the songs that were found within 10 minutes. The album still shows as missing the rest.
+- **Albums YouTube has only part of:** Lidarr refuses these, so Khione adds the songs that were found. It checks every 10 minutes, and waits its turn if Lidarr has a lot to import. The album still shows as missing the rest.
 - **Speed:** one song at a time, a few minutes an album, so that YouTube doesn't block you. Wanted → Search All can line up days of work.
-- **Your connection:** it uses your home address, not the VPN, because YouTube turns VPNs away. YouTube's terms don't allow downloading, so whether to use it is up to you.
+- **Your connection:** it uses your home connection, not the VPN, because YouTube often refuses VPN addresses. You only download, so no strangers see your address as they would with a torrent. YouTube's terms don't allow downloading, so whether to use it is up to you.
 
 To pick a YouTube version yourself, open an album in Lidarr and use Interactive Search. To switch it all off, run Set Up Downloads again and say no.
 

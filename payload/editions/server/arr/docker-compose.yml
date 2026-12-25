@@ -30,7 +30,7 @@
 #
 # The youtube service is optional: Set Up Downloads switches it on by putting its
 # profile in .env (COMPOSE_PROFILES). It's outside the kill switch on purpose, since
-# YouTube turns VPN addresses away: it uses your home connection, and never torrents.
+# YouTube often refuses VPN addresses: it uses your home connection, and never torrents.
 #
 # Docker publishes ports past ufw, so khione-docker-user-lockdown keeps
 # every web port here to the LAN and the WireGuard VPN.
