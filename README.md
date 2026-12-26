@@ -45,7 +45,7 @@ Krita, Blender, Kdenlive, OBS Studio, Audacity, and Darktable cover illustration
 
 **Music Production**
 
-Bitwig Studio is installed and ready. Windows-only plugins go in through a small window: drop an installer on it, and the plugin turns up in Bitwig. Hatsune Miku V4X & Piapro Studio have an installer of their own, and a setup script covers FL Studio - sidestepping some of the most painful things to get working on Linux.
+Bitwig Studio is installed and ready. Windows-only plugins go in through a small window: drop an installer on it, and the plugin turns up in Bitwig. Hatsune Miku V4X & Piapro Studio have an installer of their own - sidestepping some of the most painful things to get working on Linux.
 
 **Desktop Polish**
 
@@ -334,8 +334,7 @@ ULW still has a colour coded theme made to look as close to the KDE - based flav
 
 <h2 align="center">Roadmap</h2>
 
-1. FL Studio in its own bottle, like the Windows plugins, with an installer of its own
-2. Move the VPN address off DuckDNS and onto my own domain (e.g. with deSEC)
+1. Move the VPN address off DuckDNS and onto my own domain (e.g. with deSEC)
 
 ---
 
@@ -458,40 +457,7 @@ Open **Install Miku for Bitwig** from KRunner and choose the zip you got from So
 
 > **Note:** Start her part at bar 2 or later. Piapro Studio needs a short run-up, so notes in the first two beats are silent.
 
-## FL Studio + Hatsune Miku
-
-For FL Studio there's a separate script, `fl-miku-setup`. It creates a dedicated Wine prefix pre-configured for FL Studio and the Crypton Piapro Studio voicebank suite, including Japanese locale and font setup so the installers actually render correctly.
-
-**Supported:**
-- FL Studio 25
-- Piapro Studio VST
-- Hatsune Miku V4X voicebank
-- Hatsune Miku V4 English voicebank
-
-> **Note:** Hatsune Miku V6 / Vocaloid 6 is currently broken on Linux under Wine and, whilst optionally included, will not properly work.
-
-## Setup
-
-Download your installers and put them in the right place:
-
-- The script will download FL Studio automatically.
-- Place your SonicWire Miku V4X zip anywhere inside `~/Installers/Audio/MikuV4X/`.
-
-Then search for `FL Miku Setup` in KRunner, or run it from a terminal:
-
-```bash
-fl-miku-setup
-```
-
-It will walk you through everything interactively. You can re-run it at any time to install individual components, regenerate launchers, or activate voicebank licences.
-
-## After setup
-
-The following entries will appear in KRunner:
-
-- `FL Studio` — launch the DAW
-- `FL Miku Wine Config` — open winecfg for the fl-miku prefix
-- `Kill FL Miku Wine` — stop the Wine server
+Miku V6 and VOCALOID6 aren't included, because they don't work under Wine.
 
 ---
 

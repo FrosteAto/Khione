@@ -1920,16 +1920,10 @@ install_yabridge() {
 install_audio_base() {
   local arch_user="$1"
   local repo_root="$2"
-  local setup_script_source="$repo_root/editions/desktop/fl-miku-setup.sh"
   local audio_dir="$repo_root/editions/desktop/audio"
   local f
 
   echo "Setting up audio production environment..."
-
-  if [[ ! -f "$setup_script_source" ]]; then
-    echo "Missing fl-miku-setup.sh: $setup_script_source"
-    exit 1
-  fi
 
   # Add the user to the realtime group so PipeWire/audio processes can request
   # real-time scheduling priority (created by the realtime-privileges package).
@@ -1953,37 +1947,8 @@ install_audio_base() {
     | sudo install -Dm644 /dev/stdin /etc/pacman.d/hooks/khione-yabridge-sync.hook
   install_yabridge "$arch_user" "$audio_dir/yabridge"
 
-  local user_home="/home/$arch_user"
-  local user_bin="$user_home/.local/bin"
-  local app_dir="$user_home/.local/share/applications"
-  local prefix_root="$user_home/.local/share/wineprefixes"
-  local setup_script="$user_bin/fl-miku-setup"
-
-  sudo -u "$arch_user" mkdir -p \
-    "$user_bin" \
-    "$app_dir" \
-    "$prefix_root" \
-    "$user_home/Installers/Audio/MikuV4X"
-
-  sudo -u "$arch_user" cp "$setup_script_source" "$setup_script"
-  sudo -u "$arch_user" chmod +x "$setup_script"
-
-  # Desktop entry so the setup wizard appears in KRunner immediately after install.
-  sudo -u "$arch_user" tee "$app_dir/fl-miku-setup.desktop" >/dev/null <<EOF
-[Desktop Entry]
-Name=Set Up FL Studio + Miku
-Comment=Initialise the fl-miku Wine prefix and install FL Studio
-Exec=$setup_script
-Icon=audio-x-generic
-Terminal=true
-Type=Application
-Categories=Audio;
-Keywords=fl;studio;miku;wine;setup;
-EOF
-
   echo "Audio production environment ready."
   echo "Windows plugins for Bitwig: open 'Windows Plugins' from KRunner."
-  echo "FL Studio: run 'Set Up FL Studio + Miku' from KRunner."
 }
 
 install_wallpaper_autostart() {

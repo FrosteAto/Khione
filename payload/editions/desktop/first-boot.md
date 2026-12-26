@@ -22,7 +22,7 @@ To open this page again later, press `Alt + Space` to open KRunner and type **Kh
 
 Bitwig finds the plugin by itself, even while it's open.
 
-For **Hatsune Miku V4X** and Piapro Studio, open **Install Miku for Bitwig** instead and choose the zip you got from SonicWire. For **FL Studio**, open **Set Up FL Studio + Miku**.
+For **Hatsune Miku V4X** and Piapro Studio, open **Install Miku for Bitwig** instead and choose the zip you got from SonicWire.
 
 The full guide is at `/usr/local/share/doc/khione/music-production.md`.
 
