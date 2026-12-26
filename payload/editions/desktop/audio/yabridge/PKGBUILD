@@ -1,0 +1,55 @@
+# yabridge, built from a fixed commit after 5.1.1. Based on Arch's recipe.
+#
+# yabridge 5.1.1 (Arch's yabridge 5.1.1-10) hangs in Bitwig when a VST3 plugin
+# changes a setting while Bitwig is saving it (yabridge issue 504). It is fixed
+# in yabridge's own code since November 2026, but not in a release yet.
+#
+# The version sorts above 5.1.1 and below 5.2.0, so the next official release
+# replaces this package by itself with a normal update.
+pkgname=yabridge
+_commit=7529c2d67330f7507649e903ce90782b58153a95
+_vst3sdk_commit=3ff02a8fb91f8e14f61c4e26130841b51d601575  # v3.7.7_build_19-patched
+pkgver=5.1.1.r72.g7529c2d
+pkgrel=1
+pkgdesc="A modern and transparent way to use Windows VST2, VST3 and CLAP plugins on Linux"
+arch=(x86_64)
+url="https://github.com/robbert-vdh/yabridge"
+license=(GPL-3.0-or-later)
+groups=(pro-audio)
+depends=(dbus glibc libgcc libstdc++ libxcb sh wine)
+makedepends=(cmake git meson)
+optdepends=(
+  'libnotify: for notification integration'
+  'yabridgectl: for setting up and managing plugins'
+)
+options=(!lto !debug)  # Wine's linker can't do link-time optimisation
+source=("git+$url.git#commit=$_commit")
+sha256sums=(SKIP)  # git checks the commit id
+
+# The libraries yabridge is built from. Each is pinned to a commit in
+# subprojects/*.wrap; the VST3 SDK only to a tag, so it's pinned here.
+_libraries=asio,bitsery,clap,function2,ghc_filesystem,tomlplusplus
+
+prepare() {
+  cd "$pkgname"
+  sed -i "s/^revision = .*/revision = $_vst3sdk_commit/" subprojects/vst3.wrap
+  meson subprojects download
+}
+
+build() {
+  arch-meson "$pkgname" build \
+    --cross-file="$pkgname/cross-wine.conf" \
+    --force-fallback-for="$_libraries" \
+    -D bitbridge=false \
+    -D build.cpp_std=c++20 \
+    -D b_lto=false \
+    -D b_pie=false \
+    -D build.cpp_link_args="$LDFLAGS" \
+    -D cpp_link_args="$LDFLAGS -mwindows"
+  ninja -C build
+}
+
+package() {
+  install -Dm755 -t "$pkgdir/usr/bin" build/yabridge-host.exe{,.so}
+  install -Dm755 -t "$pkgdir/usr/lib" build/libyabridge-{,chainloader-}{clap,vst2,vst3}.so
+}

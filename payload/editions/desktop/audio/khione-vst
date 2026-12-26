@@ -1,0 +1,200 @@
+#!/bin/bash
+# khione-vst: Windows plugins for Bitwig, one Bottles bottle per plugin maker.
+# The Windows Plugins window (khione-plugins) runs this for everything it does.
+# Guide: /usr/local/share/doc/khione/music-production.md
+set -euo pipefail
+# shellcheck source=vst-lib.sh
+source "${KHIONE_VST_LIB:-/usr/local/lib/khione/vst-lib.sh}"
+
+die() { echo "khione-vst: $*" >&2; exit 1; }
+
+usage() {
+  cat <<'USAGE'
+khione-vst: Windows plugins for Bitwig, one bottle per plugin maker.
+
+  khione-vst install <maker> <file>...   add a plugin: an installer (.exe, .msi), a zip,
+                                         or the plugin itself (.vst3, .clap, .dll)
+  khione-vst list                        show the makers and their plugins
+  khione-vst sync                        connect every bottle's plugins to Bitwig again
+  khione-vst remove <maker>              delete a maker's bottle and its plugins
+
+The same with a window: open "Windows Plugins" from KRunner.
+USAGE
+}
+
+# Files meant for 32-bit Windows or for Macs, by name. "x86_64" is 64-bit.
+OTHER_SYSTEMS='(^|[^a-z0-9])(x86|win32|32[-_ ]?bits?|i[36]86|macos|osx|mac|__macosx)([^a-z0-9_]|$)'
+
+# Of the paths on stdin, drop the ones for other systems, unless that's all there is.
+for_this_system() {
+  local all kept
+  all="$(cat)"
+  kept="$(grep -ivE "$OTHER_SYSTEMS" <<<"$all" || true)"
+  printf '%s\n' "${kept:-$all}"
+}
+
+is_windows_plugin() {
+  if [[ -d "$1" ]]; then
+    [[ -d "$1/Contents/x86_64-win" ]]
+  else
+    [[ "$(head -c 2 "$1" | tr -d '\0')" == MZ ]]
+  fi
+}
+
+# Copy a bare plugin to where its kind belongs in the bottle.
+copy_plugin() {
+  local file="$1" folder dest base
+  base="$(basename "$file")"
+  is_windows_plugin "$file" || die "$base isn't a 64-bit Windows plugin."
+  case "${file,,}" in
+    *.vst3) folder="Program Files/Common Files/VST3" ;;
+    *.clap) folder="Program Files/Common Files/CLAP" ;;
+    *) folder="Program Files/Steinberg/VstPlugins" ;;
+  esac
+  dest="$(find "$WINEPREFIX/drive_c" -maxdepth 4 -type d -ipath "$WINEPREFIX/drive_c/$folder" -print -quit)"
+  dest="${dest:-$WINEPREFIX/drive_c/$folder}"
+  say "Copying $base into the bottle"
+  mkdir -p "$dest"
+  rm -rf -- "${dest:?}/$base"
+  cp -r -- "$file" "$dest/"
+}
+
+# An unpacked download: run its installer, or copy the plugins in it.
+install_folder() {
+  local dir="$1" label="$2" found file
+  local -a files=()
+
+  found="$(cd "$dir" && find . \( -iname '*.vst3' -o -iname '__MACOSX' \) -prune -o \
+    -type f \( -iname '*.exe' -o -iname '*.msi' \) -print | sort)"
+  if [[ -n "$found" ]]; then
+    mapfile -t files < <(for_this_system <<<"$found")
+    if ((${#files[@]} > 1)); then
+      echo "$label has more than one installer in it:" >&2
+      printf '  %s\n' "${files[@]#./}" >&2
+      die "unpack $label, then add the installer you want."
+    fi
+    run_installer "$dir/${files[0]#./}"
+    return 0
+  fi
+
+  # Newer kinds of plugin first: the same plugin twice only clutters Bitwig's list.
+  for file in vst3 clap dll; do
+    found="$(cd "$dir" && find . -iname '__MACOSX' -prune -o -iname "*.$file" -prune -print | sort)"
+    [[ -n "$found" ]] || continue
+    files=()
+    while IFS= read -r found; do
+      if is_windows_plugin "$dir/$found"; then files+=("$dir/${found#./}"); fi
+    done < <(for_this_system <<<"$found")
+    if ((${#files[@]} > 0)); then
+      for found in "${files[@]}"; do copy_plugin "$found"; done
+      return 0
+    fi
+  done
+  die "there's no Windows installer or plugin in $label."
+}
+
+unpacked=""
+clean_up() { if [[ -n "$unpacked" ]]; then rm -rf -- "$unpacked"; fi; }
+trap clean_up EXIT
+
+install_archive() {
+  local cache="${XDG_CACHE_HOME:-$HOME/.cache}/khione"
+  clean_up
+  mkdir -p "$cache"
+  unpacked="$(mktemp -d "$cache/plugin.XXXXXX")"
+  say "Unpacking $(basename "$1")"
+  7z x -y -bso0 -bsp0 "-o$unpacked" -- "$1" || die "couldn't unpack $(basename "$1")."
+  install_folder "$unpacked" "$(basename "$1")"
+}
+
+install_file() {
+  case "${1,,}" in
+    *.vst3 | *.clap | *.dll) copy_plugin "$1" ;;
+    *.exe | *.msi) run_installer "$1" ;;
+    *.zip | *.7z | *.rar) install_archive "$1" ;;
+    *)
+      [[ -d "$1" ]] || die "$(basename "$1") isn't an installer, a zip or a plugin."
+      install_folder "$1" "$(basename "$1")"
+      ;;
+  esac
+}
+
+cmd_install() {
+  local name before added file
+  [[ $# -ge 2 ]] || { usage >&2; exit 2; }
+  name="$(bottle_name "$1")" || die "\"$1\" can't be used as a name. Use letters or numbers."
+  shift
+  for file in "$@"; do [[ -e "$file" ]] || die "no such file: $file"; done
+
+  prepare_bottle "$name" || die "the bottle $name isn't ready."
+  use_bottle_wine "$name" || die "the bottle $name isn't ready."
+  before="$(bridged_plugins)"
+
+  allow_stop_waiting
+  for file in "$@"; do install_file "$(realpath -- "$file")"; done
+  # Some installers hand over to a second one and close.
+  wineserver -w &
+  wait_for $!
+  trap - INT  # but not USR1: the window's button can still be on its way
+
+  say "Connecting your plugins to Bitwig"
+  connect_plugins
+  added="$(LC_ALL=C comm -13 <(printf '%s\n' "$before") <(bridged_plugins) | cut -f 2 | sort -u | paste -sd, | sed 's/,/, /g')"
+  if [[ -n "$added" ]]; then
+    say "Added: $added"
+  else
+    say "Finished, with no new plugins. That's normal for an update or a sound library. If you expected a plugin, its installer may have used another folder, or be 32-bit only"
+  fi
+}
+
+cmd_sync() {
+  say "Connecting your plugins to Bitwig"
+  connect_plugins
+  say "Connected: $(bridged_plugins | cut -f 1,2 | sort -u | wc -l) plugins"
+}
+
+# With --plain: bottle, plugin, format, with tabs between; a bottle with no
+# plugins has a line of its own with the last two empty.
+cmd_list() {
+  local name plugins all
+  all="$(bridged_plugins)"
+  while IFS= read -r name; do
+    plugins="$(awk -F '\t' -v b="$name" '$1 == b' <<<"$all")"
+    if [[ "${1:-}" == --plain ]]; then
+      printf '%s\n' "${plugins:-$name$'\t\t'}"
+    else
+      echo "${name#vst-}"
+      if [[ -n "$plugins" ]]; then
+        awk -F '\t' '{ printf "  %s (%s)\n", $2, $3 }' <<<"$plugins"
+      else
+        echo "  no plugins connected"
+      fi
+    fi
+  done < <(vst_bottles)
+}
+
+cmd_remove() {
+  local name answer
+  [[ $# -ge 1 ]] || { usage >&2; exit 2; }
+  name="$(bottle_name "$1")" && bottle_exists "$name" || die "there's no maker called \"$1\"."
+  if [[ "${2:-}" != --yes ]]; then
+    read -r -p "Delete $BOTTLES_DIR/$name and everything in it? [y/N] " answer
+    [[ "$answer" == [Yy]* ]] || die "nothing was deleted."
+  fi
+  say "Removing ${name#vst-}"
+  if (use_bottle_wine "$name") 2>/dev/null; then
+    (use_bottle_wine "$name" && wineserver -k) || true
+  fi
+  rm -rf -- "${BOTTLES_DIR:?}/${name:?}"
+  connect_plugins
+  say "Removed ${name#vst-}"
+}
+
+case "${1:-help}" in
+  install) shift; cmd_install "$@" ;;
+  sync) cmd_sync ;;
+  list) cmd_list "${2:-}" ;;
+  remove) shift; cmd_remove "$@" ;;
+  help | -h | --help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

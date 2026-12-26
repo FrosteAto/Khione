@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install Miku for Bitwig
+Comment=Install Piapro Studio and the Hatsune Miku V4X voices for Bitwig Studio
+Exec=/usr/local/bin/khione-plugins --miku
+Icon=audio-x-generic
+Categories=AudioVideo;Audio;
+Keywords=miku;hatsune;piapro;vocaloid;crypton;vst;plugin;

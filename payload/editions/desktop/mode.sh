@@ -16,6 +16,8 @@ OFFICIAL_PACKAGES=(
   noto-fonts noto-fonts-cjk noto-fonts-emoji ttf-dejavu ttf-jetbrains-mono
   sof-firmware
   wine wine-mono wine-gecko winetricks 7zip
+  yabridgectl pyside6 # Windows plugins for Bitwig, and the window that manages them
+  pipewire-jack       # JACK through PipeWire, for Bitwig and other audio apps
   realtime-privileges
   lib32-pipewire lib32-libpulse lib32-alsa-lib lib32-alsa-plugins
   gimp inkscape carla ark qbittorrent prismlauncher protontricks kamoso
@@ -31,6 +33,7 @@ AUR_PACKAGES=(
   gamescope unityhub proton-vpn-gtk-app
   jellyfin-desktop    # films and shows from the Khione Server's Jellyfin
   kwin-effects-forceblur kwin-effect-rounded-corners-git kwin-scripts-krohnkite-git
+  bitwig-studio
   lsp-plugins hayase-desktop-bin input-wacom-dkms-git
   konsave millennium
   # tone3000-plugin disabled: slow install

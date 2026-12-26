@@ -6,6 +6,7 @@ To open this page again later, press `Alt + Space` to open KRunner and type **Kh
 
 ## Updates & Notices
 
+- Bitwig Studio is now installed by default, and Windows VST plugins have their own window: open **Windows Plugins** from KRunner. See "Music Workflow" below
 - Replaced Spotify with Feishin (music) and Plex with Jellyfin Desktop (films and shows), both streaming from your Khione Server. See "Connect to your Khione Server" below
 - Discord (BetterDiscord) now auto-applies the Catppuccin Mocha theme by default, and reapplies itself after Discord's own updates — no manual setup needed
 - Discord now restarts itself automatically the first time a theme applies, so it shows up without you needing to reopen it
@@ -14,9 +15,15 @@ To open this page again later, press `Alt + Space` to open KRunner and type **Kh
 
 ## Music Workflow
 
-You can now easily produce music on Khione! Simply download the relevant windows installlers, place them in the correct folder, and watch as it automatically creates a new wine prefix with perfect compatibility for `FL Studio`, `Piapro Studio` and `Hatsune Miku V4X`!
+**Bitwig Studio** is installed and ready to make music. To add a Windows VST plugin to it:
 
-Messing around has never been easier.
+1. Press `Alt + Space`, type **Windows Plugins** and open it.
+2. Drop the plugin's Windows installer on the window, and go through the installer that opens.
+3. In Bitwig, open **Settings → Locations** and press **Rescan**.
+
+For **Hatsune Miku V4X** and Piapro Studio, open **Install Miku for Bitwig** instead and choose the zip you got from SonicWire. For **FL Studio**, open **Set Up FL Studio + Miku**.
+
+The full guide is at `/usr/local/share/doc/khione/music-production.md`.
 
 ## Quick start
 

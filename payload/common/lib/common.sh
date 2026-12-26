@@ -96,6 +96,11 @@ gpu_driver_packages() {
 install_official_packages() {
   local -n pkgs="$1"
   echo "Installing official packages..."
+  # The two JACKs can't be installed together, and --noconfirm answers "no" to
+  # swapping them, which would stop everything.
+  if [[ " ${pkgs[*]} " == *" pipewire-jack "* ]] && pacman -Qq jack2 &>/dev/null; then
+    sudo pacman -Rdd --noconfirm jack2
+  fi
   sudo pacman -S --needed --noconfirm "${pkgs[@]}"
 }
 
@@ -1884,10 +1889,40 @@ apply_theme_via_switcher_required() {
   fi
 }
 
+# yabridge connects Windows plugins to Bitwig. Its last release hangs with it, so
+# this builds a newer one, until an official release is newer still.
+install_yabridge() {
+  local arch_user="$1"
+  local recipe="$2/PKGBUILD"
+  local version official build_dir pkg_file=""
+
+  version="$(sed -n 's/^pkgver=//p' "$recipe")-$(sed -n 's/^pkgrel=//p' "$recipe")"
+  official="$(LC_ALL=C pacman -Si yabridge 2>/dev/null | awk '/^Version/ { print $3; exit }' || true)"
+  if [[ -n "$official" && "$(vercmp "$official" "$version")" -gt 0 ]]; then
+    sudo pacman -S --needed --noconfirm yabridge
+    return 0
+  fi
+
+  echo "Building yabridge $version (about 5 minutes)..."
+  build_dir="$(sudo -u "$arch_user" mktemp -d)"
+  sudo -u "$arch_user" tee "$build_dir/PKGBUILD" <"$recipe" >/dev/null
+  if (cd "$build_dir" && sudo -u "$arch_user" env HOME="/home/$arch_user" \
+        PATH="/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/sbin" makepkg -sr --noconfirm); then
+    pkg_file="$(find "$build_dir" -maxdepth 1 -name 'yabridge-*.pkg.tar.*' ! -name '*.sig' | head -n 1)"
+  fi
+  if [[ -z "$pkg_file" ]] || ! sudo pacman -U --noconfirm "$pkg_file"; then
+    echo "WARNING: yabridge couldn't be built. Installing the last release, which can hang in Bitwig."
+    sudo pacman -S --needed --noconfirm yabridge || true
+  fi
+  sudo rm -rf -- "$build_dir"
+}
+
 install_audio_base() {
   local arch_user="$1"
   local repo_root="$2"
   local setup_script_source="$repo_root/editions/desktop/fl-miku-setup.sh"
+  local audio_dir="$repo_root/editions/desktop/audio"
+  local f
 
   echo "Setting up audio production environment..."
 
@@ -1904,6 +1939,19 @@ install_audio_base() {
   else
     echo "Warning: realtime group not found. Ensure realtime-privileges is installed."
   fi
+
+  # Owned by root on purpose: Windows plugins run as the user, and mustn't be able
+  # to rewrite what starts them.
+  sudo install -Dm644 "$audio_dir/vst-lib.sh" /usr/local/lib/khione/vst-lib.sh
+  for f in khione-vst khione-vst-miku khione-vst-wineloader khione-plugins bitwig-studio; do
+    sudo install -Dm755 "$audio_dir/$f" "/usr/local/bin/$f"
+  done
+  sudo install -Dm644 "$audio_dir/music-production.md" /usr/local/share/doc/khione/music-production.md
+  sudo install -Dm644 -t /usr/share/applications \
+    "$audio_dir/khione-plugins.desktop" "$audio_dir/khione-plugins-miku.desktop"
+  sed "s/@@ARCH_USER@@/$arch_user/g" "$audio_dir/yabridge-sync.hook" \
+    | sudo install -Dm644 /dev/stdin /etc/pacman.d/hooks/khione-yabridge-sync.hook
+  install_yabridge "$arch_user" "$audio_dir/yabridge"
 
   local user_home="/home/$arch_user"
   local user_bin="$user_home/.local/bin"
@@ -1934,7 +1982,8 @@ Keywords=fl;studio;miku;wine;setup;
 EOF
 
   echo "Audio production environment ready."
-  echo "Run 'Set Up FL Studio + Miku' from KRunner after first login to complete setup."
+  echo "Windows plugins for Bitwig: open 'Windows Plugins' from KRunner."
+  echo "FL Studio: run 'Set Up FL Studio + Miku' from KRunner."
 }
 
 install_wallpaper_autostart() {

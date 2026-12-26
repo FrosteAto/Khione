@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Windows Plugins
+GenericName=VST Plugin Manager
+Comment=Add and remove Windows VST plugins for Bitwig Studio
+Exec=/usr/local/bin/khione-plugins
+Icon=audio-x-generic
+Categories=AudioVideo;Audio;
+Keywords=vst;vst3;clap;plugin;bitwig;yabridge;bottles;wine;install;

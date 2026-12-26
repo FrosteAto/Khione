@@ -1,0 +1,150 @@
+#!/bin/bash
+# khione-vst-miku: put Piapro Studio and the Hatsune Miku V4X voices into the
+# bottle vst-crypton, for Bitwig. Same rules as khione-vst, plus the fonts and
+# the Japanese settings that Crypton's installers need to be readable.
+#
+#   khione-vst-miku <file>    the "Hatsune Miku V4X Bundle" zip as SonicWire
+#                             gives it to you, or the folder it unpacked to
+#
+# Safe to run again: it skips whatever is already there. The window does the
+# same: open "Install Miku for Bitwig" from KRunner.
+#
+# Miku V6 and VOCALOID6 aren't offered: they don't work under Wine.
+set -euo pipefail
+# shellcheck source=vst-lib.sh
+source "${KHIONE_VST_LIB:-/usr/local/lib/khione/vst-lib.sh}"
+
+BOTTLE=vst-crypton
+SYSTEM_FONTS="${KHIONE_SYSTEM_FONTS:-/usr/share/fonts}"
+
+die() { echo "khione-vst-miku: $*" >&2; exit 1; }
+
+# Is there a file with this name anywhere in this part of the bottle?
+in_bottle() {
+  [[ -d "$WINEPREFIX/drive_c/$1" ]] &&
+    [[ -n "$(find "$WINEPREFIX/drive_c/$1" -iname "$2" -print -quit)" ]]
+}
+has_mutant() { in_bottle "Program Files" "Mutant VSTi.dll"; }
+has_piapro() { in_bottle "Program Files" "Piapro Studio VSTi.dll"; }
+has_v4x() { in_bottle "Program Files (x86)/Common Files" "MIKU_V4X_*.ddb"; }
+has_english() { in_bottle "Program Files (x86)/Common Files" "MIKU_V4_English.ddb"; }
+
+winetricks_once() {
+  grep -Fxqs "$1" "$WINEPREFIX/winetricks.log" && return 0
+  WINEDEBUG=-all winetricks -q "$1"
+}
+
+reg_set() { WINEDEBUG=-all wine reg add "$1" /v "$2" /t REG_SZ /d "$3" /f >/dev/null || true; }
+
+# Crypton's installers and Piapro Studio show squares instead of text without this.
+set_up_japanese() {
+  local font key
+  local nls='HKLM\SYSTEM\CurrentControlSet\Control\Nls'
+  local international='HKU\.Default\Control Panel\International'
+  local nt='HKLM\Software\Microsoft\Windows NT\CurrentVersion'
+
+  grep -qs '^"ACP"="932"' "$WINEPREFIX/system.reg" && return 0
+  say "Setting the bottle up for Japanese"
+
+  mkdir -p "$WINEPREFIX/drive_c/windows/Fonts"
+  while IFS= read -r -d '' font; do
+    ln -sf "$font" "$WINEPREFIX/drive_c/windows/Fonts/"
+  done < <(find "$SYSTEM_FONTS" -iname 'NotoSansCJK*' -type f -print0 2>/dev/null)
+  for key in "MS Shell Dlg" "MS Shell Dlg 2" "MS UI Gothic" "MS PGothic" Tahoma Arial; do
+    reg_set "$nt\\FontSubstitutes" "$key" "Noto Sans CJK JP"
+    reg_set "$nt\\FontSubstitutes" "$key,128" "Noto Sans CJK JP"
+  done
+
+  # Leave the desktop's own file types and menu alone.
+  reg_set 'HKCU\Software\Wine\FileOpenAssociations' Enable N
+  reg_set "$nt\\Image File Execution Options\\winemenubuilder.exe" Debugger /dev/null
+
+  reg_set "$nls\\Language" Default 0411
+  reg_set "$nls\\Language" InstallLanguage 0411
+  reg_set "$international" Locale 00000411
+  reg_set "$international" sLanguage JPN
+  reg_set "$international" iCountry 81
+  reg_set "$international" sCountry Japan
+  reg_set "$nls\\CodePage" OEMCP 932
+  reg_set "$nls\\CodePage" MACCP 10001
+  reg_set "$nls\\CodePage" ACP 932  # last: it's what says all of this is done
+
+  # The language only changes when the bottle starts again.
+  wineserver -k || true
+  WINEDEBUG=-all wineboot -u || true
+  settle
+}
+
+# Let the bottle go quiet before the next installer, by force if need be.
+settle() { timeout 30 wineserver -w || wineserver -k || true; }
+
+# install_part <what it is> <check> <folder in the package> <file>
+install_part() {
+  local label="$1" check="$2" folder="$3" file="$4" installer
+  if "$check"; then
+    echo "$label is already installed."
+    return 0
+  fi
+  installer="$(find "$package" -type f -ipath "*/$folder/*" -iname "$file" | sort | head -n 1)"
+  if [[ -z "$installer" ]]; then
+    echo "There's no installer for $label in this package."
+    return 0
+  fi
+  say "Next: $label"
+  run_installer "$installer"
+  settle
+  stop_waiting=""
+  "$check" || missing+=("$label")
+}
+
+unpacked=""
+trap 'if [[ -n "$unpacked" ]]; then rm -rf -- "$unpacked"; fi' EXIT
+
+[[ $# -eq 1 && -e "$1" ]] || die "give it the Hatsune Miku V4X zip from SonicWire, or the folder it unpacked to."
+command -v winetricks >/dev/null 2>&1 || die "winetricks is missing. Install it with: sudo pacman -S winetricks"
+package="$(realpath -- "$1")"
+
+# Look inside before the long part, in case it's the wrong file.
+marker="Crypton Software Installer"
+if [[ -d "$package" ]]; then
+  [[ -n "$(find "$package" -maxdepth 4 -type d -iname "$marker*" -print -quit)" ]] ||
+    die "that folder isn't the Hatsune Miku V4X package."
+else
+  7z l -ba -- "$package" 2>/dev/null | grep -i "$marker" >/dev/null ||
+    die "that file isn't the Hatsune Miku V4X zip."
+fi
+
+prepare_bottle "$BOTTLE" || die "the bottle $BOTTLE isn't ready."
+use_bottle_wine "$BOTTLE" || die "the bottle $BOTTLE isn't ready."
+
+if has_mutant && has_piapro && has_v4x && has_english; then
+  say "Miku is already installed"
+elif [[ ! -d "$package" ]]; then
+  cache="${XDG_CACHE_HOME:-$HOME/.cache}/khione"
+  mkdir -p "$cache"
+  unpacked="$(mktemp -d "$cache/miku.XXXXXX")"
+  say "Unpacking Miku (6 GB, a few minutes)"
+  7z x -y -bso0 -bsp0 "-o$unpacked" -- "$package" || die "couldn't unpack it. It needs 6 GB of free space."
+  package="$unpacked"
+fi
+
+say "Installing fonts (a few minutes, only the first time)"
+for part in win11 allfonts fontfix; do
+  winetricks_once "$part" || die "winetricks couldn't set up \"$part\". Check your internet connection, then run this again."
+done
+set_up_japanese
+
+allow_stop_waiting
+missing=()
+install_part "Mutant" has_mutant "Mutant/en-US" "MutantInstaller x64.msi"
+install_part "Piapro Studio" has_piapro "PiaproStudio/en-US" "PiaproStudioInstaller x64.msi"
+install_part "Miku V4X (Japanese voices)" has_v4x "MIKU V4X Installer" "setup.exe"
+install_part "Miku V4 English" has_english "MIKU V4 English Installer" "setup.exe"
+trap - INT  # but not USR1: the window's button can still be on its way
+
+say "Connecting Piapro Studio to Bitwig"
+connect_plugins
+if ((${#missing[@]} > 0)); then
+  die "not installed: $(IFS=,; echo "${missing[*]}" | sed 's/,/, /g'). Run this again to try once more."
+fi
+say "Miku is ready. In Bitwig she's called Piapro Studio VSTi. Start her notes at bar 2 or later: she's silent for the first two beats"

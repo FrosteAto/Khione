@@ -1,0 +1,6 @@
+#!/bin/bash
+# Khione's bitwig-studio: starts Bitwig so that each Windows plugin runs on the
+# Wine of the bottle it's installed in. In /usr/local/bin, so the menu entry and
+# a terminal both come through here. See khione-vst-wineloader.
+export WINELOADER="${WINELOADER:-/usr/local/bin/khione-vst-wineloader}"
+exec /usr/bin/bitwig-studio "$@"

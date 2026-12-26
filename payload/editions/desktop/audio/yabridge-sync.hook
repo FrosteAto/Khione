@@ -1,0 +1,12 @@
+# yabridge puts a copy of its loader next to every plugin it connects, so they
+# have to be connected again when it changes.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = yabridge
+
+[Action]
+Description = Connecting Windows plugins to the new yabridge...
+When = PostTransaction
+Exec = /bin/sh -c '/usr/bin/runuser -u @@ARCH_USER@@ -- /usr/bin/env HOME=/home/@@ARCH_USER@@ /usr/local/bin/khione-vst sync; exit 0'

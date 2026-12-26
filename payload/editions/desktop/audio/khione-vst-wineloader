@@ -1,0 +1,33 @@
+#!/bin/bash
+# khione-vst-wineloader: the Wine that yabridge starts plugins with (WINELOADER,
+# set by Khione's bitwig-studio command). yabridge says which bottle a plugin is
+# in through WINEPREFIX; this runs it on that bottle's own Wine, and on the
+# system's Wine for anything outside Bottles.
+#
+# To see what it does, start Bitwig from a terminal with KHIONE_VST_DEBUG=1 and
+# read $XDG_RUNTIME_DIR/khione-vst-wineloader.log.
+set -euo pipefail
+# shellcheck source=vst-lib.sh
+source "${KHIONE_VST_LIB:-/usr/local/lib/khione/vst-lib.sh}"
+
+prefix="${WINEPREFIX:-}"
+wine=""
+if [[ "$prefix" == "$BOTTLES_DIR"/* ]]; then
+  name="${prefix#"$BOTTLES_DIR"/}"
+  wine="$(bottle_wine "${name%%/*}" || true)"
+fi
+
+if [[ -n "${KHIONE_VST_DEBUG:-}" ]]; then
+  printf '%s prefix=%s wine=%s args=%s\n' "$(date -Is)" "$prefix" "${wine:-system}" "$*" \
+    >>"${XDG_RUNTIME_DIR:-/tmp}/khione-vst-wineloader.log"
+fi
+
+# Wine starts more of itself through WINELOADER, so it must name a real Wine
+# from here on and not this script.
+if [[ -n "$wine" ]]; then
+  export WINELOADER="$wine"
+else
+  unset WINELOADER
+  wine="${KHIONE_SYSTEM_WINE:-/usr/bin/wine}"
+fi
+exec "$wine" "$@"
