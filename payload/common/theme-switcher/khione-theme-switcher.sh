@@ -296,6 +296,19 @@ restore_kara_plasmoid() {
   echo "Restored Kara plasmoid from backup."
 }
 
+# A theme owns the settings of the apps every theme has settings for: kitty, btop and
+# fastfetch. The rest of an edition's dotfiles set its apps up once, at install. From then
+# on they're the user's own: OBS scenes, Blender preferences and so on.
+theme_owns() {
+  local first second third app theme
+  IFS=/ read -r first second third _ <<<"$1"
+  app="$first/$second"
+  [ "$app" != local/share ] || app="$app/$third"
+  for theme in "$DOTFILES_DIR"/*/; do
+    [ -d "$theme$app" ] || return 1
+  done
+}
+
 apply_theme_dotfiles() {
   local theme_dotfiles_key="${1:-}"
   local theme_id="${2:-}"
@@ -332,6 +345,7 @@ apply_theme_dotfiles() {
   if [ -f "$state_file" ]; then
     while IFS= read -r rel || [ -n "$rel" ]; do
       [ -n "$rel" ] || continue
+      theme_owns "$rel" || continue
       local target=""
       case "$rel" in
         config/*) target="$HOME/.config/${rel#config/}" ;;
@@ -357,6 +371,7 @@ apply_theme_dotfiles() {
     esac
     while IFS= read -r -d '' src_file; do
       local rel_path="${src_file#"$source_root/$prefix/"}"
+      theme_owns "$prefix/$rel_path" || continue
       mkdir -p "$dest_base/$(dirname "$rel_path")"
       cp -f "$src_file" "$dest_base/$rel_path"
       managed_entries+=("$prefix/$rel_path")
@@ -503,6 +518,11 @@ main() {
   "$konsave_bin" -i "$selected_file" >/dev/null 2>&1
   echo ":: Changing colours, icons and panels…"
   "$konsave_bin" -a "$selected_profile_name"
+
+  # The Desktop profile was saved with Force Blur. Better Blur DX has replaced it.
+  if [ "$(kreadconfig6 --file kwinrc --group Plugins --key forceblurEnabled || true)" = true ]; then
+    kwriteconfig6 --file kwinrc --group Plugins --key better_blur_dxEnabled true || true
+  fi
 
   # konsave -a restores an old Kara QML snapshot from the .knsv profile.
   # Restore the compiled C++ version from the backup saved during install.
