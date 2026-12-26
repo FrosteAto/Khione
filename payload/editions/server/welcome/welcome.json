@@ -1,0 +1,77 @@
+{
+  "title": "Welcome to Khione Server",
+  "intro": "The services are running. Set them up in this order, and skip any you don't want.",
+  "steps": [
+    {
+      "title": "Films, shows and music",
+      "text": "Make your Jellyfin admin account and add your libraries, then add the plugins: Trakt and MyAnimeList sync, Skip Intro buttons and anime metadata.",
+      "buttons": [
+        {
+          "label": "Open Jellyfin",
+          "icon": "internet-web-browser",
+          "open": "http://localhost:8096"
+        },
+        {
+          "label": "Set Up Jellyfin Plugins",
+          "app": "khione-jellyfin-plugins"
+        }
+      ]
+    },
+    {
+      "title": "Downloads",
+      "text": "Finds and downloads new shows, films and music through ProtonVPN. You need a paid ProtonVPN plan, and Jellyfin set up first.",
+      "buttons": [
+        {
+          "label": "Set Up Downloads",
+          "app": "khione-arr-setup"
+        }
+      ]
+    },
+    {
+      "title": "Smart home and dashboard",
+      "text": "Make your Home Assistant account, then add what its dashboard shows. It's still downloading right after the install, so give it a few minutes.",
+      "buttons": [
+        {
+          "label": "Open Home Assistant",
+          "icon": "internet-web-browser",
+          "open": "http://localhost:8123"
+        },
+        {
+          "label": "Set Up Home Assistant",
+          "app": "khione-setup-ha-integrations"
+        }
+      ]
+    },
+    {
+      "title": "Reach it from anywhere",
+      "text": "Connects a phone or laptop to this server over its own VPN.",
+      "buttons": [
+        {
+          "label": "Add VPN Device",
+          "app": "khione-vpn-add-device"
+        }
+      ]
+    },
+    {
+      "title": "Back it up",
+      "text": "Sends an encrypted copy of your settings, photos and file shares to rsync.net every night.",
+      "buttons": [
+        {
+          "label": "Set Up Off-Site Backup",
+          "app": "khione-setup-backup"
+        }
+      ]
+    },
+    {
+      "title": "Find everything again",
+      "text": "The start page links to every service and shows which are running. Open it from any device at home at http://khione-svr.local.",
+      "buttons": [
+        {
+          "label": "Open the Start Page",
+          "icon": "internet-web-browser",
+          "open": "http://localhost"
+        }
+      ]
+    }
+  ]
+}

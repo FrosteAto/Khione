@@ -1,0 +1,465 @@
+#!/usr/bin/python3 -I
+"""The window for Khione Server's setup tools.
+
+    khione-setup-window khione-arr-setup
+
+The tool does the work and asks the questions (see khione_setup.py); this draws them. It runs as
+you. A tool that changes the system runs as root, once you've given your password.
+"""
+import base64
+import json
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, "/usr/local/lib/khione")
+from khione_ui import (  # noqa: E402
+    application, column, heading, holding, icon, mute, paragraph, row, scrolling,
+)
+from PySide6.QtCore import QProcess, QStandardPaths, Qt, QTimer, QUrl  # noqa: E402
+from PySide6.QtGui import QDesktopServices, QFont, QIcon, QPixmap  # noqa: E402
+from PySide6.QtWidgets import (  # noqa: E402
+    QApplication, QButtonGroup, QCheckBox, QFileDialog, QFormLayout, QGridLayout, QLabel, QLineEdit, QMessageBox,
+    QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QVBoxLayout, QWidget,
+)
+
+TOOLS = os.environ.get("KHIONE_SETUP_TOOLS", "/usr/local/bin")
+AS_ROOT = os.environ.get("KHIONE_AS_ROOT", "pkexec")
+# pkexec's own exit codes: the password prompt was closed, or the password was wrong.
+NO_PASSWORD = (126, 127)
+
+
+class Window(QWidget):
+    def __init__(self, tool):
+        super().__init__()
+        self.command = os.path.join(TOOLS, tool)
+        self.about = json.loads(subprocess.run([self.command, "--about"], capture_output=True, text=True,
+                                               check=True).stdout)
+        self.process = None
+        self.setWindowTitle(self.about["title"])
+        self.setWindowIcon(QIcon.fromTheme(self.about["icon"]))
+        self.resize(860, 600)
+
+        self.steps = [(icon("", 16), paragraph(name)) for name in self.about["steps"]]
+        steps = QGridLayout()
+        steps.setHorizontalSpacing(8)
+        steps.setVerticalSpacing(12)
+        for number, (mark, name) in enumerate(self.steps):
+            mark.setFixedWidth(16)
+            steps.addWidget(mark, number, 0, Qt.AlignmentFlag.AlignTop)
+            steps.addWidget(name, number, 1)
+        side = holding(column(steps, None))
+        side.setFixedWidth(210)
+
+        self.title = heading("")
+        self.content = QVBoxLayout()
+        self.content.setSpacing(10)
+        self.content.setContentsMargins(0, 0, 12, 0)
+        self.question = QVBoxLayout()
+        self.question.setSpacing(10)
+        self.question.setContentsMargins(0, 0, 12, 0)
+        self.page = scrolling(holding(column(self.content, self.question, None, spacing=16)))
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 0)
+        self.log = QPlainTextEdit(readOnly=True)
+        self.log.setFont(QFont("monospace"))
+        self.details = QPushButton("Details", checkable=True)
+        self.details.toggled.connect(self.log.setVisible)
+        self.log.hide()
+        self.buttons = row()
+        layout = row(side)
+        layout.setSpacing(24)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.addLayout(column(self.title, self.page, self.log, self.bar, row(self.details, None, self.buttons)))
+        self.setLayout(layout)
+        self.show_start()
+
+    # ---- the start ----
+
+    def show_start(self, notice=""):
+        self.number = 0
+        self.mark_steps()
+        self.title.setText(self.about["title"])
+        self.clear()
+        self.bar.hide()
+        self.details.hide()
+        if notice:
+            self.add(self.notice(notice))
+        self.add(paragraph(self.about["intro"]))
+        self.add(paragraph("You'll need:"))
+        self.add(self.numbered(self.about["needs"], "•"))
+        if self.about["root"]:
+            self.add(paragraph("It asks for your password first, because it changes system settings.", muted=True))
+        self.offer(("Start", self.start))
+
+    def start(self):
+        self.failure = self.last_error = ""
+        self.finished_title = None
+        # What was on the page with the last question, to show again if the answer wasn't right.
+        self.asked, self.asked_with, self.since = None, [], []
+        self.log.clear()
+        self.clear()
+        self.bar.show()
+        self.details.setChecked(False)
+        self.details.show()
+        if self.about["root"]:
+            self.title.setText("Waiting for your password")
+        self.process = QProcess(self)
+        self.process.readyReadStandardOutput.connect(self.read)
+        self.process.readyReadStandardError.connect(self.read_errors)
+        self.process.finished.connect(self.ended)
+        self.process.errorOccurred.connect(self.did_not_start)
+        command = [AS_ROOT] * self.about["root"] + [self.command, "--window"]
+        self.process.start(command[0], command[1:])
+
+    # ---- what the tool says ----
+
+    def read(self):
+        while self.process and self.process.canReadLine():
+            message = json.loads(bytes(self.process.readLine()).decode())
+            getattr(self, "on_" + message.pop("khione"))(**message)
+
+    def read_errors(self):
+        text = bytes(self.process.readAllStandardError()).decode(errors="replace").rstrip()
+        if text:
+            self.log.appendPlainText(text)
+            self.last_error = text.splitlines()[-1].strip()
+
+    def on_step(self, number):
+        self.number = number
+        self.mark_steps()
+        self.title.setText(self.about["steps"][number - 1])
+        self.asked, self.since = None, []
+        self.clear()
+
+    def on_say(self, text):
+        self.tell(lambda: paragraph(text), text)
+
+    def on_steps(self, items):
+        self.tell(lambda: self.numbered(items))
+
+    def on_copy(self, label, value):
+        self.tell(lambda: self.copyable(label, value))
+
+    def on_link(self, label, url):
+        self.tell(lambda: self.link(label, url))
+
+    def on_pages(self, rows):
+        self.tell(lambda: self.pages(rows))
+
+    def on_device(self, filename, config, picture):
+        self.tell(lambda: self.device(filename, config, picture))
+
+    def on_finish(self, title):
+        self.finished_title = title
+        self.title.setText(title)
+        self.asked, self.since = None, []
+        self.clear()
+
+    def on_fail(self, text):
+        self.failure = text
+
+    def tell(self, make, text=""):
+        """Show something the tool said, and remember how, in case the question after it comes again."""
+        if text:
+            self.log.appendPlainText(text)
+        self.since.append((make, text))
+        self.add(make())
+        if self.finished_title is None:  # follow the work, but read what's at the end from the top
+            bar = self.page.verticalScrollBar()
+            QTimer.singleShot(0, lambda: bar.setValue(bar.maximum()))
+
+    def on_ask(self, kind, prompt="", fields=(), **rest):
+        """Draw a question. Asked again straight away, it keeps the page it was on, and what the
+        tool said about the answer shows above it."""
+        key = (kind, prompt or [f["prompt"] for f in fields])
+        again = key == self.asked
+        if again:
+            complaint = " ".join(text for _, text in self.since if text)
+            self.clear()
+            for make, _ in self.asked_with:
+                self.add(make())
+            if complaint:
+                self.question.addWidget(self.notice(complaint))
+        else:
+            self.asked, self.asked_with = key, self.since
+        self.since = []
+        self.bar.hide()
+        if prompt:
+            self.question.addWidget(paragraph(prompt) if kind == "wait" else heading(prompt, 1.1))
+        if fields and again:
+            fields = [f if f["secret"] else {**f, "default": typed} for f, typed in zip(fields, self.answered)]
+        getattr(self, "ask_" + kind)(**({"fields": fields} if fields else rest))
+        QTimer.singleShot(0, lambda: self.page.verticalScrollBar().setValue(0))
+
+    # ---- questions ----
+
+    def ask_form(self, fields):
+        form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        form.setVerticalSpacing(6)
+        boxes = []
+        for field in fields:
+            box = QLineEdit(field["default"])
+            if field["secret"]:
+                box.setEchoMode(QLineEdit.EchoMode.Password)
+            boxes.append(box)
+            form.addRow(field["prompt"], box)
+        self.question.addLayout(form)
+        proceed = self.offer(("Continue", lambda: self.answer([box.text() for box in boxes])),
+                             *([("Skip", lambda: self.answer(["" for _ in boxes]))]
+                               if all(f["optional"] for f in fields) else []))
+
+        def check():
+            proceed.setEnabled(all(box.text().strip() or field["optional"] and len(fields) > 1
+                                   for box, field in zip(boxes, fields)))
+        for box in boxes:
+            box.textChanged.connect(check)
+            box.returnPressed.connect(proceed.click)
+        check()
+        next((box for box in boxes if not box.text()), boxes[0]).setFocus()
+
+    def ask_yes(self, default):
+        choices = [("Yes", lambda: self.answer(True)), ("No", lambda: self.answer(False))]
+        self.offer(*(choices if default else reversed(choices)))
+
+    def ask_one(self, options, default):
+        group = self.choices(options, QRadioButton, [default])
+        self.offer(("Continue", lambda: self.answer(group.checkedId())))
+
+    def ask_many(self, options, default):
+        group = self.choices(options, QCheckBox, default)
+        self.offer(("Continue", lambda: self.answer([i for i in range(len(options)) if group.button(i).isChecked()])))
+
+    def ask_wait(self):
+        self.offer(("Continue", lambda: self.answer(True)))
+
+    def ask_folder(self, options, default, nothing):
+        """One of the folders, another, or none at all."""
+        chosen = options.index(default) if default in options else len(options) if default else 0
+        if not options and not default:
+            chosen = 1
+        group = self.choices([*options, "Another folder" if options else "This folder", nothing], QRadioButton, [chosen])
+        other = QLineEdit(default if default not in options else "")
+        other.setPlaceholderText("/mnt/media/Shows")
+        browse = QPushButton(QIcon.fromTheme("folder-open"), "Browse…")
+        pick = row(other, browse)
+        pick.setContentsMargins(26, 0, 0, 0)
+        self.question.insertLayout(self.question.count() - 1, pick)
+
+        def look():
+            folder = QFileDialog.getExistingDirectory(self, "Choose a folder", other.text() or "/mnt")
+            if folder:
+                other.setText(folder)
+
+        def check():
+            other.setEnabled(group.checkedId() == len(options))
+            browse.setEnabled(other.isEnabled())
+            proceed.setEnabled(not other.isEnabled() or bool(other.text().strip()))
+
+        browse.clicked.connect(look)
+        proceed = self.offer(("Continue", lambda: self.answer(
+            [*options, other.text().strip(), ""][group.checkedId()])))
+        group.idToggled.connect(check)
+        other.textChanged.connect(check)
+        check()
+
+    def choices(self, options, button, chosen):
+        group = QButtonGroup(self)
+        group.setExclusive(button is QRadioButton)
+        for number, option in enumerate(options):
+            name, meaning = option if isinstance(option, list) else (option, "")
+            choice = button(name)
+            choice.setChecked(number in chosen)
+            group.addButton(choice, number)
+            if meaning:
+                label = paragraph(meaning[:1].upper() + meaning[1:], muted=True)
+                label.setContentsMargins(26, 0, 0, 0)
+                self.question.addWidget(holding(column(choice, label, spacing=2)))
+            else:
+                self.question.addWidget(choice)
+        return group
+
+    def answer(self, value):
+        self.answered = value
+        self.clear()
+        self.bar.show()
+        self.process.write(json.dumps({"answer": value}).encode() + b"\n")
+
+    # ---- the end ----
+
+    def did_not_start(self, error):
+        if error == QProcess.ProcessError.FailedToStart:
+            self.last_error = f"{self.process.program()} isn't installed."
+            self.ended(1)
+
+    def ended(self, code, _status=None):
+        self.read()
+        self.read_errors()
+        self.process = None
+        self.bar.hide()
+        if code in NO_PASSWORD and self.about["root"] and not self.number:
+            self.show_start("Nothing was changed: it needs your password to go on.")
+            return
+        if code == 0:
+            self.number = len(self.steps) + 1
+            self.mark_steps()
+            self.offer(("Close", self.close), *([(self.about["again"], self.start)] if "again" in self.about else []))
+            return
+        self.title.setText("That didn't work")
+        self.clear()
+        self.add(paragraph(self.failure or self.last_error or f"It stopped without saying why (exit {code})."))
+        self.mark_steps(failed=True)
+        self.details.setChecked(not self.failure)
+        self.offer(("Try Again", self.start), ("Close", self.close))
+
+    def closeEvent(self, event):
+        if self.process is None:
+            return
+        answer = QMessageBox.question(
+            self, self.about["title"], "This isn't finished yet. Stop here and close the window?\n\n"
+            "What's done so far is kept, and you can run it again to finish.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            event.ignore()
+        elif self.process is not None:
+            # A tool running as root can't be stopped from here, but with nobody to ask it
+            # stops by itself at the next question.
+            self.process.finished.disconnect()
+            self.process.closeWriteChannel()
+            self.process.waitForFinished(3000)
+
+    # ---- drawing ----
+
+    def mark_steps(self, failed=False):
+        for number, (mark, name) in enumerate(self.steps, 1):
+            here, done = number == self.number, number < self.number
+            picture = "dialog-error" if here and failed else "go-next" if here else "checkmark" if done else ""
+            mark.setPixmap(QIcon.fromTheme(picture).pixmap(16, 16) if picture else QPixmap())
+            font = name.font()
+            font.setBold(here)
+            name.setFont(font)
+            name.setPalette(self.palette())
+            if not here:
+                mute(name)
+
+    def add(self, widget):
+        self.content.addWidget(widget)
+
+    def clear(self):
+        empty(self.content)
+        empty(self.question)
+        empty(self.buttons)
+
+    def offer(self, *buttons):
+        """Buttons at the bottom right. The first is the main one, and sits on the far right."""
+        empty(self.buttons)
+        made = []
+        for text, action in buttons:
+            button = QPushButton(text)
+            button.clicked.connect(action)
+            made.append(button)
+        for button in reversed(made):
+            self.buttons.addWidget(button)
+        made[0].setDefault(True)
+        made[0].setAutoDefault(True)
+        made[0].setFocus()
+        return made[0]
+
+    def notice(self, text):
+        box = row(icon("dialog-warning"), paragraph(text))
+        box.setStretch(1, 1)
+        return holding(box)
+
+    def numbered(self, items, bullet=None):
+        grid = QGridLayout()
+        grid.setContentsMargins(8, 0, 0, 0)
+        grid.setHorizontalSpacing(10)
+        grid.setColumnStretch(1, 1)
+        for number, item in enumerate(items):
+            grid.addWidget(QLabel(bullet or f"{number + 1}."), number, 0, Qt.AlignmentFlag.AlignTop)
+            grid.addWidget(paragraph(item), number, 1)
+        return holding(grid)
+
+    def copyable(self, label, value):
+        box = QLineEdit(value, readOnly=True)
+        box.setCursorPosition(0)
+        copy = QPushButton(QIcon.fromTheme("edit-copy"), "Copy")
+
+        def put():
+            QApplication.clipboard().setText(value)
+            copy.setText("Copied")
+        copy.clicked.connect(put)
+        return holding(column(QLabel(label), row(box, copy), spacing=4))
+
+    def link(self, label, url):
+        button = QPushButton(QIcon.fromTheme("internet-web-browser"), label)
+        button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(url)))
+        return holding(row(button, None))
+
+    def pages(self, rows):
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(20)
+        grid.setColumnStretch(2, 1)
+        for number, (name, url, what) in enumerate(rows):
+            grid.addWidget(QLabel(name), number, 0)
+            address = paragraph(url)
+            address.setWordWrap(False)
+            grid.addWidget(address, number, 1)
+            grid.addWidget(mute(QLabel(what)), number, 2)
+        return holding(grid)
+
+    def device(self, filename, config, picture):
+        """What a new VPN device needs: a code for a phone, or a file for a computer."""
+        code = QLabel()
+        image = QPixmap()
+        image.loadFromData(base64.b64decode(picture))
+        code.setPixmap(image)
+        save = QPushButton(QIcon.fromTheme("document-save"), "Save the File…")
+
+        def write():
+            folder = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
+            path, _ = QFileDialog.getSaveFileName(self, "Save the device's settings", os.path.join(folder, filename),
+                                                  "WireGuard settings (*.conf)")
+            if path:
+                with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+                    f.write(config)
+                save.setText("Saved")
+        save.clicked.connect(write)
+        words = column(heading("On a phone", 1.1),
+                       paragraph("Open the WireGuard app, press +, then Scan from QR code."),
+                       heading("On a computer", 1.1),
+                       paragraph("Save this file, move it to the computer and import it in WireGuard. Delete it after: "
+                                 "whoever has it can reach this server."),
+                       row(save, None), None)
+        layout = row(code)
+        layout.setSpacing(20)
+        layout.addLayout(words, 1)
+        return holding(layout)
+
+
+def empty(layout):
+    while item := layout.takeAt(0):
+        if item.widget():
+            item.widget().hide()
+            item.widget().deleteLater()
+        elif item.layout():
+            empty(item.layout())
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit("Usage: khione-setup-window <setup tool>")
+    tool = os.path.basename(sys.argv[1])
+    app = application(sys.argv, "Khione", tool)
+    window = Window(tool)
+    app.setApplicationDisplayName(window.about["title"])
+    window.show()
+    code = app.exec()
+    if window.process is not None:
+        os._exit(code)  # still busy as root; waiting for it here would keep a closed window's program around
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

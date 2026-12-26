@@ -1,0 +1,139 @@
+#!/usr/bin/python3 -I
+"""Khione Hub: every tool Khione adds to this edition, each a button.
+
+    khione-hub            open it (KRunner and the menu: Khione Hub)
+    khione-hub <folder>   open it with another edition's hub.json
+
+hub.json lists the tools. An app is just its id: its name, description and icon are its own.
+Plasma gets a Qt window. Xfce gets a GTK one, because ULW has no Qt.
+"""
+import json
+import os
+import sys
+import threading
+
+sys.path.insert(0, "/usr/local/lib/khione")
+from khione_launch import do, entry, run  # noqa: E402
+
+CONTENT = "/usr/local/share/khione/welcome"
+
+
+def main():
+    folder = sys.argv[1] if len(sys.argv) > 1 else CONTENT
+    show = gtk_window if "XFCE" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper() else qt_window
+    return show(folder, groups(folder))
+
+
+def groups(folder):
+    """[(title, tools)], without the apps that aren't installed."""
+    with open(f"{folder}/hub.json") as f:
+        listed = json.load(f)
+    found = [(group["title"], [tool for tool in (entry(item) if isinstance(item, str) else item
+                                                 for item in group["tools"]) if tool]) for group in listed]
+    return [(title, tools) for title, tools in found if tools]
+
+
+def qt_window(folder, groups):
+    from khione_ui import Tile, application, column, heading, holding, paragraph, row, scrolling
+    from PySide6.QtCore import QObject, Signal
+    from PySide6.QtGui import QIcon
+    from PySide6.QtWidgets import QGridLayout, QPushButton, QWidget
+
+    class Finished(QObject):
+        """Brings a job's result back from its thread to the window."""
+        job = Signal(object, str, object)
+
+    app = application(sys.argv, "Khione Hub", "khione-hub")
+    window = QWidget()
+    window.setWindowTitle("Khione Hub")
+    window.setWindowIcon(QIcon(f"{folder}/logo.png"))
+    finished = Finished()
+    status, why = paragraph(""), QPushButton("Show Why")
+    why.hide()
+
+    def press(button, tool):
+        if "job" not in tool:
+            run(tool)
+            return
+        button.setEnabled(False)
+        why.hide()
+        status.setText(f"{tool['label']}: working on it. It carries on if you close this window.")
+        threading.Thread(target=lambda: finished.job.emit(button, *said(tool)), daemon=True).start()
+
+    def said(tool):
+        text, log = do(tool)
+        return f"{tool['label']}: {text[:1].lower() + text[1:]}", log
+
+    def ended(button, text, log):
+        button.setEnabled(True)
+        status.setText(text)
+        why.log = log
+        why.setVisible(log is not None)
+
+    finished.job.connect(ended)
+    why.clicked.connect(lambda: run({"run": why.log}))
+
+    def tile(tool):
+        made = Tile(tool["label"], tool["text"], tool["icon"])
+        made.clicked.connect(lambda: press(made, tool))
+        return made
+
+    parts = []
+    for title, tools in groups:
+        grid = QGridLayout()
+        for number, tool in enumerate(tools):
+            grid.addWidget(tile(tool), number // 2, number % 2)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        parts += [heading(title, 1.2), grid]
+    inside = column(*parts, None)
+    inside.setContentsMargins(4, 4, 16, 4)
+    bottom = row(status, why)
+    bottom.setStretch(0, 1)
+    layout = column(scrolling(holding(inside)), bottom)
+    layout.setContentsMargins(16, 16, 16, 16)
+    window.setLayout(layout)
+    window.resize(900, 720)
+    window.show()
+    return app.exec()
+
+
+def gtk_window(folder, groups):
+    import gi
+    gi.require_version("Adw", "1")
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Adw, GLib, Gtk
+
+    def line(tool):
+        made = Adw.ActionRow(title=GLib.markup_escape_text(tool["label"]),
+                             subtitle=GLib.markup_escape_text(tool["text"]), activatable=True)
+        icon = Gtk.Image(pixel_size=32)
+        if tool["icon"].startswith("/"):
+            icon.set_from_file(tool["icon"])
+        else:
+            icon.set_from_icon_name(tool["icon"])
+        made.add_prefix(icon)
+        made.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+        made.connect("activated", lambda _: run(tool))
+        return made
+
+    def build(app):
+        page = Adw.PreferencesPage()
+        for title, tools in groups:
+            group = Adw.PreferencesGroup(title=GLib.markup_escape_text(title))
+            for tool in tools:
+                group.add(line(tool))
+            page.add(group)
+        view = Adw.ToolbarView(content=page)
+        view.add_top_bar(Adw.HeaderBar())
+        Adw.ApplicationWindow(application=app, title="Khione Hub", content=view,
+                              default_width=640, default_height=560).present()
+
+    GLib.set_prgname("khione-hub")
+    app = Adw.Application(application_id="org.khione.Hub")
+    app.connect("activate", build)
+    return app.run([])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

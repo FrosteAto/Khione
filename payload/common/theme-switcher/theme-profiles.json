@@ -3,7 +3,7 @@
     {
       "id": "desktop",
       "name": "Khione Desktop",
-      "description": "Catppuccin desktop profile",
+      "description": "Catppuccin Mocha",
       "knsv": "desktopSetup.knsv",
       "profileName": "desktopSetup",
       "colorScheme": "CatppuccinMocha",
@@ -13,7 +13,7 @@
     {
       "id": "server",
       "name": "Khione Server",
-      "description": "Miku server profile",
+      "description": "Hatsune Miku",
       "knsv": "serverSetup.knsv",
       "profileName": "serverSetup",
       "colorScheme": "Miku",
@@ -23,7 +23,7 @@
     {
       "id": "node",
       "name": "Khione Node",
-      "description": "K-On! node profile",
+      "description": "K-On!",
       "knsv": "nodeSetup.knsv",
       "profileName": "nodeSetup",
       "colorScheme": "KOn",

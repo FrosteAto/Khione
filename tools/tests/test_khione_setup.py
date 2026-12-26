@@ -8,7 +8,9 @@ the sign-in and the AIDE step end to end; these cover the edges.
 import builtins
 import contextlib
 import io
+import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -102,24 +104,122 @@ class Aide(unittest.TestCase):
                 self.assertFalse((tmp / "aide.db.new.gz").exists())
 
 
-class PickNumbers(unittest.TestCase):
-    def test_asks_again_until_the_numbers_are_on_the_list(self):
-        answers = iter(["9", "two", "2, 1 2", "none"])
-        with mock.patch.object(builtins, "input", lambda prompt: next(answers)), \
-                contextlib.redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(ks.pick_numbers("Which?", 3, "1"), [0, 1])
-            self.assertEqual(ks.pick_numbers("Which?", 3, "1"), [])
-        self.assertEqual(output.getvalue().count("Type numbers from the list"), 2)
+class InATerminal(unittest.TestCase):
+    """Every kind of question, answered by typing."""
 
-    def test_empty_answer_takes_the_default(self):
-        with mock.patch.object(builtins, "input", lambda prompt: ""):
-            self.assertEqual(ks.pick_numbers("Which?", 3, "3"), [2])
+    def ask(self, question, *answers):
+        answers, self.prompts = iter(answers), []
+
+        def typed(prompt):
+            self.prompts.append(prompt)
+            return next(answers)
+        output = io.StringIO()
+        with mock.patch.object(builtins, "input", typed), mock.patch.object(ks.getpass, "getpass", typed), \
+                contextlib.redirect_stdout(output):
+            result = question()
+        self.output = output.getvalue()
+        return result
+
+    def test_picking_several_asks_again_until_theyre_on_the_list(self):
+        def pick():
+            return ks.ask_many("Which?", ["a", "b", "c"], [0])
+        self.assertEqual(self.ask(pick, "9", "two", "2, 1 2"), [0, 1])
+        self.assertEqual(self.output.count("Type numbers from the list"), 2)
+        self.assertEqual(self.ask(pick, "none"), [])
+        self.assertEqual(self.ask(pick, ""), [0])
+
+    def test_picking_one(self):
+        def pick():
+            return ks.ask_one("Which?", [("a", "the first"), "b"], 1)
+        self.assertEqual(self.ask(pick, "3", "1"), 0)
+        self.assertIn("1. a: the first", self.output)
+        self.assertEqual(self.ask(pick, ""), 1)
+
+    def test_a_folder_can_be_a_number_an_address_or_none(self):
+        with tempfile.TemporaryDirectory() as other:
+            def pick(default=""):
+                return lambda: ks.ask_folder("Where?", ["/mnt/a", "/"], default, "Leave it")
+            self.assertEqual(self.ask(pick(), "2"), "/")
+            self.assertEqual(self.ask(pick("/"), ""), "/")
+            self.assertEqual(self.ask(pick(), "/no/such/folder", other + "/"), other)
+            self.assertIn("There's no folder called /no/such/folder", self.output)
+            self.assertIsNone(self.ask(pick(), "none"))
+            self.assertIn('"none" (leave it)', self.prompts[0])
+            self.assertIsNone(self.ask(lambda: ks.ask_folder("Where?", []), ""))
+
+    def test_a_form_asks_for_each_thing_in_turn(self):
+        answers = self.ask(lambda: ks.ask_form(ks.text("Name", "dob"), ks.secret("Password"),
+                                               ks.text("Nickname", optional=True)), "", "pw", "")
+        self.assertEqual(answers, ["dob", "pw", ""])
+        self.assertIn("(hidden)", self.prompts[1])
+        self.assertIn("or Enter to skip", self.prompts[2])
+
+    def test_long_text_wraps_but_addresses_stay_whole(self):
+        url = "https://example.org/" + "x" * 120
+        self.ask(lambda: ks.say("word " * 40 + url))
+        self.assertIn(url, self.output)
+        self.assertGreater(len(self.output.splitlines()), 2)
 
     def test_no_terminal_stops(self):
         def no_terminal(prompt):
             raise EOFError
         with mock.patch.object(builtins, "input", no_terminal), self.assertRaises(ks.Stop):
             ks.ask("Anything")
+
+
+TOOL = """
+import subprocess, sys
+sys.path.insert(0, {lib!r})
+import khione_setup as ks
+
+ABOUT = {{"title": "Test", "icon": "", "root": False, "intro": "", "needs": [], "steps": ["One"]}}
+
+def set_up():
+    ks.step(1, ABOUT["steps"])
+    ks.say("Hello")
+    subprocess.run(["sh", "-c", "echo from a program; cat"])
+    name, password = ks.ask_form(ks.text("Name", "dob"), ks.secret("Password"))
+    if ks.ask_yes("Sure?"):
+        ks.finish(f"Done, {{name}}")
+        return 0
+    raise ks.Stop("Not sure")
+
+sys.exit(ks.main(ABOUT, set_up))
+"""
+
+
+class InTheWindow(unittest.TestCase):
+    """What a tool and the window say to each other, one line of JSON at a time."""
+
+    def talk(self, *answers, option="--window"):
+        return subprocess.run([sys.executable, "-I", "-c", TOOL.format(lib=str(Path(ks.__file__).parent)), option],
+                              input="".join(json.dumps({"answer": a}) + "\n" for a in answers),
+                              capture_output=True, text=True, check=False, timeout=30)
+
+    def test_a_whole_run(self):
+        done = self.talk(["", " pw "], True)
+        messages = [json.loads(line) for line in done.stdout.splitlines()]
+        self.assertEqual([m["khione"] for m in messages], ["step", "say", "ask", "ask", "finish"])
+        self.assertEqual(messages[-1]["title"], "Done, dob")
+        self.assertEqual(done.returncode, 0)
+
+    def test_programs_stay_out_of_the_conversation(self):
+        done = self.talk(["", "pw"], True)
+        self.assertNotIn("from a program", done.stdout)
+        self.assertIn("from a program", done.stderr)
+
+    def test_closing_the_window_stops_at_the_next_question(self):
+        done = self.talk(["", "pw"])
+        self.assertEqual(done.returncode, 130)
+        self.assertIn("What's done so far is kept", json.loads(done.stdout.splitlines()[-1])["text"])
+
+    def test_a_problem_is_reported(self):
+        done = self.talk(["", "pw"], False)
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(json.loads(done.stdout.splitlines()[-1]), {"khione": "fail", "text": "Not sure"})
+
+    def test_it_describes_itself(self):
+        self.assertEqual(json.loads(self.talk(option="--about").stdout)["title"], "Test")
 
 
 class GuessAddress(unittest.TestCase):

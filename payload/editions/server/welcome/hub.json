@@ -1,0 +1,103 @@
+[
+  {
+    "title": "Set up",
+    "tools": [
+      "khione-jellyfin-plugins",
+      "khione-arr-setup",
+      "khione-setup-ha-integrations",
+      "khione-vpn-add-device",
+      "khione-setup-backup"
+    ]
+  },
+  {
+    "title": "Open",
+    "tools": [
+      {
+        "label": "Start Page",
+        "text": "Links to every service, and shows which are running.",
+        "icon": "go-home",
+        "open": "http://localhost"
+      },
+      {
+        "label": "Home Assistant",
+        "text": "Khione's dashboard pages: weather, plants, meals, security and more.",
+        "icon": "internet-web-browser",
+        "open": "http://localhost:8123"
+      },
+      "khione-welcome",
+      "khione-theme-switcher"
+    ]
+  },
+  {
+    "title": "Do it now",
+    "tools": [
+      {
+        "label": "Update Everything Now",
+        "text": "Shows any unread Arch news, then updates Arch's packages and AUR apps.",
+        "icon": "system-software-update",
+        "run": [
+          "kitty",
+          "--hold",
+          "sh",
+          "-c",
+          "sudo informant read; yay"
+        ]
+      },
+      {
+        "label": "Back Up Now",
+        "text": "Sends a new off-site backup. It happens by itself every night.",
+        "icon": "document-send",
+        "job": [
+          "systemctl",
+          "start",
+          "khione-backup.service"
+        ],
+        "skipped": "There's nowhere to send it yet. Open Set Up Off-Site Backup first."
+      },
+      {
+        "label": "Update the Server's Apps",
+        "text": "Gets the newest Immich and download apps. It happens by itself every night.",
+        "icon": "system-software-update",
+        "job": [
+          "systemctl",
+          "start",
+          "khione-containers-update.service"
+        ],
+        "skipped": "Nothing to do."
+      },
+      {
+        "label": "Pass On New Sites",
+        "text": "Gives Sonarr, Radarr and Lidarr the sites you've just added to Prowlarr. It checks every 10 minutes.",
+        "icon": "network-server",
+        "job": [
+          "systemctl",
+          "start",
+          "khione-arr-sites.service"
+        ],
+        "skipped": "Nothing to do."
+      },
+      {
+        "label": "Replace Stalled Music",
+        "text": "Finds another copy of music downloads that got nothing for 6 hours. It checks every half hour.",
+        "icon": "view-refresh",
+        "job": [
+          "systemctl",
+          "start",
+          "khione-stalled-music.service"
+        ],
+        "skipped": "The download apps aren't running. Open Set Up Downloads first."
+      },
+      {
+        "label": "Add Music from YouTube",
+        "text": "Adds what YouTube had of albums Lidarr couldn't finish. It checks every 10 minutes.",
+        "icon": "download",
+        "job": [
+          "systemctl",
+          "start",
+          "khione-youtube-import.service"
+        ],
+        "skipped": "YouTube isn't switched on. Set Up Downloads can do that."
+      }
+    ]
+  }
+]

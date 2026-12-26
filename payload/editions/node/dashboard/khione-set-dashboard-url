@@ -1,0 +1,92 @@
+#!/usr/bin/python3 -I
+"""Khione Node's dashboard page: the one Firefox opens when you sign in. Set it, try it or turn it off."""
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, "/usr/local/lib/khione")
+from khione_ui import application, column, heading, paragraph, row  # noqa: E402
+from PySide6.QtGui import QIcon  # noqa: E402
+from PySide6.QtWidgets import QLineEdit, QPushButton, QWidget  # noqa: E402
+
+SAVED = os.path.expanduser("~/.config/khione/dashboard-url")
+
+
+class Window(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Set Dashboard Page")
+        self.setWindowIcon(QIcon.fromTheme("firefox"))
+        self.address = QLineEdit(saved())
+        self.address.setPlaceholderText("http://khione-svr.local:8123")
+        self.address.textChanged.connect(self.check)
+        self.status = paragraph("")
+        self.off = button("Turn Off", self.turn_off)
+        self.attempt = button("Try It", self.try_it)
+        self.keep = button("Save", self.save)
+        self.keep.setDefault(True)
+        self.address.returnPressed.connect(self.keep.click)
+        layout = column(
+            heading("Your dashboard page"),
+            paragraph("Firefox opens this page every time you sign in. For Home Assistant on your Khione Server, "
+                      "that's http://khione-svr.local:8123."),
+            self.address, self.status, None, row(self.off, None, self.attempt, self.keep))
+        layout.setContentsMargins(20, 20, 20, 20)
+        self.setLayout(layout)
+        self.resize(560, 260)
+        self.check()
+
+    def check(self):
+        typed = full(self.address.text())
+        self.keep.setEnabled(bool(typed) and typed != saved())
+        self.attempt.setEnabled(bool(typed))
+        self.off.setEnabled(bool(saved()))
+        self.status.setText("")
+
+    def save(self):
+        self.address.setText(full(self.address.text()))
+        os.makedirs(os.path.dirname(SAVED), exist_ok=True)
+        with open(SAVED, "w") as f:
+            f.write(self.address.text() + "\n")
+        self.check()
+        self.status.setText("Saved. It opens the next time you sign in.")
+
+    def try_it(self):
+        subprocess.Popen(["firefox", full(self.address.text())], start_new_session=True)
+
+    def turn_off(self):
+        os.remove(SAVED)
+        self.address.clear()
+        self.check()
+        self.status.setText("Turned off. Nothing opens when you sign in.")
+
+
+def button(text, action):
+    made = QPushButton(text)
+    made.clicked.connect(action)
+    return made
+
+
+def saved():
+    try:
+        with open(SAVED) as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        return ""
+
+
+def full(address):
+    """The address with http:// in front, if it was typed without."""
+    address = address.strip()
+    return address if "://" in address or not address else f"http://{address}"
+
+
+def main():
+    app = application(sys.argv, "Set Dashboard Page", "khione-set-dashboard-url")
+    window = Window()
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

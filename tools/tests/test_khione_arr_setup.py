@@ -668,7 +668,7 @@ class Stack:
 
 
 SIGN_IN = [("Jellyfin admin username", "admin")]
-FIRST = {"inputs": SIGN_IN + [("Username", "dob"), ("Which?", "2"), ("Which albums?", ""), ("OpenSubtitles.com username", "")],
+FIRST = {"inputs": SIGN_IN + [("Username", "dob"), ("What music quality", "2"), ("What should Lidarr look for", ""), ("OpenSubtitles.com username", "")],
          "secrets": [("Password again", [DL_PASSWORD]), ("Password", [JF_PASSWORD, DL_PASSWORD]),
                      ("WireGuard PrivateKey", [WG_KEY])]}
 
@@ -748,7 +748,7 @@ class Run:
             for patch in patches:
                 stack.enter_context(patch)
             stack.enter_context(contextlib.redirect_stdout(output))
-            self.rc = (function or arr.main)()
+            self.rc = (function or (lambda: ks.main(arr.ABOUT, arr.set_up)))()
         self.output = output.getvalue()
         self.stub_calls = (self.tmp / "stub.log").read_text().splitlines()
         return self
@@ -770,10 +770,9 @@ class FirstRun(unittest.TestCase):
         cls.s = Stack(cls)
         cls.done = Run(cls, cls.s, FIRST["inputs"], FIRST["secrets"])()
 
-    def test_finishes_and_pauses(self):
+    def test_finishes(self):
         self.assertEqual(self.done.rc, 0, self.done.output)
         self.assertIn("Done.", self.done.output)
-        self.assertIn("Press Enter to close", self.done.prompts[-1])
 
     def test_never_prints_a_secret(self):
         for secret in (JF_PASSWORD, DL_PASSWORD, WG_KEY, *KEYS.values(), GLUETUN_KEY):
@@ -943,7 +942,7 @@ class SecondRun(unittest.TestCase):
     def setUpClass(cls):
         cls.s = Stack(cls)
         Run(cls, cls.s, FIRST["inputs"], FIRST["secrets"])()
-        cls.done = Run(cls, cls.s, SIGN_IN + [("Username", ""), ("Which?", ""), ("Which albums?", ""), ("OpenSubtitles.com username", "")],
+        cls.done = Run(cls, cls.s, SIGN_IN + [("Username", ""), ("What music quality", ""), ("What should Lidarr look for", ""), ("OpenSubtitles.com username", "")],
                       [("Password", [JF_PASSWORD, DL_PASSWORD])], aide_rc=0, report="")()
 
     def test_changes_nothing(self):
@@ -958,8 +957,8 @@ class SecondRun(unittest.TestCase):
     def test_defaults_are_the_current_answers(self):
         self.assertTrue(any("Username [dob]" in p for p in self.done.prompts))
         self.assertTrue(any("Countries (comma-separated) [Netherlands]" in p for p in self.done.prompts))
-        self.assertTrue(any("Which? [2]" in p for p in self.done.prompts))
-        self.assertTrue(any("Which albums? [1]" in p for p in self.done.prompts))
+        self.assertTrue(any("What music quality should Lidarr get? [2]" in p for p in self.done.prompts))
+        self.assertTrue(any("from each artist you have? [1]" in p for p in self.done.prompts))
 
 
 class ChangedAnswers(unittest.TestCase):
@@ -967,7 +966,7 @@ class ChangedAnswers(unittest.TestCase):
     def setUpClass(cls):
         cls.s = Stack(cls)
         Run(cls, cls.s, FIRST["inputs"], FIRST["secrets"])()
-        cls.done = Run(cls, cls.s, SIGN_IN + [("Countries", "Switzerland"), ("Which?", "1"), ("Which albums?", "2"), ("OpenSubtitles.com username", "subs-me")],
+        cls.done = Run(cls, cls.s, SIGN_IN + [("Countries", "Switzerland"), ("What music quality", "1"), ("What should Lidarr look for", "2"), ("OpenSubtitles.com username", "subs-me")],
                       [("OpenSubtitles.com password", "os-secret"), ("Password", [JF_PASSWORD, DL_PASSWORD])])()
 
     def test_new_country_restarts_the_stack(self):
@@ -1000,7 +999,7 @@ class YouTube(unittest.TestCase):
         cls.before = read_env(cls.s)
         cls.profiles = copy.deepcopy(cls.s.arrs["lidarr"].profiles)
         # What a second run asks, with its earlier answers kept.
-        cls.again = SIGN_IN + [("Username", ""), ("Which?", ""), ("Which albums?", ""), ("OpenSubtitles.com username", "")]
+        cls.again = SIGN_IN + [("Username", ""), ("What music quality", ""), ("What should Lidarr look for", ""), ("OpenSubtitles.com username", "")]
         yes = [("last resort?", "y"), ("Keep the AcoustID key", "")]
         cls.on = Run(cls, cls.s, cls.again + yes, [("Password", JF_PASSWORD), ("AcoustID API key", ["wrong-key", ACOUSTID_KEY])])()
         cls.env = read_env(cls.s)
@@ -1081,12 +1080,12 @@ class YouTube(unittest.TestCase):
         self.assertEqual(read_env(self.s)["YOUTUBE_API_KEY"], self.env["YOUTUBE_API_KEY"])
         self.assertIsNotNone(self.provider("indexer"))
 
-        lossless = Run(self, self.s, self.again[:2] + [("Which?", "1")] + self.again[3:], [("Password", JF_PASSWORD)])()
+        lossless = Run(self, self.s, self.again[:2] + [("What music quality", "1")] + self.again[3:], [("Password", JF_PASSWORD)])()
         self.assertIn("Skipped: YouTube has nothing lossless", lossless.output)
         self.assertIsNone(self.provider("indexer"))
         self.assertEqual(read_env(self.s)["COMPOSE_PROFILES"], "")
         # As setUpClass left it, for the other tests.
-        Run(self, self.s, self.again[:2] + [("Which?", "2")] + self.again[3:] + [("last resort?", "y"), ("Keep the AcoustID key", "n")],
+        Run(self, self.s, self.again[:2] + [("What music quality", "2")] + self.again[3:] + [("last resort?", "y"), ("Keep the AcoustID key", "n")],
             [("Password", JF_PASSWORD), ("AcoustID API key", ACOUSTID_KEY)])()
 
 
@@ -1123,7 +1122,7 @@ class Answers(unittest.TestCase):
 
     def test_no_music_library_leaves_lidarr_unwired_but_logged_in(self):
         s = Stack(self, music=False)
-        run = Run(self, s, FIRST["inputs"] + [("Folder for new music", "none")], FIRST["secrets"])()
+        run = Run(self, s, FIRST["inputs"] + [("put new music", "none")], FIRST["secrets"])()
         self.assertEqual(run.rc, 0, run.output)
         self.assertIn("Lidarr: not set up (no folder for music)", run.output)
         self.assertEqual(s.arrs["lidarr"].providers["downloadclient"], [])

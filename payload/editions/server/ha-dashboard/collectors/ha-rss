@@ -15,7 +15,7 @@ FEEDS = {
     "rss_bbc": "https://feeds.bbci.co.uk/news/uk/rss.xml",
     "rss_archlinux": "https://archlinux.org/feeds/news/",
 }
-# Your own local news: one feed address in this file. See first-boot.md.
+# Your own local news: one feed address in this file. See the welcome guide.
 LOCAL = "/etc/khione/local-news"
 
 

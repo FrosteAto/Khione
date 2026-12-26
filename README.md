@@ -432,6 +432,8 @@ ls -1 /var/log/khione/
 
 Khione is now installed and ready to use, tweak, and build on.
 
+**Khione Welcome** opens the first time you sign in, with the first things to set up and a button for each. After that, press Alt + Space and open **Khione Hub**: every tool Khione adds to your edition, in one window.
+
 ---
 
 <h2 align="center">Music Production Support</h2>
@@ -480,9 +482,13 @@ Miku V6 and VOCALOID6 aren't included, because they don't work under Wine.
 
 Pressing alt + space will open KRunner, which you can use to type in any program name or category and it will appear.
 
+## Where are Khione's own tools?
+
+All in **Khione Hub**. Press alt + space, type Khione and open it. Each tool is a button: setting up services, switching themes, adding Windows plugins, backing up and so on, depending on your edition.
+
 ## How do I update my programs?
 
-Just type yay into the terminal, it will find and update everything for you. Very handy.
+Arch's own packages update by themselves every day. For everything else, press **Update Everything Now** in Khione Hub, or just type yay into the terminal. Very handy.
 
 ## How do I get new programs?
 

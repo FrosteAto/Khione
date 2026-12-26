@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- What the password prompt says when khione-setup-window starts a tool with pkexec. Who may
+     answer it is the same as for any other program: an administrator. -->
+<policyconfig>
+  <vendor>Khione</vendor>
+  <vendor_url>https://github.com/FrosteAto/Khione</vendor_url>
+  <action id="org.khione.setup.downloads">
+    <description>Set up the download apps</description>
+    <message>Setting up downloads changes system settings, so it needs your password.</message>
+    <icon_name>folder-download</icon_name>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/khione-arr-setup</annotate>
+  </action>
+  <action id="org.khione.setup.jellyfin-plugins">
+    <description>Set up Jellyfin's plugins</description>
+    <message>Adding Jellyfin plugins changes system settings, so it needs your password.</message>
+    <icon_name>preferences-plugin</icon_name>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/khione-jellyfin-plugins</annotate>
+  </action>
+  <action id="org.khione.setup.backup">
+    <description>Set up off-site backups</description>
+    <message>Setting up backups changes system settings, so it needs your password.</message>
+    <icon_name>drive-harddisk</icon_name>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/khione-setup-backup</annotate>
+  </action>
+  <action id="org.khione.setup.vpn-device">
+    <description>Add a device to the VPN</description>
+    <message>Letting a new device into this server's VPN needs your password.</message>
+    <icon_name>network-vpn</icon_name>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/khione-vpn-add-device</annotate>
+  </action>
+</policyconfig>

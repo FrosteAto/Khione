@@ -2,8 +2,8 @@
 """Set up Khione's download apps and connect them to ProtonVPN.
 
 Run it once on a new server, after Jellyfin's setup wizard. Running it again is safe: it
-skips whatever is already done, and asks again so you can change an answer. Run
-"Set Up Downloads" from KRunner, or in a terminal:
+skips whatever is already done, and asks again so you can change an answer. Open
+"Set Up Downloads" from KRunner, or run it in a terminal:
 
     sudo khione-arr-setup
 
@@ -25,7 +25,6 @@ skips whatever is already done, and asks again so you can change an answer. Run
 11. Seerr: your Jellyfin libraries, Sonarr and Radarr.
 12. Accepts its own changes into AIDE's baseline, but only if nothing else changed.
 """
-import argparse
 import base64
 import hashlib
 import http.cookiejar
@@ -43,8 +42,22 @@ import urllib.request
 
 sys.path.insert(0, "/usr/local/lib/khione")
 import khione_setup as ks  # noqa: E402
-from khione_setup import Stop, ask, ask_secret, ask_yes, say  # noqa: E402
+from khione_setup import Stop, ask, ask_folder, ask_one, ask_secret, ask_yes, say  # noqa: E402
 
+ABOUT = {
+    "title": "Set Up Downloads",
+    "icon": "folder-download",
+    "root": True,
+    "intro": "Connects ProtonVPN, then sets up Sonarr, Radarr, Lidarr, Prowlarr, qBittorrent, Bazarr and Seerr to "
+             "find and download shows, films and music for your Jellyfin libraries. It takes about 10 minutes, most "
+             "of it downloading the apps. Running it again is safe: it offers your earlier answers and changes only "
+             "what you change.",
+    "needs": ["Your Jellyfin admin username and password, with your libraries already added in Jellyfin",
+              "A paid ProtonVPN plan. You'll make a key for this server on its website"],
+    "steps": ["Sign in to Jellyfin", "Folders", "ProtonVPN", "Start the apps and check the VPN", "One login",
+              "qBittorrent", "Sonarr, Radarr and Lidarr", "YouTube", "Prowlarr", "Bazarr", "Seerr",
+              "Update the security baseline"],
+}
 JELLYFIN = os.environ.get("KHIONE_JELLYFIN_URL", "http://127.0.0.1:8096").rstrip("/")
 ARR_DIR = "/etc/arr"
 DATA_DIR = "/var/lib/arr"
@@ -133,7 +146,6 @@ TUNING = {
 TUNING_SSD = {"max_active_downloads": (3, 100), "max_active_torrents": (5, 500)}
 TUNING_DISK = {"max_active_downloads": (3, 20), "max_active_torrents": (5, 60)}
 
-STEPS = 12
 
 
 class ApiError(Exception):
@@ -192,8 +204,8 @@ class Api:
         return self.call("PUT", path, body=body, **kw)
 
 
-def heading(number, title):
-    print(f"\n[{number}/{STEPS}] {title}")
+def step(number):
+    ks.step(number, ABOUT["steps"])
 
 
 def compose(*args):
@@ -432,27 +444,11 @@ def current_root(app):
 def choose_folder(app, candidates):
     a = ARRS[app]
     current = current_root(app)
-    say("")
-    if candidates:
-        say(f"Jellyfin's {a['kind']} folders:")
-        for number, folder in enumerate(candidates, 1):
-            say(f"  {number}. {folder}")
-        default = str(candidates.index(current) + 1) if current in candidates else (current or "1")
-        prompt = f"Where should {a['name']} put new {a['kind']}? A number, another folder, or \"none\""
-    else:
-        say(f"Jellyfin has no {a['kind']} library yet. Add one in Jellyfin for {a['name']} to fill,")
-        say(f"or give a folder now and add it to Jellyfin later.")
-        default = current or "none"
-        prompt = f"Folder for new {a['kind']}, or \"none\" to leave {a['name']} for later"
-    while True:
-        answer = ask(prompt, default)
-        if answer.lower() == "none":
-            return None
-        if answer.isdigit() and 1 <= int(answer) <= len(candidates):
-            return candidates[int(answer) - 1]
-        if answer.startswith("/") and os.path.isdir(answer):
-            return answer.rstrip("/") or "/"
-        say("Give a number from the list, a folder that exists (starting with /), or \"none\".")
+    if not candidates:
+        say(f"Jellyfin has no {a['kind']} library yet. Add one in Jellyfin for {a['name']} to fill, or pick a "
+            "folder now and add it to Jellyfin later.")
+    return ask_folder(f"Where should {a['name']} put new {a['kind']}?", candidates, current,
+                      f"Leave {a['name']} for later")
 
 
 def set_up_folders(jf, notes):
@@ -521,11 +517,11 @@ def set_up_proton():
     key = env.get("WIREGUARD_PRIVATE_KEY", "")
     if not (key and ask_yes("Keep the ProtonVPN key you gave before?")):
         say("Make a WireGuard key for this server, about 2 minutes:")
-        say(f"  1. Open {PROTON_KEYS_PAGE} and sign in")
-        say("  2. Name the key (like \"khione-downloads\") and pick GNU/Linux")
-        say("  3. Turn on NAT-PMP (Port Forwarding)")
-        say("  4. Pick any server marked P2P, then Create")
-        say("  5. Copy the PrivateKey line from the config it shows")
+        ks.steps(f"Open {PROTON_KEYS_PAGE} and sign in",
+                 'Name the key (like "khione-downloads") and pick GNU/Linux',
+                 "Turn on NAT-PMP (Port Forwarding)",
+                 "Pick any server marked P2P, then Create",
+                 "Copy the PrivateKey line from the config it shows")
         for _ in range(3):
             key = parse_wireguard_key(ask_secret("WireGuard PrivateKey"))
             if key:
@@ -554,9 +550,9 @@ def home_ip():
 
 
 def stop_stack(why):
-    say("Gluetun's last messages:")
+    ks.log("Gluetun's last messages:")
     for line in run(compose("logs", "--no-color", "--tail", "20", "gluetun")).stdout.splitlines()[-20:]:
-        say(f"  {line}")
+        ks.log(line)
     run(["systemctl", "disable", "--now", "arr.service"])
     raise Stop(f"{why}\nThe download apps are stopped again, and nothing else was set up.")
 
@@ -663,11 +659,9 @@ def login_in_use(qbt, bazarr, apps, user, password):
 
 
 def set_up_login(qbt, bazarr, apps):
-    current = arr_api("sonarr").get("/config/host").get("username") or os.environ.get("SUDO_USER", "")
-    say("One username and password for every download app's web page (Seerr uses your Jellyfin")
-    say("accounts instead).")
-    user = ask("Username", current)
-    password = ask_secret("Password")
+    current = arr_api("sonarr").get("/config/host").get("username") or ks.invoking_user()
+    say("One username and password for every download app's web page (Seerr uses your Jellyfin accounts instead).")
+    user, password = ks.ask_form(ks.text("Username", current), ks.secret("Password"))
     if login_in_use(qbt, bazarr, apps, user, password):
         say("That's the login they already use.")
         return user, password, False
@@ -808,24 +802,17 @@ def lidarr_profile(api, lossless):
 def ask_lidarr_quality(api, root):
     profiles = {p["id"]: p["name"] for p in api.get("/qualityprofile")}
     current = profiles.get(root.get("defaultQualityProfileId")) if root else None
-    say("Music quality for Lidarr:")
-    say("  1. Lossless only (FLAC): fewer releases, waits for lossless")
-    say("  2. Any quality now, upgraded to lossless when it turns up")
-    while True:
-        answer = ask("Which?", "1" if current == LOSSLESS else "2")
-        if answer in ("1", "2"):
-            return answer == "1"
+    return ask_one("What music quality should Lidarr get?", [
+        ("Lossless only", "FLAC. Fewer releases, and it waits for lossless"),
+        ("Anything, then lossless", "any quality now, upgraded when lossless turns up"),
+    ], 0 if current == LOSSLESS else 1) == 0
 
 
 def ask_lidarr_albums(root):
-    say("What Lidarr looks for, from each artist you have:")
-    say("  1. Everything they've done. On a big library that can be hundreds of albums")
-    say("  2. Only the albums you already have, plus new releases")
-    current = "2" if root and root.get("defaultMonitorOption") != "all" else "1"
-    while True:
-        answer = ask("Which albums?", current)
-        if answer in ("1", "2"):
-            return answer == "1"
+    return ask_one("What should Lidarr look for, from each artist you have?", [
+        ("Everything they've done", "on a big library that can be hundreds of albums"),
+        ("What you have, plus new releases", "only the albums already in your library, and new ones as they come out"),
+    ], 1 if root and root.get("defaultMonitorOption") != "all" else 0) == 0
 
 
 def set_up_arr(app, folder, user, password, jf_key, force_secrets):
@@ -910,9 +897,9 @@ def ask_acoustid_key(current):
     if current and ask_yes("Keep the AcoustID key you gave before?"):
         return current
     say("Every song is recognised by its sound before it's kept, which needs a free AcoustID key:")
-    say(f"  1. Open {ACOUSTID_KEYS_PAGE} and sign in")
-    say("  2. Name the application anything (like \"khione\"), and register it")
-    say("  3. Copy the API key it shows")
+    ks.steps(f"Open {ACOUSTID_KEYS_PAGE} and sign in",
+             'Name the application anything (like "khione"), and register it',
+             "Copy the API key it shows")
     for _ in range(3):
         key = ask_secret("AcoustID API key")
         accepted = acoustid_accepts(key) if key else False
@@ -947,10 +934,10 @@ def set_up_youtube(roots, downloads, notes):
         if was_on:
             switch_youtube_off(lidarr)
         return
-    say("When none of your sites have an album, Lidarr can take it from YouTube instead. The sound is")
-    say("about as good as a 160 kbps MP3, and Lidarr replaces it when a site has better. It uses your")
-    say("home connection, not the VPN, because YouTube often refuses VPN addresses. YouTube's terms")
-    say("don't allow downloading, so it's off unless you want it.")
+    say("When none of your sites have an album, Lidarr can take it from YouTube instead. The sound is about as "
+        "good as a 160 kbps MP3, and Lidarr replaces it when a site has better.")
+    say("It uses your home connection, not the VPN, because YouTube often refuses VPN addresses. YouTube's terms "
+        "don't allow downloading, so it's off unless you want it.")
     if not ask_yes("Use YouTube as a last resort?", was_on):
         if was_on:
             switch_youtube_off(lidarr)
@@ -1052,7 +1039,7 @@ def set_up_bazarr(bazarr, apps, notes):
     wanted_providers = providers + [p for p in SUBTITLE_PROVIDERS if p not in providers]
     if "opensubtitlescom" not in providers:
         say("Optional: an OpenSubtitles.com account finds many more subtitles (free at opensubtitles.com).")
-        os_user = ask("OpenSubtitles.com username, or Enter to skip")
+        os_user = ask("OpenSubtitles.com username", optional=True)
         if os_user:
             want("opensubtitlescom", "username", os_user)
             form["settings-opensubtitlescom-password"] = ask_secret("OpenSubtitles.com password")
@@ -1150,45 +1137,45 @@ def run_steps(jf, notes):
     if not info.get("StartupWizardCompleted"):
         raise Stop(f"Finish Jellyfin's setup wizard first: open {ks.guess_address(8096) or 'http://<server-ip>:8096'}"
                    " in a browser, create your admin account and add your libraries. Then run this again.")
-    heading(1, "Sign in to Jellyfin")
+    step(1)
     me, jf_password = ks.sign_in(jf)
 
-    heading(2, "Folders")
+    step(2)
     roots, downloads, folders_changed = set_up_folders(jf, notes)
     apps = list(roots)
 
-    heading(3, "ProtonVPN")
+    step(3)
     proton_changed = set_up_proton()
 
-    heading(4, "Start the apps and check the VPN")
+    step(4)
     _, port = start_and_check_vpn(folders_changed or proton_changed)
 
-    heading(5, "One login")
+    step(5)
     qbt = Qbittorrent()
     wait_for("qBittorrent", APP_WAIT, qbt.up)
     wait_for_apps(LOGIN_APPS)
     bazarr = bazarr_api()
     user, password, login_changed = set_up_login(qbt, bazarr, LOGIN_APPS)
 
-    heading(6, "qBittorrent")
+    step(6)
     set_up_qbittorrent(qbt, downloads, port)
 
-    heading(7, "Sonarr, Radarr and Lidarr")
+    step(7)
     jf_key, key_new = jellyfin_key(jf)
     for app in apps:
         say(f"{ARRS[app]['name']}:")
         set_up_arr(app, roots[app], user, password, jf_key, login_changed or key_new)
 
-    heading(8, "YouTube")
+    step(8)
     set_up_youtube(roots, downloads, notes)
 
-    heading(9, "Prowlarr")
+    step(9)
     set_up_prowlarr(apps)
 
-    heading(10, "Bazarr")
+    step(10)
     set_up_bazarr(bazarr, apps, notes)
 
-    heading(11, "Seerr")
+    step(11)
     set_up_seerr(me, jf_password, apps, roots, notes)
     return apps
 
@@ -1198,58 +1185,35 @@ def set_up():
     notes = []
     try:
         apps = run_steps(jf, notes)
-    except Stop as e:
-        print(f"\n{e}")
-        return 1
-    except KeyboardInterrupt:
-        print("\n\nStopped. What's done so far is kept; run this again to finish.")
-        return 130
     except (ApiError, Unreachable) as e:
-        print(f"\n{e}")
-        return 1
+        raise Stop(str(e)) from None
     except urllib.error.HTTPError as e:
-        print(f"\nJellyfin refused {urllib.parse.urlsplit(e.url).path} ({e.code}): "
-              f"{e.read()[:300].decode(errors='replace')}")
-        return 1
+        raise Stop(f"Jellyfin refused {urllib.parse.urlsplit(e.url).path} ({e.code}): "
+                   f"{e.read()[:300].decode(errors='replace')}") from None
     except urllib.error.URLError as e:
-        print(f"\nCouldn't reach Jellyfin: {e.reason}")
-        return 1
+        raise Stop(f"Couldn't reach Jellyfin: {e.reason}") from None
+    except BrokenPipeError:
+        raise
     except OSError as e:
-        print(f"\nStopped: {e}")
-        return 1
+        raise Stop(f"Stopped: {e}") from None
     finally:
         jf.sign_out()
 
-    heading(12, "AIDE baseline")
+    step(12)
     ks.accept_aide_baseline("khione-arr-setup", made_by_us, "Set Up Downloads' settings")
 
-    print("\nDone. The download apps' pages, from home or over the VPN:")
-    for name, url, what in addresses(apps):
-        say(f"{name:<12} {url:<26} {what}")
-    print("\nStill to do:")
-    say("1. Add torrent sites in Prowlarr: Indexers > Add Indexer. Give sites behind Cloudflare the")
-    say("   flaresolverr tag. Prowlarr hands them to Sonarr, Radarr and Lidarr by itself.")
-    say("2. Optional: show Sonarr and Radarr the shows and films you already have, so they don't")
-    say("   download them again: Series > Library Import, and Movies > Library Import. Lidarr finds")
-    say("   your music by itself.")
+    ks.finish("Done. The download apps are ready")
+    say("Their pages, from home or over the VPN:")
+    ks.pages(addresses(apps))
+    say("Still to do:")
+    ks.steps("Add torrent sites in Prowlarr: Indexers > Add Indexer. Give sites behind Cloudflare the flaresolverr "
+             "tag. Prowlarr hands them to Sonarr, Radarr and Lidarr by itself.",
+             "Optional: show Sonarr and Radarr the shows and films you already have, so they don't download them "
+             "again: Series > Library Import, and Movies > Library Import. Lidarr finds your music by itself.")
     for note in notes:
         say(note)
     return 0
 
 
-def main():
-    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
-    if os.geteuid() != 0:
-        os.execvp("sudo", ["sudo", sys.argv[0], *sys.argv[1:]])
-    try:
-        return set_up()
-    finally:
-        # Launched from KRunner, the terminal closes when this exits, so pause first.
-        try:
-            input("\nPress Enter to close: ")
-        except (EOFError, KeyboardInterrupt):
-            print()
-
-
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(ks.main(ABOUT, set_up))

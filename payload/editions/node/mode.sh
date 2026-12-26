@@ -6,10 +6,10 @@ MODE_NAME="node"
 OFFICIAL_PACKAGES=(
   linux-lts linux-lts-headers linux-firmware
   xorg plasma plasma-workspace greetd greetd-tuigreet kwallet kwallet-pam libsecret
-  kdialog
   ufw nano btop flatpak kitty dolphin fastfetch firefox sof-firmware git partitionmanager 7zip
-  python python-markdown python-pip python-pipx
+  python python-pip python-pipx
   avahi nss-mdns
+  pyside6             # Khione's own windows
   noto-fonts noto-fonts-cjk noto-fonts-emoji ttf-dejavu ttf-jetbrains-mono
   arch-audit informant audit
 )
@@ -21,11 +21,8 @@ SERVICES_MASK=( sleep.target suspend.target hibernate.target hybrid-sleep.target
 
 FIREWALL_RULES=()
 
-FIRST_BOOT_DIALOG_TITLE="Welcome to Khione Node"
-
-# Lets the user set the boot-time dashboard URL from KRunner instead of
-# manually pinning a Firefox tab -- see configure_dashboard_launcher().
-SETUP_DASHBOARD_LAUNCHER="true"
+# Set Dashboard Page: a web page that opens at every sign-in.
+DASHBOARD_LAUNCHER_DIR_REL="editions/node/dashboard"
 
 # See payload/editions/desktop/mode.sh for why fail2ban/CrowdSec/apparmor
 # are deliberately left out here.

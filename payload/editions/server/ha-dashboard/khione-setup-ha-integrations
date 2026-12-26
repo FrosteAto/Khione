@@ -1,0 +1,111 @@
+#!/usr/bin/python3 -I
+"""Add the Home Assistant integrations Khione's dashboard shows: weather (Met.no), this server's
+processor and memory (System Monitor), and internet speed (Speedtest.net).
+
+Running it again is safe. Open "Set Up Home Assistant" from KRunner, or run it in a terminal:
+
+    khione-setup-ha-integrations
+
+It uses the same steps as Home Assistant's own Add Integration button, over its REST API.
+Renaming the weather entity and switching on two sensors have no REST call, so it ends by
+saying how to do those.
+"""
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+sys.path.insert(0, "/usr/local/lib/khione")
+import khione_setup as ks  # noqa: E402
+from khione_setup import Stop, say  # noqa: E402
+
+HOME_ASSISTANT = os.environ.get("KHIONE_HASS_URL", "http://localhost:8123")
+ALREADY = ("already_configured", "single_instance_allowed")
+
+ABOUT = {
+    "title": "Set Up Home Assistant",
+    "icon": "go-home",
+    "root": False,
+    "intro": "Adds what the dashboard's weather, processor, memory and internet speed tiles need. It takes about 3 "
+             "minutes. Running it again is safe.",
+    "needs": ["Your Home Assistant account, made on its first page"],
+    "steps": ["Let this tool in", "Add the integrations"],
+}
+
+
+def call(token, path, body=None):
+    """Home Assistant's answer. Its refusals are answers too, so they come back the same way."""
+    request = urllib.request.Request(HOME_ASSISTANT + path, None if body is None else json.dumps(body).encode(), {
+        "Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=60) as response:
+            return response.status, json.load(response)
+    except urllib.error.HTTPError as e:
+        with e:
+            text = e.read().decode(errors="replace")
+        ks.log(f"{path} ({e.code}): {text[:500]}")
+        return e.code, {}
+    except (OSError, ValueError):
+        raise Stop(f"Home Assistant isn't answering at {HOME_ASSISTANT}. If the server has just started, give it a "
+                   "few minutes and run this again.") from None
+
+
+def sign_in():
+    say("Home Assistant needs to know this tool is yours, so make an access token for it:")
+    ks.steps(f"Open {HOME_ASSISTANT}/profile/security and sign in",
+             "At the bottom, under Long-lived access tokens, press Create token",
+             "Call it Khione, then copy the token it shows")
+    for _ in range(3):
+        token = ks.ask_secret("Access token")
+        status, config = call(token, "/api/config")
+        if status == 200:
+            return token, config
+        say("Home Assistant didn't accept that token. Copy the whole of it: it's about 180 characters.")
+    raise Stop("No working token, so nothing was changed.")
+
+
+def add(token, integration, details):
+    """Add one integration. Returns "added", "already there" or None if it didn't work."""
+    _, flow = call(token, "/api/config/config_entries/flow", {"handler": integration})
+    if flow.get("type") == "form":
+        _, flow = call(token, f"/api/config/config_entries/flow/{flow['flow_id']}", details)
+    if flow.get("type") == "create_entry":
+        return "added"
+    if flow.get("type") == "abort" and flow.get("reason") in ALREADY:
+        return "already there"
+    ks.log(f"{integration}: {json.dumps(flow)[:500]}")
+    return None
+
+
+def set_up():
+    ks.step(1, ABOUT["steps"])
+    token, config = sign_in()
+
+    ks.step(2, ABOUT["steps"])
+    # Met.no wants a place. Home Assistant asked for yours when you made your account.
+    place = {"location": {k: config.get(k) for k in ("latitude", "longitude")}, "elevation": config.get("elevation")}
+    # Home Assistant adds the weather itself on its first page, for one.
+    _, entries = call(token, "/api/config/config_entries/entry")
+    there = {entry["domain"] for entry in entries}
+    failed = []
+    for integration, name, details in (("met", "Weather", place), ("systemmonitor", "Processor and memory", {}),
+                                       ("speedtestdotnet", "Internet speed", {})):
+        result = "already there" if integration in there else add(token, integration, details)
+        say(f"{name}: {result or 'Home Assistant refused it'}")
+        if not result:
+            failed.append(name)
+
+    ks.finish("Nearly done: two things to do in Home Assistant")
+    if failed:
+        say(f"Not added: {', '.join(failed)}. Add them yourself in Home Assistant, under Settings > Devices & "
+            "services > Add integration.")
+    ks.steps(f"Open {HOME_ASSISTANT}/config/entities and find the weather entity, like weather.forecast_home. Open its "
+             "settings and change its entity ID to weather.home",
+             "On the same page, find sensor.system_monitor_processor_use and sensor.system_monitor_memory_usage. They "
+             "start switched off, so open the settings of each and turn on Enabled")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(ks.main(ABOUT, set_up))

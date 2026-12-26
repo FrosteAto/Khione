@@ -420,6 +420,11 @@ When = PreTransaction
 Exec = /usr/bin/informant check
 Depends = informant
 EOF
+    # informant counts every recent item as unread the first time it runs,
+    # and more than one unread item stops an update. This system was just
+    # installed from the newest packages, so none of that news is for it.
+    sudo informant read --all >/dev/null ||
+      echo "WARNING: couldn't mark old Arch news as read, so updates wait until you run: sudo informant read"
   fi
 
   sudo tee /etc/systemd/system/khione-auto-update.service >/dev/null <<'EOF'

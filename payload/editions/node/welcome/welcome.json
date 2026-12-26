@@ -1,0 +1,44 @@
+{
+  "title": "Welcome to Khione Node",
+  "intro": "Khione Node has one job: opening your dashboard in Firefox when you sign in.",
+  "steps": [
+    {
+      "title": "Choose your dashboard",
+      "text": "Give it the address of the page to show, like Home Assistant on your Khione Server.",
+      "buttons": [
+        {
+          "label": "Set Dashboard Page",
+          "app": "khione-set-dashboard-url"
+        }
+      ]
+    },
+    {
+      "title": "Change the look",
+      "text": "Khione comes with three complete themes. Switch between them whenever you like.",
+      "buttons": [
+        {
+          "label": "Choose a Theme",
+          "icon": "preferences-desktop-theme",
+          "app": "khione-theme-switcher"
+        }
+      ]
+    },
+    {
+      "title": "Stay up to date",
+      "text": "Updates install by themselves every day. They wait only when Arch has news you should read first, and AUR apps update only when you ask.",
+      "buttons": [
+        {
+          "label": "Update Everything Now",
+          "icon": "system-software-update",
+          "run": [
+            "kitty",
+            "--hold",
+            "sh",
+            "-c",
+            "sudo informant read; yay"
+          ]
+        }
+      ]
+    }
+  ]
+}

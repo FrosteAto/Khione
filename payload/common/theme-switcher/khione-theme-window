@@ -1,0 +1,127 @@
+#!/usr/bin/python3 -I
+"""Khione's theme picker: a picture of each theme, and which one is on now.
+
+khione-theme-switcher does the work. This shows how far it is.
+"""
+import json
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, "/usr/local/lib/khione")
+from khione_ui import application, card, column, heading, holding, icon, paragraph, row, scrolling  # noqa: E402
+from PySide6.QtCore import QProcess, QSize, Qt  # noqa: E402
+from PySide6.QtGui import QIcon, QImageReader, QPixmap  # noqa: E402
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QPushButton, QWidget  # noqa: E402
+
+HOME = os.path.expanduser("~")
+SWITCHER = f"{HOME}/.local/bin/khione-theme-switcher"
+THEMES = f"{HOME}/.local/share/khione/theme-profiles.json"
+WALLPAPERS = f"{HOME}/.local/share/khione/wallpapers"
+PICTURE = QSize(280, 175)
+
+
+class Window(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Khione Theme Switcher")
+        self.setWindowIcon(QIcon.fromTheme("preferences-desktop-theme"))
+        with open(THEMES) as f:
+            self.themes = json.load(f)["profiles"]
+        self.process = None
+        self.cards = QHBoxLayout()
+        self.status = paragraph("")
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 0)
+        self.bar.hide()
+        layout = column(
+            heading("Choose a theme"),
+            paragraph("A theme changes the colours, wallpaper, icons, cursor and panels together. If you've changed the "
+                      "panels yourself, the theme's own replace them. The panels disappear for a few seconds."),
+            scrolling(holding(self.cards)), self.bar, self.status)
+        layout.setContentsMargins(20, 20, 20, 20)
+        self.setLayout(layout)
+        self.draw()
+        self.resize(max(700, len(self.themes) * (PICTURE.width() + 40) + 60), 500)
+
+    def draw(self):
+        while item := self.cards.takeAt(0):
+            item.widget().hide()
+            item.widget().deleteLater()
+        now = colours_in_use()
+        for theme in self.themes:
+            on = theme["colorScheme"] == now
+            apply = QPushButton("Apply Again" if on else "Use This Theme")
+            apply.clicked.connect(lambda _=False, theme=theme: self.apply(theme))
+            apply.setEnabled(self.process is None)
+            name = heading(theme["name"], 1.1)
+            in_use = [icon("checkmark"), QLabel("In use")] if on else []
+            box = card(column(picture(theme), row(name, None, *in_use), paragraph(theme["description"]), row(apply, None),
+                              spacing=8))
+            box.setFixedWidth(PICTURE.width() + 28)
+            self.cards.addWidget(box, 0, Qt.AlignmentFlag.AlignTop)
+
+    def apply(self, theme):
+        self.theme, self.said = theme, ""
+        self.process = QProcess(self)
+        self.process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self.process.readyReadStandardOutput.connect(self.read)
+        self.process.finished.connect(self.ended)
+        self.process.errorOccurred.connect(self.did_not_start)
+        self.status.setText(f"Switching to {theme['name']}…")
+        self.bar.show()
+        self.draw()
+        self.process.start(SWITCHER, ["--apply-id", theme["id"]])
+
+    def read(self):
+        while self.process.canReadLine():
+            line = bytes(self.process.readLine()).decode(errors="replace").strip()
+            if line.startswith(":: "):
+                self.status.setText(line[3:])
+            elif line:
+                self.said = line
+
+    def did_not_start(self, error):
+        if error == QProcess.ProcessError.FailedToStart:
+            self.said = f"{SWITCHER} is missing."
+            self.ended(1)
+
+    def ended(self, code, _status=None):
+        self.read()
+        self.process = None
+        self.bar.hide()
+        self.status.setText(f"{self.theme['name']} is on." if code == 0 else f"That didn't work: {self.said}")
+        self.draw()
+
+    def closeEvent(self, event):
+        # Closing halfway would leave half of each theme, and it's only a few seconds.
+        if self.process is not None:
+            event.ignore()
+
+
+def colours_in_use():
+    return subprocess.run(["kreadconfig6", "--file", "kdeglobals", "--group", "General", "--key", "ColorScheme"],
+                          capture_output=True, text=True).stdout.strip()
+
+
+def picture(theme):
+    """The middle of the theme's wallpaper."""
+    reader = QImageReader(os.path.join(WALLPAPERS, theme["wallpaper"]))
+    size = reader.size().scaled(PICTURE, Qt.AspectRatioMode.KeepAspectRatioByExpanding)
+    reader.setScaledSize(size)
+    whole = QPixmap.fromImageReader(reader)
+    label = QLabel()
+    label.setPixmap(whole.copy((size.width() - PICTURE.width()) // 2, (size.height() - PICTURE.height()) // 2,
+                               PICTURE.width(), PICTURE.height()))
+    return label
+
+
+def main():
+    app = application(sys.argv, "Khione Theme Switcher", "khione-theme-switcher")
+    window = Window()
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

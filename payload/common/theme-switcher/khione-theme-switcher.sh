@@ -1,4 +1,7 @@
 #!/bin/bash
+# Applies one of Khione's themes: khione-theme-switcher --apply-id <id> [--no-reload]
+# With no arguments it opens the picker, khione-theme-window, which runs this and
+# shows the lines starting with "::" as progress.
 set -euo pipefail
 
 PROFILE_DIR="${KHIONE_KNSV_DIR:-$HOME/.local/share/khione/konsave-profiles}"
@@ -127,7 +130,6 @@ JSEOF
 
 apply_color_scheme() {
   local color_scheme="$1"
-  local interactive_mode="$2"
 
   [ -n "$color_scheme" ] || return 0
 
@@ -136,7 +138,7 @@ apply_color_scheme() {
   # so they repaint immediately (Dolphin, Konsole, System Settings, etc.).
   # Clear the key first so the tool doesn't skip with "already applied" —
   # konsave -a may have already written the same scheme name.
-  if [ "$interactive_mode" -eq 1 ] && command -v plasma-apply-colorscheme >/dev/null 2>&1 \
+  if command -v plasma-apply-colorscheme >/dev/null 2>&1 \
     && command -v kwriteconfig6 >/dev/null 2>&1; then
     kwriteconfig6 --file kdeglobals --group General --key ColorScheme --delete || true
     kwriteconfig6 --file kdeglobals --group General --key ColorSchemeHash --delete || true
@@ -381,28 +383,12 @@ find_konsave_bin() {
   return 1
 }
 
-pick_profile_kdialog() {
-  local -n _ids_ref=$1
-  local -n _labels_ref=$2
-  local -a args=()
-  local first=1
-  local i
-
-  for ((i = 0; i < ${#_ids_ref[@]}; i++)); do
-    local state="off"
-    if [ "$first" -eq 1 ]; then
-      state="on"
-      first=0
-    fi
-    args+=("${_ids_ref[$i]}" "${_labels_ref[$i]}" "$state")
-  done
-
-  kdialog --title "Khione Theme Switcher" \
-    --radiolist "Select a theme profile:" "${args[@]}"
-}
-
 main() {
-  local apply_id=""
+  if [ "$#" -eq 0 ]; then
+    exec khione-theme-window
+  fi
+
+  local selected=""
   local no_reload=0
 
   while [ "$#" -gt 0 ]; do
@@ -412,7 +398,7 @@ main() {
           echo "--apply-id requires a value." >&2
           exit 1
         fi
-        apply_id="$2"
+        selected="$2"
         shift 2
         ;;
       --no-reload)
@@ -426,18 +412,13 @@ main() {
     esac
   done
 
-  local interactive_mode=1
-  if [ -n "$apply_id" ]; then
-    interactive_mode=0
+  if [ -z "$selected" ]; then
+    echo "Say which theme: --apply-id <id>" >&2
+    exit 1
   fi
 
   if [ ! -d "$PROFILE_DIR" ]; then
     echo "Theme profile directory not found: $PROFILE_DIR" >&2
-    exit 1
-  fi
-
-  if [ "$interactive_mode" -eq 1 ] && ! command -v kdialog >/dev/null 2>&1; then
-    echo "kdialog is required for the Khione Theme Switcher." >&2
     exit 1
   fi
 
@@ -465,13 +446,11 @@ main() {
 
   local -a entry_ids=()
   local -a entry_names=()
-  local -a entry_desc=()
   local -a entry_knsv=()
   local -a entry_profile_names=()
   local -a entry_color_schemes=()
   local -a entry_wallpapers=()
   local -a entry_dotfiles=()
-  local -a entry_labels=()
 
   local row
   for row in "${entry_rows[@]}"; do
@@ -482,28 +461,12 @@ main() {
     fi
     entry_ids+=("$id")
     entry_names+=("$name")
-    entry_desc+=("$desc")
     entry_knsv+=("$knsv")
     entry_profile_names+=("$profile_name")
     entry_color_schemes+=("$color_scheme")
     entry_wallpapers+=("$wallpaper")
     entry_dotfiles+=("$dotfiles")
-    if [ -n "$desc" ]; then
-      entry_labels+=("$name - $desc")
-    else
-      entry_labels+=("$name")
-    fi
   done
-
-  local selected=""
-  if [ "$interactive_mode" -eq 1 ]; then
-    selected="$(pick_profile_kdialog entry_ids entry_labels || true)"
-    if [ -z "$selected" ]; then
-      exit 0
-    fi
-  else
-    selected="$apply_id"
-  fi
 
   local selected_idx=-1
   local i
@@ -515,7 +478,7 @@ main() {
   done
 
   if [ "$selected_idx" -lt 0 ]; then
-    echo "Invalid selection returned from UI: $selected" >&2
+    echo "There's no theme called $selected." >&2
     exit 1
   fi
 
@@ -536,7 +499,9 @@ main() {
     exit 1
   fi
 
+  echo ":: Unpacking $selected_name…"
   "$konsave_bin" -i "$selected_file" >/dev/null 2>&1
+  echo ":: Changing colours, icons and panels…"
   "$konsave_bin" -a "$selected_profile_name"
 
   # konsave -a restores an old Kara QML snapshot from the .knsv profile.
@@ -554,11 +519,7 @@ main() {
   fi
 
   if ! apply_theme_dotfiles "$selected_dotfiles_key" "$selected"; then
-    if [ "$interactive_mode" -eq 1 ] && command -v kdialog >/dev/null 2>&1; then
-      kdialog --title "Khione Theme Switcher" --sorry "Could not apply dotfiles for theme: $selected_name\n\nThe main theme has been applied successfully."
-    else
-      echo "Warning: Could not apply dotfiles for theme: $selected_name" >&2
-    fi
+    echo "Warning: Could not apply dotfiles for theme: $selected_name" >&2
     # Continue — dotfiles failure should not prevent the rest of the theme from applying.
   fi
 
@@ -569,26 +530,22 @@ main() {
       selected_wallpaper="$WALLPAPER_DIR/$selected_wallpaper"
     fi
     if ! patch_wallpaper_config "$selected_wallpaper"; then
-      if [ "$interactive_mode" -eq 1 ] && command -v kdialog >/dev/null 2>&1; then
-        kdialog --title "Khione Theme Switcher" --error "Failed to apply wallpaper: $selected_wallpaper"
-      else
-        echo "Failed to apply wallpaper: $selected_wallpaper" >&2
-      fi
+      echo "Failed to apply wallpaper: $selected_wallpaper" >&2
       exit 1
     fi
   fi
 
   # Ensure the color scheme is written to kdeglobals regardless of reload mode.
-  # konsave -a writes it too, but apply_color_scheme also handles the force-apply
-  # trick in interactive mode (below) that notifies running Qt apps.
+  # konsave -a writes it too, but apply_color_scheme (below) also makes running
+  # Qt apps repaint.
   if [ "$no_reload" -eq 1 ]; then
-    # Non-interactive / no-reload: just persist.
     if [ -n "$selected_color_scheme" ] && command -v kwriteconfig6 >/dev/null 2>&1; then
       kwriteconfig6 --file kdeglobals --group General --key ColorScheme "$selected_color_scheme" || true
     fi
   fi
 
   if [ "$no_reload" -eq 0 ]; then
+    echo ":: Restarting the panels…"
     refresh_plasma_theme
     refresh_running_kde_apps
 
@@ -597,7 +554,7 @@ main() {
     # app (Dolphin, Konsole, System Settings, etc.) so they repaint immediately.
     # Doing this after the restart ensures the notification reaches the new
     # plasmashell too.
-    apply_color_scheme "$selected_color_scheme" "$interactive_mode"
+    apply_color_scheme "$selected_color_scheme"
 
     # Apply cursor theme via the official Plasma tool AFTER plasmashell restarts.
     # konsave -a writes kcminputrc but the running compositor needs an explicit
@@ -644,6 +601,7 @@ main() {
     # containment/activity IDs may differ from the fresh Plasma session's.
     # Retry in a loop since the new plasmashell needs time to become responsive.
     if [ -n "$selected_wallpaper" ]; then
+      echo ":: Setting the wallpaper…"
       local wp_retries=0
       while [ "$wp_retries" -lt 10 ]; do
         if apply_wallpaper_qdbus "$selected_wallpaper"; then
@@ -652,14 +610,6 @@ main() {
         wp_retries=$((wp_retries + 1))
         sleep 2
       done
-    fi
-  fi
-
-  if [ "$interactive_mode" -eq 1 ] && command -v kdialog >/dev/null 2>&1; then
-    if [ "$no_reload" -eq 0 ]; then
-      kdialog --title "Khione Theme Switcher" --msgbox "Applied theme profile: $selected_name\n\nPlasma components were reloaded to apply changes immediately."
-    else
-      kdialog --title "Khione Theme Switcher" --msgbox "Applied theme profile: $selected_name"
     fi
   fi
 }

@@ -1,0 +1,30 @@
+[
+  {
+    "title": "This computer",
+    "tools": [
+      "khione-welcome",
+      {
+        "label": "Put the Rei Wallpaper Back",
+        "text": "On every screen and workspace.",
+        "icon": "preferences-desktop-wallpaper",
+        "run": [
+          "rei-wallpaper",
+          "--everywhere"
+        ]
+      },
+      "xfce-settings-manager",
+      {
+        "label": "Update Everything Now",
+        "text": "Shows any unread Arch news, then updates Arch's packages and AUR apps.",
+        "icon": "system-software-update",
+        "run": [
+          "kitty",
+          "--hold",
+          "sh",
+          "-c",
+          "sudo informant read; yay"
+        ]
+      }
+    ]
+  }
+]

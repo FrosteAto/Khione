@@ -1,0 +1,22 @@
+[
+  {
+    "title": "This computer",
+    "tools": [
+      "khione-set-dashboard-url",
+      "khione-theme-switcher",
+      "khione-welcome",
+      {
+        "label": "Update Everything Now",
+        "text": "Shows any unread Arch news, then updates Arch's packages and AUR apps.",
+        "icon": "system-software-update",
+        "run": [
+          "kitty",
+          "--hold",
+          "sh",
+          "-c",
+          "sudo informant read; yay"
+        ]
+      }
+    ]
+  }
+]

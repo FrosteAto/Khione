@@ -1,0 +1,52 @@
+{
+  "title": "Welcome to Khione ULW",
+  "intro": "Ultra-lightweight, with only the essentials, so you can build it up however you like.",
+  "steps": [
+    {
+      "title": "Find any app",
+      "text": "Press Alt + Space and type its name. Khione's own tools are in Khione Hub.",
+      "buttons": []
+    },
+    {
+      "title": "Files and terminal",
+      "text": "Both are on the panel at the top too.",
+      "buttons": [
+        {
+          "label": "Files",
+          "app": "thunar"
+        },
+        {
+          "label": "Terminal",
+          "app": "kitty"
+        }
+      ]
+    },
+    {
+      "title": "Make it yours",
+      "text": "Appearance, panel, keyboard shortcuts and everything else.",
+      "buttons": [
+        {
+          "label": "Settings",
+          "app": "xfce-settings-manager"
+        }
+      ]
+    },
+    {
+      "title": "Stay up to date",
+      "text": "Updates install by themselves every day. They wait only when Arch has news you should read first, and AUR apps update only when you ask.",
+      "buttons": [
+        {
+          "label": "Update Everything Now",
+          "icon": "system-software-update",
+          "run": [
+            "kitty",
+            "--hold",
+            "sh",
+            "-c",
+            "sudo informant read; yay"
+          ]
+        }
+      ]
+    }
+  ]
+}

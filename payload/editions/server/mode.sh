@@ -6,12 +6,12 @@ MODE_NAME="server"
 OFFICIAL_PACKAGES=(
   linux-lts linux-lts-headers linux-firmware
   xorg plasma plasma-workspace greetd greetd-tuigreet kwallet kwallet-pam libsecret
-  kdialog
   ufw nano btop flatpak kitty dolphin ark fastfetch firefox sof-firmware git partitionmanager 7zip wget unzip
-  python python-markdown python-pip python-pipx
+  python python-pip python-pipx
   openssh
   avahi nss-mdns
   darkhttpd  # serves the start page (khione-home.service)
+  pyside6             # Khione's own windows
   noto-fonts noto-fonts-cjk noto-fonts-emoji ttf-dejavu ttf-jetbrains-mono
   samba cockpit smartmontools
   pacman-contrib
@@ -141,14 +141,12 @@ JELLYFIN_THEME_DIR_REL="editions/server/jellyfin-theme"
 # The start page on port 80. Also uses the Jellyfin theme's fonts.
 LANDING_PAGE_DIR_REL="editions/server/home"
 JELLYFIN_PLUGINS_TOOL_REL="editions/server/jellyfin-plugins/khione-jellyfin-plugins"
-# Shared by the setup commands above and below (prompts, Jellyfin sign-in, AIDE).
-SETUP_LIB_REL="editions/server/lib/khione_setup.py"
+# What the setup tools share: their questions, and the window that shows them.
+SETUP_TOOLS_DIR_REL="editions/server/lib"
 
 # Off-site backup (restic -> rsync.net). Off-site-only this pass -- no
 # local second copy. See configure_backup_restic() in common.sh.
 SETUP_OFFSITE_BACKUP="true"
 BACKUP_DIR_REL="editions/server/backup"
-
-FIRST_BOOT_DIALOG_TITLE="Welcome to Khione Server"
 
 ICON_THEME_REL="YAMIS.tar.gz"

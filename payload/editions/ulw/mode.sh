@@ -5,9 +5,9 @@ MODE_NAME="ulw"
 
 OFFICIAL_PACKAGES=(
   xorg xfce4 greetd greetd-tuigreet gnome-keyring libsecret
-  zenity
+  python-gobject libadwaita   # Khione Welcome and Khione Hub
   ufw nano btop flatpak kitty thunar thunar-archive-plugin file-roller gvfs-smb smbclient fastfetch firefox sof-firmware git gparted 7zip geany
-  python python-markdown python-pip python-pipx
+  python python-pip python-pipx
   avahi nss-mdns
   noto-fonts noto-fonts-cjk noto-fonts-emoji ttf-dejavu ttf-jetbrains-mono ttf-jetbrains-mono-nerd
   xfce4-docklike-plugin xfce4-weather-plugin xfce4-genmon-plugin xfce4-pulseaudio-plugin
@@ -36,8 +36,6 @@ CURSOR_THEME_NAME="Rei-Moss-Regular"
 CURSOR_THEME_SIZE="32"
 
 KITTY_TRANSLUCENCY_FIX_REL="editions/ulw/kitty-translucency-fix"
-
-FIRST_BOOT_DIALOG_TITLE="Welcome to Khione ULW"
 
 # See payload/editions/desktop/mode.sh for why fail2ban/CrowdSec/apparmor
 # are deliberately left out here.

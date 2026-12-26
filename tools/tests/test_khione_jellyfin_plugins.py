@@ -368,7 +368,7 @@ class Run:
             for patch in self.patches():
                 stack.enter_context(patch)
             stack.enter_context(contextlib.redirect_stdout(output))
-            self.rc = (function or jp.main)()
+            self.rc = (function or (lambda: ks.main(jp.ABOUT, jp.set_up)))()
         self.output = output.getvalue()
         self.stub_calls = (self.tmp / "stub.log").read_text().splitlines()
         return self
@@ -390,9 +390,6 @@ class FirstRun(unittest.TestCase):
         self.assertEqual(self.run.rc, 0, self.run.output)
         self.assertIn("Done.", self.run.output)
         self.assertIn("Intro Skipper: finds intros", self.run.output)
-
-    def test_pauses_before_closing(self):
-        self.assertIn("Press Enter to close", self.run.prompts[-1])
 
     def test_adds_both_repositories_once(self):
         posts = self.run.calls("POST", "/Repositories")
@@ -470,7 +467,7 @@ class FirstRun(unittest.TestCase):
         self.assertIn("admin: already linked to Trakt", again.output)
 
     def test_second_run_saves_a_changed_answer(self):
-        again = Run(self, SIGN_IN + [("Only anime already on my list", "n")], SECRETS,
+        again = Run(self, SIGN_IN + [("Only update anime already", "n")], SECRETS,
                     fake=self.fake, server=self.run.server)()
         self.assertEqual(again.rc, 0, again.output)
         self.assertEqual(len(again.calls("POST", f"/Plugins/{jp.ANISYNC}/Configuration")), 2)
@@ -510,7 +507,6 @@ class Choices(unittest.TestCase):
         run.getpass = lambda prompt: next(passwords)
         run()
         self.assertEqual(run.rc, 1)
-        self.assertIn("Press Enter to close", run.prompts[-1])
         self.assertIn("didn't accept that username and password", run.output)
         self.assertIn("guest isn't an administrator", run.output)
         self.assertIn("nothing was changed", run.output)

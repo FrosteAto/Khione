@@ -485,7 +485,7 @@ configure_home_assistant_dashboard() {
 # ---------------------------------------------------------------------
 # Jellyfin runs as its own `jellyfin` user, which only sees media it has
 # group access to. Library folders (e.g. Samba shares made in Cockpit,
-# owned by the user) go in the shared `media` group -- first-boot.md has
+# owned by the user) go in the shared `media` group -- the welcome guide has
 # the one-time chgrp for them.
 # ---------------------------------------------------------------------
 configure_jellyfin() {
@@ -503,23 +503,54 @@ configure_jellyfin() {
   sudo install -d -m750 -o jellyfin -g jellyfin /var/lib/jellyfin/plugins
 }
 
-# khione_setup.py: the prompts, Jellyfin sign-in and AIDE step that the
-# Server's interactive setup commands (khione-jellyfin-plugins,
-# khione-arr-setup) share. They import it from /usr/local/lib/khione.
-configure_setup_lib() {
-  local lib_file="$1"
-  if [[ -z "$lib_file" ]]; then
-    echo "No setup command library for this mode, skipping."
+# What the Server's setup tools (khione-arr-setup, khione-jellyfin-plugins,
+# khione-setup-backup, khione-vpn-add-device, khione-setup-ha-integrations)
+# share: khione_setup.py, which asks their questions, khione-setup-window,
+# which shows them in a window, and the wording of its password prompt.
+configure_setup_tools() {
+  local lib_dir="$1"
+  if [[ -z "$lib_dir" ]]; then
+    echo "No setup tools for this mode, skipping."
     return 0
   fi
-  echo "Installing the setup commands' shared library..."
-  sudo install -Dm644 "$lib_file" /usr/local/lib/khione/khione_setup.py
+  echo "Installing the setup tools' window..."
+  sudo install -Dm644 "$lib_dir/khione_setup.py" /usr/local/lib/khione/khione_setup.py
+  sudo install -Dm755 "$lib_dir/khione-setup-window" /usr/local/bin/khione-setup-window
+  sudo install -Dm644 "$lib_dir/org.khione.setup.policy" /usr/share/polkit-1/actions/org.khione.setup.policy
+}
+
+# A setup tool, and its entry in KRunner. The entry opens it in
+# khione-setup-window; typed in a terminal, it asks there instead.
+install_setup_tool() {
+  local tool_file="$1" name="$2" comment="$3" icon="$4" keywords="$5"
+  local command
+  command="$(basename "$tool_file")"
+  sudo install -Dm755 "$tool_file" "/usr/local/bin/$command"
+  sudo tee "/usr/share/applications/$command.desktop" >/dev/null <<EOF
+[Desktop Entry]
+Type=Application
+Name=$name
+Comment=$comment
+Icon=$icon
+Exec=/usr/local/bin/khione-setup-window $command
+Terminal=false
+Categories=System;
+Keywords=$keywords
+EOF
+}
+
+# What Khione's windows share: khione_launch.py (what their buttons do) and
+# khione_ui.py (the Qt pieces, unused on Xfce). They import both from here.
+install_window_library() {
+  echo "Installing the library Khione's windows share..."
+  sudo install -d -m755 /usr/local/lib/khione
+  sudo install -m644 "$1"/*.py /usr/local/lib/khione/
 }
 
 # khione-jellyfin-plugins: installs and sets up Trakt, TheTVDB, AniList,
 # Ani-Sync (MyAnimeList) and Intro Skipper. It can't run here: it signs in
 # with the admin account the setup wizard creates on first boot, so this
-# only installs the command and first-boot.md says when to run it.
+# only installs the command and the welcome window says when to run it.
 configure_jellyfin_plugins_tool() {
   local tool_file="$1"
   if [[ -z "$tool_file" ]]; then
@@ -531,19 +562,9 @@ configure_jellyfin_plugins_tool() {
     return 0
   fi
   echo "Installing khione-jellyfin-plugins..."
-  sudo install -Dm755 "$tool_file" /usr/local/bin/khione-jellyfin-plugins
-
-  # Same Terminal=true KRunner-launchable pattern as khione-setup-backup.desktop.
-  sudo tee /usr/share/applications/khione-jellyfin-plugins.desktop >/dev/null <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=Set Up Jellyfin Plugins
-Comment=Add Trakt and MyAnimeList sync, Skip Intro buttons and anime metadata to Jellyfin
-Icon=preferences-plugin
-Exec=/usr/local/bin/khione-jellyfin-plugins
-Terminal=true
-Categories=System;
-EOF
+  install_setup_tool "$tool_file" "Set Up Jellyfin Plugins" \
+    "Add Trakt and MyAnimeList sync, Skip Intro buttons and anime metadata to Jellyfin" \
+    preferences-plugin "trakt;myanimelist;anime;intro;"
 }
 
 # The Server's start page: darkhttpd serves /usr/share/khione-home on port
@@ -933,18 +954,9 @@ EOF
   fi
 
   if [[ -f "$assets_dir/khione-arr-setup" ]]; then
-    sudo install -Dm755 "$assets_dir/khione-arr-setup" /usr/local/bin/khione-arr-setup
-    # Same Terminal=true KRunner-launchable pattern as khione-jellyfin-plugins.desktop.
-    sudo tee /usr/share/applications/khione-arr-setup.desktop >/dev/null <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=Set Up Downloads
-Comment=Connect ProtonVPN and wire Sonarr, Radarr, Lidarr, Prowlarr, qBittorrent, Bazarr and Seerr together
-Icon=folder-download
-Exec=/usr/local/bin/khione-arr-setup
-Terminal=true
-Categories=System;
-EOF
+    install_setup_tool "$assets_dir/khione-arr-setup" "Set Up Downloads" \
+      "Connect ProtonVPN and wire Sonarr, Radarr, Lidarr, Prowlarr, qBittorrent, Bazarr and Seerr together" \
+      folder-download "torrent;sonarr;radarr;lidarr;prowlarr;protonvpn;"
   fi
 }
 
@@ -954,12 +966,10 @@ EOF
 # decision -- no local second copy this pass. Secrets follow
 # configure_immich()'s convention exactly: generated once into root-only
 # files under /etc/khione-backup, never passed as a CLI arg (restic's own
-# --password-file and -o sftp.command flags keep them out of `ps`), never
+# --password-file and -o sftp.args flags keep them out of `ps`), never
 # regenerated on reinstall. The actual rsync.net account and SSH host-key
 # trust step can't be automated -- khione-setup-backup (installed below)
-# is the one-time interactive KRunner shortcut for that, mirroring
-# khione-setup-ha-integrations's "generate locally, require one manual
-# external step, prompt for what comes back" shape.
+# is the one-time tool for that.
 # ---------------------------------------------------------------------
 configure_backup_restic() {
   local assets_dir="$1"
@@ -990,17 +1000,9 @@ configure_backup_restic() {
     esac
   done
 
-  # Same Terminal=true KRunner-launchable pattern as khione-setup-ha-integrations.desktop.
-  sudo tee /usr/share/applications/khione-setup-backup.desktop >/dev/null <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=Set Up Off-Site Backup
-Comment=Connect this server's restic backups to your rsync.net account
-Icon=drive-harddisk
-Exec=/usr/local/bin/khione-setup-backup
-Terminal=true
-Categories=System;
-EOF
+  install_setup_tool "$assets_dir/khione-setup-backup" "Set Up Off-Site Backup" \
+    "Connect this server's nightly backups to your rsync.net account" \
+    drive-harddisk "backup;restic;rsync;"
 
   # etckeeper gives /etc useful history for disaster recovery; folded in
   # here since it exists only in service of this feature (restic backs
@@ -1021,7 +1023,7 @@ EOF
 # reinstall (same as configure_immich's secrets) -- every device's config
 # depends on it. Devices, and the hostname they dial, are added afterwards
 # with khione-vpn-add-device. Forwarding 51820/udp on the router can't be
-# automated; first-boot.md covers it.
+# automated; the welcome guide covers it.
 # ---------------------------------------------------------------------
 configure_vpn() {
   local assets_dir="$1" subnet="$2"
@@ -1030,148 +1032,35 @@ configure_vpn() {
     return 0
   fi
   echo "Installing WireGuard VPN..."
-  sudo install -Dm755 "$assets_dir/khione-vpn-add-device" /usr/local/bin/khione-vpn-add-device
+  install_setup_tool "$assets_dir/khione-vpn-add-device" "Add VPN Device" \
+    "Let a phone or laptop reach this server from anywhere" \
+    network-vpn "wireguard;phone;laptop;remote;"
   sudo install -m644 "$assets_dir/khione-ddns.service" "$assets_dir/khione-ddns.timer" /etc/systemd/system/
 
   if ! sudo test -f /etc/wireguard/wg0.conf; then
     printf '[Interface]\nAddress = %s.1/24\nListenPort = 51820\nPrivateKey = %s\n' "${subnet%.*}" "$(wg genkey)" |
       sudo install -Dm600 /dev/stdin /etc/wireguard/wg0.conf
   fi
-
-  # Same Terminal=true KRunner-launchable pattern as khione-setup-backup.desktop.
-  sudo tee /usr/share/applications/khione-vpn-add-device.desktop >/dev/null <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=Add VPN Device
-Comment=Let a phone or laptop reach this server from anywhere
-Icon=network-vpn
-Exec=/usr/local/bin/khione-vpn-add-device
-Terminal=true
-Categories=System;
-EOF
   systemctl_live daemon-reload
 }
 
 # ---------------------------------------------------------------------
-# KRunner-launchable shortcut for the one manual step first-boot.md
-# can't fully script: adding the Weather/System Monitor/Speedtest.net
-# integrations. Shows up by name in KRunner (Alt+Space) via a plain
-# .desktop entry -- no custom runner needed, the stock Application
-# Launcher runner already surfaces any .desktop file here.
-#
-# khione-setup-ha-integrations adds them via HA's config_entries flow
-# REST API -- the same API the frontend's own "+ Add Integration"
-# button calls. Runs as the plain desktop user, no pkexec: it only
-# talks to HA over localhost:8123. Needs one long-lived access token,
-# pasted once (profile -> Security -> Long-Lived Access Tokens in the
-# HA UI) -- minting that token needs an already-logged-in HA session,
-# so it's the one piece of this that has to stay a human step. Renaming
-# the weather entity to weather.home and enabling the two disabled-by-
-# default System Monitor sensors are still a couple of manual clicks
-# after this runs: entity-registry changes go through HA's websocket
-# API, not the plain REST surface this script uses, and confirming a
-# websocket client's exact command shape isn't worth it for two
-# checkbox clicks. See first-boot.md for those.
-#
-# There used to be a second shortcut here for installing HACS. Removed
-# 2026-11-28, confirmed live on Khione-SVR: HA 2026.11 folded HACS into
-# core as a built-in "Marketplace" integration and now refuses to let
-# HACS install itself as a custom integration at all ("HACS does not
-# work on Home Assistant 2026.11 and newer... replaced by the native
-# Marketplace integration"). Every future install pulls
-# home-assistant:stable, which only ever means 2026.11+ from here on,
-# so that shortcut could never work again -- pyscript (what it existed
-# for) is just Settings -> Marketplace -> Discover -> search "pyscript"
-# -> Install now, no separate HACS step or GitHub device-code at all.
+# Set Up Home Assistant: adds the Weather, System Monitor and
+# Speedtest.net integrations the dashboard shows, through the same
+# config-flow API as Home Assistant's own Add Integration button. It
+# needs an access token, which only a signed-in person can make, so it
+# can't run here. HACS has no tool of its own: Home Assistant 2026.11
+# made it the built-in Marketplace, where pyscript is a normal install.
 # ---------------------------------------------------------------------
-configure_ha_desktop_shortcuts() {
+configure_ha_setup_tool() {
   local dashboard_dir="$1"
   if [[ -z "$dashboard_dir" ]]; then
-    echo "No HA dashboard for this mode, skipping the HA setup shortcuts."
+    echo "No HA dashboard for this mode, skipping its setup tool."
     return 0
   fi
-  echo "Installing the KRunner shortcut for HA integration setup..."
-
-  sudo install -Dm755 /dev/stdin /usr/local/bin/khione-setup-ha-integrations <<'EOF'
-#!/bin/bash
-set -uo pipefail
-# Same reasoning as khione-install-hacs: this runs inside a Terminal=true
-# desktop launch, so the EXIT trap guarantees there's always a pause (and
-# the output above it to actually read) before the window can close.
-trap 'echo; read -r -p "Press Enter to close: " _ || true' EXIT
-
-token="$(kdialog --title "Khione: Finish HA setup" --password "Paste a Home Assistant long-lived access token.\n\nCreate one in HA: your profile (bottom-left) -> Security -> Long-Lived Access Tokens -> Create Token.")"
-if [[ -z "${token:-}" ]]; then
-  exit 0
-fi
-
-# Deliberately plain `curl -s`, not `-f`: `-f` discards the response body on
-# any non-2xx status, which was hiding exactly the error text that would
-# explain a failure (401, a rejected handler, a "form" step wanting real
-# data instead of the empty confirm below, ...).
-add_integration() {
-  local handler="$1" confirm_data="${2:-{\}}" resp flow_id resp2 flow_type
-  resp="$(curl -s -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-    -X POST -d "{\"handler\": \"$handler\"}" http://localhost:8123/api/config/config_entries/flow)"
-  flow_id="$(echo "$resp" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("flow_id",""))' 2>/dev/null)"
-  if [[ -z "$flow_id" ]]; then
-    echo "$handler -- could not start its setup. Response:"
-    echo "  $resp"
-    return 0
-  fi
-  resp2="$(curl -s -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-    -X POST -d "$confirm_data" "http://localhost:8123/api/config/config_entries/flow/$flow_id")"
-  flow_type="$(echo "$resp2" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("type",""))' 2>/dev/null)"
-  if [[ "$flow_type" == "create_entry" ]]; then
-    echo "$handler -- added."
-  else
-    echo "$handler -- started but didn't finish (probably needs real form data, not an empty confirm). Response:"
-    echo "  $resp2"
-  fi
-}
-
-# Met.no's confirm step wants real location data, not an empty {} --
-# confirmed live (2026-11-28): {"errors":{"location":"required key not
-# provided","elevation":"required key not provided"}}. HA already has this
-# instance's home location from onboarding -- /api/config is a stable,
-# documented REST endpoint that returns it, so pulling from there instead
-# of asking the user (or guessing coordinates) for data HA already has.
-home_cfg="$(curl -s -H "Authorization: Bearer $token" http://localhost:8123/api/config)"
-met_data="$(echo "$home_cfg" | python3 -c '
-import json, sys
-c = json.load(sys.stdin)
-print(json.dumps({
-    "location": {"latitude": c["latitude"], "longitude": c["longitude"]},
-    "elevation": c["elevation"],
-}))
-' 2>/dev/null)"
-if [[ -z "$met_data" ]]; then
-  echo "met -- could not read this instance's location from /api/config, skipping. Response:"
-  echo "  $home_cfg"
-else
-  add_integration met "$met_data"
-fi
-add_integration systemmonitor
-add_integration speedtestdotnet
-
-echo
-echo "Two manual bits left (Settings -> Entities in HA, for whichever of"
-echo "the above actually got added):"
-echo " - rename the weather entity (added as something like weather.forecast_home) to weather.home"
-echo " - enable sensor.system_monitor_processor_use and"
-echo "   sensor.system_monitor_memory_usage (they start disabled)"
-EOF
-
-  sudo tee /usr/share/applications/khione-setup-ha-integrations.desktop >/dev/null <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=Finish Home Assistant integrations
-Comment=Add the Weather, System Monitor, and Speedtest.net integrations
-Icon=preferences-system-network
-Exec=/usr/local/bin/khione-setup-ha-integrations
-Terminal=true
-Categories=System;
-EOF
+  install_setup_tool "$dashboard_dir/khione-setup-ha-integrations" "Set Up Home Assistant" \
+    "Add the weather, processor, memory and internet speed the dashboard shows" \
+    go-home "integrations;weather;speedtest;dashboard;"
 }
 
 configure_greetd() {
@@ -1531,123 +1420,85 @@ EOF
   sudo -u "$arch_user" kwriteconfig6 --file kded5rc --group Module-plasma-welcome --key autoload false || true
 }
 
-install_first_boot_dialog_autostart_required() {
-  local arch_user="$1"
-  local markdown_file="$2"
-  local dialog_title="${3:-Khione}"
-  local renderer_source="${4:-$(dirname "$markdown_file")/render-first-boot-dialog.py}"
-  local welcome_source="${5:-$(dirname "$renderer_source")/khione-welcome}"
+# Khione Welcome, which opens at the first login, and Khione Hub, which has a
+# button for every tool Khione adds. $3 is the edition's own content:
+# welcome.json (the first steps), hub.json (the tools), logo.png and, except
+# on ULW, guide.md.
+install_welcome_and_hub() {
+  local arch_user="$1" common_dir="$2" content_dir="$3"
+  echo "Installing Khione Welcome and Khione Hub..."
 
-  local required
-  for required in "$markdown_file" "$renderer_source" "$welcome_source"; do
-    if [ ! -f "$required" ]; then
-      echo "Missing required first-boot dialog file: $required"
-      exit 1
-    fi
-  done
+  sudo install -Dm755 "$common_dir/welcome/khione-welcome" /usr/local/bin/khione-welcome
+  sudo install -Dm755 "$common_dir/hub/khione-hub" /usr/local/bin/khione-hub
+  sudo rm -rf /usr/local/share/khione/welcome
+  sudo install -d -m755 /usr/local/share/khione/welcome
+  sudo install -m644 "$content_dir"/* /usr/local/share/khione/welcome/
 
-  echo "Installing the welcome page (first login, then the Khione Welcome app entry)..."
-
-  local state_dir="/home/$arch_user/.config/khione"
-  local bin_dir="/home/$arch_user/.local/bin"
-  local apps_dir="/home/$arch_user/.local/share/applications"
-  local autostart_dir="/home/$arch_user/.config/autostart"
-  local welcome_script="$bin_dir/khione-welcome"
-
-  sudo -u "$arch_user" mkdir -p "$bin_dir" "$apps_dir" "$autostart_dir" "$state_dir"
-  sudo -u "$arch_user" cp "$markdown_file" "$state_dir/first-boot-dialog.md"
-  printf '%s\n' "$dialog_title" | sudo -u "$arch_user" tee "$state_dir/first-boot-dialog-title.txt" >/dev/null
-  sudo -u "$arch_user" install -m755 "$renderer_source" "$bin_dir/khione-render-first-boot-dialog.py"
-  sudo -u "$arch_user" install -m755 "$welcome_source" "$welcome_script"
-
-  # .desktop files can't expand ~ or $HOME, hence the absolute paths.
-  sudo -u "$arch_user" tee "$autostart_dir/khione-first-boot-dialog.desktop" >/dev/null <<EOF
-[Desktop Entry]
-Type=Application
-Name=Khione First Boot Message
-Exec=$welcome_script --first-boot
-X-KDE-autostart-after=plasma-desktop
-OnlyShowIn=KDE;XFCE;
-EOF
-
-  # KRunner, and Xfce's app finder on ULW, both list ~/.local/share/applications.
-  sudo -u "$arch_user" tee "$apps_dir/khione-welcome.desktop" >/dev/null <<EOF
+  sudo install -Dm644 /dev/stdin /usr/share/applications/khione-welcome.desktop <<EOF
 [Desktop Entry]
 Type=Application
 Name=Khione Welcome
-Comment=Show the welcome page from your first login again
+Comment=What to do first, and how things work
 Icon=help-about
-Exec=$welcome_script
+Exec=/usr/local/bin/khione-welcome
 Terminal=false
 Categories=System;
+Keywords=guide;help;start;setup;
+EOF
+  sudo install -Dm644 /dev/stdin /usr/share/applications/khione-hub.desktop <<EOF
+[Desktop Entry]
+Type=Application
+Name=Khione Hub
+Comment=Every tool Khione adds, in one place
+Icon=/usr/local/share/khione/welcome/logo.png
+Exec=/usr/local/bin/khione-hub
+Terminal=false
+Categories=System;
+Keywords=tools;setup;settings;commands;
+EOF
+
+  local autostart_dir="/home/$arch_user/.config/autostart"
+  sudo -u "$arch_user" mkdir -p "$autostart_dir"
+  sudo -u "$arch_user" tee "$autostart_dir/khione-welcome.desktop" >/dev/null <<EOF
+[Desktop Entry]
+Type=Application
+Name=Khione Welcome
+Exec=/usr/local/bin/khione-welcome --first-boot
+X-KDE-autostart-after=plasma-desktop
+OnlyShowIn=KDE;XFCE;
 EOF
 }
 
+# Set Dashboard Page, and the sign-in entry that opens the page it saves.
 configure_dashboard_launcher() {
-  local arch_user="$1"
-  echo "Installing dashboard URL launcher..."
+  local arch_user="$1" dashboard_dir="$2"
+  if [[ -z "$dashboard_dir" ]]; then
+    echo "No dashboard page for this mode, skipping."
+    return 0
+  fi
+  echo "Installing the dashboard page..."
 
-  local bin_dir="/home/$arch_user/.local/bin"
-  local apps_dir="/home/$arch_user/.local/share/applications"
-  local autostart_dir="/home/$arch_user/.config/autostart"
-  local state_dir="/home/$arch_user/.config/khione"
-  local set_script="$bin_dir/khione-set-dashboard-url"
-  local launch_script="$bin_dir/khione-dashboard-url-launch"
+  sudo install -m755 "$dashboard_dir"/{khione-set-dashboard-url,khione-dashboard-url-launch} /usr/local/bin/
 
-  sudo -u "$arch_user" mkdir -p "$bin_dir" "$apps_dir" "$autostart_dir" "$state_dir"
-
-  sudo -u "$arch_user" tee "$set_script" >/dev/null <<'EOF'
-#!/bin/bash
-set -uo pipefail
-
-STATE_DIR="$HOME/.config/khione"
-URL_FILE="$STATE_DIR/dashboard-url"
-mkdir -p "$STATE_DIR"
-
-current=""
-[ -f "$URL_FILE" ] && current="$(cat "$URL_FILE")"
-
-url="$(kdialog --title "Khione Dashboard" --inputbox "Page to open automatically on login:" "$current")"
-if [[ -z "${url:-}" ]]; then
-  exit 0
-fi
-
-printf '%s\n' "$url" >"$URL_FILE"
-kdialog --title "Khione Dashboard" --msgbox "Saved. It will open automatically on your next login."
-EOF
-  sudo -u "$arch_user" chmod +x "$set_script"
-
-  sudo -u "$arch_user" tee "$launch_script" >/dev/null <<'EOF'
-#!/bin/bash
-set -euo pipefail
-
-URL_FILE="$HOME/.config/khione/dashboard-url"
-[ -s "$URL_FILE" ] || exit 0
-
-exec firefox "$(cat "$URL_FILE")"
-EOF
-  sudo -u "$arch_user" chmod +x "$launch_script"
-
-  # KRunner's own Application plugin indexes ~/.local/share/applications,
-  # so dropping a .desktop file here is all "a new KRunner entry" needs --
-  # no custom DBus runner plugin required. Typing "dashboard" into
-  # Alt+Space finds this by Name/Keywords like any other app.
-  sudo -u "$arch_user" tee "$apps_dir/khione-set-dashboard-url.desktop" >/dev/null <<EOF
+  sudo install -Dm644 /dev/stdin /usr/share/applications/khione-set-dashboard-url.desktop <<EOF
 [Desktop Entry]
 Type=Application
-Name=Set Dashboard URL
-Comment=Choose the page Firefox opens automatically on login
-Exec=$set_script
+Name=Set Dashboard Page
+Comment=Choose the page Firefox opens when you sign in
+Exec=/usr/local/bin/khione-set-dashboard-url
 Icon=firefox
 Terminal=false
+Categories=Settings;
 Keywords=dashboard;homepage;url;firefox;
 EOF
 
+  local autostart_dir="/home/$arch_user/.config/autostart"
+  sudo -u "$arch_user" mkdir -p "$autostart_dir"
   sudo -u "$arch_user" tee "$autostart_dir/khione-dashboard-launch.desktop" >/dev/null <<EOF
 [Desktop Entry]
 Type=Application
 Name=Khione Dashboard
-Exec=$launch_script
+Exec=/usr/local/bin/khione-dashboard-url-launch
 X-KDE-autostart-after=plasma-desktop
 OnlyShowIn=KDE;XFCE;
 EOF
@@ -1742,6 +1593,7 @@ install_theme_switcher_required() {
   sudo -u "$arch_user" cp "$metadata_helper_source" "$metadata_helper_script"
   sudo -u "$arch_user" chmod +x "$switcher_script"
   sudo -u "$arch_user" chmod +x "$metadata_helper_script"
+  sudo install -m755 "$(dirname "$switcher_source")/khione-theme-window" /usr/local/bin/khione-theme-window
 
   sudo -u "$arch_user" find "$user_profiles_dir" -maxdepth 1 -type f -name '*.knsv' -delete
 
@@ -1831,11 +1683,12 @@ install_theme_switcher_required() {
 [Desktop Entry]
 Type=Application
 Name=Khione Theme Switcher
-Comment=Apply a saved KDE/Konsave profile
-Exec=$switcher_script
+Comment=Change the colours, wallpaper, icons and panels together
+Exec=/usr/local/bin/khione-theme-window
 Icon=preferences-desktop-theme
 Terminal=false
 Categories=Settings;DesktopSettings;
+Keywords=wallpaper;colours;appearance;
 EOF
 }
 

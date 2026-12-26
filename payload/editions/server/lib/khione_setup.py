@@ -1,16 +1,26 @@
-"""Shared by Khione Server's interactive setup commands (khione-jellyfin-plugins, khione-arr-setup).
+"""Shared by Khione Server's setup tools (Set Up Downloads, Set Up Jellyfin Plugins, Set Up Off-Site
+Backup, Set Up Home Assistant and Add VPN Device).
 
-Installed to /usr/local/lib/khione. The commands put that folder on sys.path and import this.
-Prompts, the Jellyfin client and admin sign-in, the server's own address, and the step that
-accepts a command's own changes into AIDE's baseline.
+Installed to /usr/local/lib/khione. The tools put that folder on sys.path and import this.
+How they talk to you, the Jellyfin client and admin sign-in, the server's own address, and the
+step that accepts a tool's own changes into AIDE's baseline.
+
+A tool runs in a terminal, or in the window khione-setup-window opens (from KRunner). It asks
+with the same functions either way. With --window, each call becomes one line of JSON on stdout
+for the window to draw, and each answer is one line of JSON on stdin.
 """
+import argparse
+import base64
 import getpass
 import json
 import os
+import pwd
 import re
 import shutil
 import socket
 import subprocess
+import sys
+import textwrap
 import time
 import urllib.error
 import urllib.parse
@@ -21,50 +31,278 @@ AIDE_NEW_DB = "/var/lib/aide/aide.db.new.gz"
 AIDE_REPORT_DIR = "/var/log"
 AIDE_SECTION_RE = re.compile(r"^(Added|Removed|Changed) entries:$")
 AIDE_ENTRY_RE = re.compile(r"^\S[^:]*: (/.*)$")
+WIDTH = 100
+
+# (what the window reads, what it writes), once --window has set it up.
+_window = None
 
 
 class Stop(Exception):
     """A problem the person running this can fix; the message says how."""
 
 
-def say(message=""):
-    print(f"    {message}" if message else "")
+# ---- running a tool ----
 
+def main(about, set_up):
+    """Run a setup tool: set_up() does the work and returns the exit code.
 
-def ask(prompt, default=""):
-    suffix = f" [{default}]" if default else ""
+    about describes the tool to the window: its title, icon and steps, what it's for (intro),
+    what to have ready (needs), and whether it changes the system (root).
+    """
+    parser = argparse.ArgumentParser(description=f"{about['title']}. {about['intro']}")
+    parser.add_argument("--about", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--window", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.about:
+        print(json.dumps(about))
+        return 0
+    if about["root"] and os.geteuid() != 0:
+        os.execvp("sudo", ["sudo", *sys.argv])
+    if args.window:
+        use_window()
     try:
-        answer = input(f"    {prompt}{suffix}: ").strip()
+        return set_up()
+    except Stop as e:
+        fail(str(e))
+        return 1
+    except KeyboardInterrupt:
+        fail("Stopped. What's done so far is kept; run this again to finish.")
+        return 130
+    except BrokenPipeError:
+        return 130  # the window was closed while this was working
+
+
+def use_window():
+    """Talk to the window. The programs a tool runs get neither end of that conversation:
+    they read nothing, and what they print goes to the window's details."""
+    global _window
+    _window = os.fdopen(os.dup(1), "w", buffering=1), os.fdopen(os.dup(0))
+    os.dup2(2, 1)
+    with open(os.devnull) as nothing:
+        os.dup2(nothing.fileno(), 0)
+
+
+def invoking_user():
+    """Who started this: the user behind sudo or the window's password prompt."""
+    if os.environ.get("SUDO_USER"):
+        return os.environ["SUDO_USER"]
+    return pwd.getpwuid(int(os.environ.get("PKEXEC_UID", os.getuid()))).pw_name
+
+
+def _send(message, **fields):
+    print(json.dumps({"khione": message, **fields}), file=_window[0])
+
+
+def _answer(**question):
+    _send("ask", **question)
+    try:
+        return json.loads(_window[1].readline())["answer"]
+    except ValueError:
+        raise KeyboardInterrupt from None  # the window was closed
+
+
+# ---- telling ----
+
+def step(number, titles):
+    """Start step `number` (from 1) of the tool's list."""
+    if _window:
+        _send("step", number=number)
+    else:
+        print(f"\n[{number}/{len(titles)}] {titles[number - 1]}")
+
+
+def say(message):
+    """A paragraph. A terminal wraps it."""
+    if _window:
+        _send("say", text=message)
+    else:
+        print(_wrap(message, "    "))
+
+
+def log(line):
+    """Technical output, for looking into a problem. The window keeps it under Details."""
+    print(f"      {line}" if not _window else line, flush=True)
+
+
+def steps(*items):
+    """Things for the person to do themselves, in order."""
+    if _window:
+        _send("steps", items=items)
+    else:
+        for number, item in enumerate(items, 1):
+            print(_wrap(item, f"      {number}. ", " " * 9))
+
+
+def copyable(label, value):
+    """Something to paste elsewhere, whole."""
+    if _window:
+        _send("copy", label=label, value=value)
+    else:
+        print(f"    {label}:\n\n{value}\n")
+
+
+def open_link(label, url):
+    """A page to open now. label says what it does, like "Sign in to MyAnimeList"."""
+    if _window:
+        _send("link", label=label, url=url)
+    else:
+        print(f"    {label}:\n\n{url}\n")
+
+
+def pages(rows):
+    """Web pages to come back to: (name, address, what it's for)."""
+    if _window:
+        _send("pages", rows=rows)
+    else:
+        for name, url, what in rows:
+            print(f"    {name:<12} {url:<26} {what}")
+
+
+def device_config(filename, config):
+    """A VPN device's settings: a code for a phone to scan, and the same as a file."""
+    if _window:
+        picture = subprocess.run(["qrencode", "-t", "PNG", "-s", "6", "-m", "2", "-o", "-"], input=config.encode(),
+                                 capture_output=True, check=True).stdout
+        _send("device", filename=filename, config=config, picture=base64.b64encode(picture).decode())
+    else:
+        print(subprocess.run(["qrencode", "-t", "ansiutf8"], input=config, capture_output=True, text=True,
+                             check=True).stdout)
+        say("Phone: scan that in the WireGuard app.")
+        say(f"Computer: save the text below as {filename} and import it in WireGuard.")
+        print(f"\n{config}")
+
+
+def finish(title):
+    """The work is done. What's said after this is what's left for the person to do."""
+    if _window:
+        _send("finish", title=title)
+    else:
+        print(f"\n{title}")
+
+
+def fail(message):
+    if _window:
+        _send("fail", text=message)
+    else:
+        print(f"\n{message}")
+
+
+def _wrap(text, first, rest=None):
+    return textwrap.fill(text, WIDTH, initial_indent=first, subsequent_indent=first if rest is None else rest,
+                         break_long_words=False, break_on_hyphens=False)
+
+
+# ---- asking ----
+
+def _read(prompt, read):
+    try:
+        return read(f"    {prompt}: ").strip()
     except EOFError:
         raise Stop("This needs answers typed in a terminal.") from None
-    return answer or default
+
+
+def ask_form(*fields):
+    """Ask for several things at once. Each field is text(...) or secret(...); returns the answers."""
+    if _window:
+        answers = _answer(kind="form", fields=fields)
+        return [answer.strip() or field["default"] for field, answer in zip(fields, answers)]
+    answers = []
+    for field in fields:
+        if field["secret"]:
+            answers.append(_read(f"{field['prompt']} (hidden)", getpass.getpass))
+            continue
+        suffix = f" [{field['default']}]" if field["default"] else ", or Enter to skip" if field["optional"] else ""
+        answers.append(_read(field["prompt"] + suffix, input) or field["default"])
+    return answers
+
+
+def text(prompt, default="", optional=False):
+    return {"prompt": prompt, "default": default, "optional": optional, "secret": False}
+
+
+def secret(prompt, optional=False):
+    return {"prompt": prompt, "default": "", "optional": optional, "secret": True}
+
+
+def ask(prompt, default="", optional=False):
+    return ask_form(text(prompt, default, optional))[0]
+
+
+def ask_secret(prompt, optional=False):
+    return ask_form(secret(prompt, optional))[0]
 
 
 def ask_yes(prompt, default=True):
-    answer = ask(f"{prompt} ({'Y/n' if default else 'y/N'})").lower()
+    if _window:
+        return _answer(kind="yes", prompt=prompt, default=default)
+    answer = _read(f"{prompt} ({'Y/n' if default else 'y/N'})", input).lower()
     return default if not answer else answer.startswith("y")
 
 
-def ask_secret(prompt):
-    try:
-        return getpass.getpass(f"    {prompt} (hidden): ").strip()
-    except EOFError:
-        raise Stop("This needs answers typed in a terminal.") from None
-
-
-def pick_numbers(question, count, default):
-    """Ask for numbers from a list of count items. Returns them 0-based; "none" gives []."""
+def ask_one(question, options, default=0):
+    """Pick one of options, each (name, what it means) or just a name. Returns its number, from 0."""
+    if _window:
+        return _answer(kind="one", prompt=question, options=options, default=default)
+    _list(options)
     while True:
-        answer = ask(f'{question} Numbers separated by spaces, or "none"', default)
+        answer = ask(question, str(default + 1))
+        if answer.isdigit() and 1 <= int(answer) <= len(options):
+            return int(answer) - 1
+        print(f"    Type a number from 1 to {len(options)}.")
+
+
+def ask_many(question, options, default=()):
+    """Pick any of options. Returns their numbers, from 0; none gives []."""
+    if _window:
+        return _answer(kind="many", prompt=question, options=options, default=list(default))
+    _list(options)
+    start = " ".join(str(n + 1) for n in default) or "none"
+    while True:
+        answer = ask(f'{question} Numbers separated by spaces, or "none"', start)
         if answer.lower() == "none":
             return []
         try:
             picks = sorted({int(n) for n in answer.replace(",", " ").split()})
         except ValueError:
             picks = []
-        if picks and all(1 <= n <= count for n in picks):
+        if picks and all(1 <= n <= len(options) for n in picks):
             return [n - 1 for n in picks]
-        say('Type numbers from the list, like "1 3", or "none".')
+        print('    Type numbers from the list, like "1 3", or "none".')
+
+
+def ask_folder(question, folders, default="", nothing="None"):
+    """Pick a folder: one of folders, or any other that exists. nothing names the choice of not
+    having one, which gives None. default is a folder, or empty for the first one."""
+    while True:
+        if _window:
+            answer = _answer(kind="folder", prompt=question, options=folders, default=default, nothing=nothing)
+        else:
+            _list(folders)
+            answer = ask(f'{question} {"A number, another folder" if folders else "A folder"}, or "none" '
+                         f"({nothing[:1].lower() + nothing[1:]})",
+                         str(folders.index(default) + 1) if default in folders else
+                         default or ("1" if folders else "none"))
+            if answer.isdigit() and 1 <= int(answer) <= len(folders):
+                answer = folders[int(answer) - 1]
+        if answer.lower() in ("", "none"):
+            return None
+        if answer.startswith("/") and os.path.isdir(answer):
+            return answer.rstrip("/") or "/"
+        say(f"There's no folder called {answer}. Its full address starts with /.")
+
+
+def wait_for_you(when):
+    """Wait until the person has done something elsewhere. when finishes "Continue once ..."."""
+    if _window:
+        _answer(kind="wait", prompt=f"Continue once {when}.")
+    else:
+        _read(f"Press Enter once {when}", input)
+
+
+def _list(options):
+    for number, option in enumerate(options, 1):
+        name, meaning = option if isinstance(option, (tuple, list)) else (option, "")
+        print(_wrap(f"{name}: {meaning}" if meaning else name, f"      {number}. ", " " * 9))
 
 
 class Jellyfin:
@@ -121,8 +359,7 @@ def sign_in(jf):
     """Sign in as a Jellyfin admin. Returns (user, password); jf.token is set."""
     # Jellyfin locks an admin out after 5 wrong passwords, so stop well before that.
     for _ in range(3):
-        name = ask("Jellyfin admin username")
-        password = ask_secret("Password")
+        name, password = ask_form(text("Jellyfin admin username"), secret("Password"))
         try:
             result = jf.call("POST", "/Users/AuthenticateByName", body={"Username": name, "Pw": password})
         except urllib.error.HTTPError as e:
@@ -202,8 +439,8 @@ def accept_aide_baseline(name, made_by_us, what):
         say(f"Accepted {len(paths)} changes, all from {what}. Report: {report}")
     elif outside:
         places = ", ".join(sorted({"/" + p.split("/")[1] for p in outside}))
-        say(f"AIDE also found {len(outside)} changes this didn't make (in {places}),")
-        say("so the baseline is unchanged. Look them over on the Security dashboard and accept them")
-        say(f"there if they're yours. Report: {report}")
+        say(f"AIDE also found {len(outside)} changes this didn't make (in {places}), so the baseline is "
+            f"unchanged. Look them over on the Security dashboard and accept them there if they're yours. "
+            f"Report: {report}")
     else:
         say(f"Couldn't read AIDE's report, so the baseline is unchanged. See {report}")

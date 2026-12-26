@@ -10,4 +10,5 @@ Type=oneshot
 # immich.service's TimeoutStartSec=900, just unbounded since restic's
 # run time isn't predictable.
 TimeoutStartSec=0
+ExecCondition=/usr/local/bin/khione-backup-run --is-set-up
 ExecStart=/usr/local/bin/khione-backup-run

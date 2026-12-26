@@ -1,0 +1,354 @@
+"""Khione Hub and Khione Welcome: every button they show leads to something the edition really has.
+
+Each edition's windows, setup tools and menu entries are installed into a temporary folder with the
+installer's own functions, then the two windows are opened there without a screen.
+
+    python3 -I tools/tests/test_khione_hub.py -v
+"""
+import configparser
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO = Path(__file__).resolve().parents[2]
+PAYLOAD = REPO / "payload"
+COMMON = PAYLOAD / "common/lib/common.sh"
+EDITIONS = ("desktop", "server", "node", "ulw")
+# Apps the buttons open that aren't Khione's, and the package each comes from.
+OTHERS = {"feishin": "feishin", "org.jellyfin.JellyfinDesktop": "jellyfin-desktop",
+          "com.bitwig.BitwigStudio": "bitwig-studio", "thunar": "thunar", "kitty": "kitty", "xfce-settings-manager": "xfce4"}
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+try:
+    import PySide6
+except ImportError:
+    PySide6 = None
+
+
+def load(path, name):
+    loader = importlib.machinery.SourceFileLoader(name, str(PAYLOAD / path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    sys.modules[name] = module
+    loader.exec_module(module)
+    return module
+
+
+launch = load("common/ui/khione_launch.py", "khione_launch")
+if PySide6:
+    load("common/ui/khione_ui.py", "khione_ui")
+hub = load("common/hub/khione-hub", "hub")
+welcome = load("common/welcome/khione-welcome", "welcome")
+
+INSTALL = r"""
+set -euo pipefail
+# Everything the installer would put on the system goes under $ROOT instead.
+source <(sed 's|/home/$arch_user|$ROOT/home/$arch_user|g' "$COMMON")
+sudo() {
+  if [[ "$1" == -u ]]; then shift 2; fi
+  local a args=()
+  for a in "$@"; do
+    case "$a" in /usr/*|/etc/*) a="$ROOT$a" ;; esac
+    args+=("$a")
+  done
+  case "${args[0]}" in pacman|env|systemctl) return 0 ;; esac
+  command "${args[@]}"
+}
+export -f sudo
+"""
+
+
+def install(edition, root):
+    """This edition's windows, tools and menu entries, installed under root."""
+    folder = PAYLOAD / "editions" / edition
+    script = [INSTALL, f'mkdir -p "$ROOT"/usr/local/bin "$ROOT"/usr/share/applications',
+              f'install_window_library "{PAYLOAD}/common/ui"',
+              f'install_welcome_and_hub tester "{PAYLOAD}/common" "{folder}/welcome"']
+    if edition != "ulw":
+        script.append(f'USER_ICONS="$ROOT/home/tester/.icons"; install_theme_switcher_required tester "{PAYLOAD}/editions" '
+                      + " ".join(f'"{PAYLOAD}/{path}"' for path in (
+                          "common/theme-switcher/theme-profiles.json", "common/theme-switcher/khione-theme-switcher.sh",
+                          "editions", "common/theme-switcher/theme-metadata-tool.py")))
+    if edition == "node":
+        script.append(f'configure_dashboard_launcher tester "{folder}/dashboard"')
+    if edition == "server":
+        script.append(f'configure_setup_tools "{folder}/lib"')
+        for call in re.findall(r'^ *(install_setup_tool "\$(?:.|\\\n)*?[^\\])$', COMMON.read_text(), re.M):
+            name = re.match(r'install_setup_tool "\$(\w+)/?([\w-]*)"', call)
+            tool = next(folder.glob(f"*/{name[2] or 'khione-jellyfin-plugins'}"))
+            script.append(call.replace(name[0], f'install_setup_tool "{tool}"'))
+    if edition == "desktop":
+        script.append(f'cd "{folder}/audio"; sudo install -m755 khione-plugins /usr/local/bin/; '
+                      "sudo install -m644 khione-plugins*.desktop /usr/share/applications/")
+    done = subprocess.run(["bash", "-c", "\n".join(script)], capture_output=True, text=True,
+                          env={"PATH": "/usr/bin:/bin", "ROOT": str(root), "COMMON": str(COMMON)})
+    assert done.returncode == 0, done.stdout + done.stderr
+    packages = (folder / "mode.sh").read_text()
+    for app, package in OTHERS.items():
+        if re.search(rf"(?<![\w-]){package}(?![\w-])", packages):
+            (root / f"usr/share/applications/{app}.desktop").write_text(f"[Desktop Entry]\nName={app}\nComment={app}\nIcon={app}\n")
+
+
+def entries(root):
+    for file in [*root.glob("usr/share/applications/*.desktop"),
+                 *root.glob("home/tester/.local/share/applications/*.desktop")]:
+        parsed = configparser.RawConfigParser()
+        parsed.optionxform = str
+        parsed.read(file)
+        yield file.stem, parsed["Desktop Entry"]
+
+
+class Installed(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.roots = {edition: Path(cls.tmp.name) / edition for edition in EDITIONS}
+        for edition, root in cls.roots.items():
+            root.mkdir()
+            install(edition, root)
+
+    def each(self):
+        for edition, root in self.roots.items():
+            with self.subTest(edition=edition), mock.patch.dict(os.environ, {
+                    "XDG_DATA_DIRS": f"{root}/usr/share", "XDG_DATA_HOME": f"{root}/home/tester/.local/share"}):
+                yield edition, root, root / "usr/local/share/khione/welcome"
+
+
+class Buttons(Installed):
+    def test_every_app_a_button_opens_is_there(self):
+        for edition, _, content in self.each():
+            ids = [item for group in json.loads((content / "hub.json").read_text())
+                   for item in group["tools"] if isinstance(item, str)]
+            ids += [button["app"] for step in json.loads((content / "welcome.json").read_text())["steps"]
+                    for button in step["buttons"] if "app" in button]
+            for app in ids:
+                self.assertIsNotNone(launch.entry(app), app)
+
+    def test_the_hub_has_every_tool_khione_installs(self):
+        for edition, root, content in self.each():
+            shown = {tool.get("app") for _, tools in hub.groups(content) for tool in tools}
+            ours = {app for app, _ in entries(root) if app.startswith("khione")} - {"khione-hub"}
+            self.assertEqual(ours - shown, set())
+
+    def test_every_menu_entry_starts_something_installed(self):
+        for edition, root, _ in self.each():
+            for app, entry in entries(root):
+                if "Exec" in entry:
+                    self.assertTrue(os.access(f"{root}{entry['Exec'].split()[0]}", os.X_OK), entry["Exec"])
+
+    def test_setup_tools_open_in_their_window(self):
+        tools = [entry["Exec"].split() for _, entry in entries(self.roots["server"]) if "setup-window" in entry.get("Exec", "")]
+        self.assertEqual(len(tools), 5)
+        for _, tool in tools:
+            self.assertTrue(os.access(self.roots["server"] / "usr/local/bin" / tool, os.X_OK), tool)
+
+    def test_jobs_are_ones_the_edition_has(self):
+        units = {path.name for folder in ("editions/server", "common/theming-guards")
+                 for path in (PAYLOAD / folder).rglob("*.service")}
+        for edition, _, content in self.each():
+            for _, tools in hub.groups(content):
+                for tool in tools:
+                    for key in ("label", "text", "icon"):
+                        self.assertTrue(tool[key], tool)
+                    job = tool.get("job", [])
+                    if job[:1] == ["systemctl"]:
+                        self.assertIn(job[-1], units)
+                        self.assertIn("skipped", tool)
+                    elif job:
+                        shipped = job[2].replace("~/.local/", "")
+                        self.assertTrue((PAYLOAD / "editions" / edition / "dotfiles/local" / shipped).exists())
+                    self.assertFalse(job and edition == "ulw", "the GTK window doesn't show how a job went")
+
+    def test_guides_have_a_page_for_each_heading(self):
+        for edition, _, content in self.each():
+            pages = welcome.guide(content)
+            self.assertEqual(bool(pages), edition != "ulw")
+            for title, text in pages:
+                self.assertTrue(title and text)
+
+    @unittest.skipUnless(PySide6, "PySide6 isn't installed")
+    def test_both_windows_open_with_all_their_buttons(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication, QPushButton
+        app = QApplication.instance() or QApplication([])
+        seen = {}
+
+        def look():
+            window = next(w for w in app.topLevelWidgets() if w.isVisible())
+            seen["buttons"] = [b.accessibleName() or b.text().replace("&", "")
+                               for b in window.findChildren(QPushButton) if b.isEnabled()]
+            window.close()
+
+        import khione_ui
+        for edition, _, content in self.each():
+            if edition == "ulw":
+                continue
+            with mock.patch.object(khione_ui, "application", lambda *_: app):
+                QTimer.singleShot(0, look)
+                hub.qt_window(content, hub.groups(content))
+                for _, tools in hub.groups(content):
+                    for tool in tools:
+                        self.assertIn(tool["label"], seen["buttons"])
+                steps = json.loads((content / "welcome.json").read_text())
+                QTimer.singleShot(0, look)
+                welcome.qt_window(content, steps)
+                for step in steps["steps"]:
+                    for button in step["buttons"]:
+                        self.assertIn(button["label"], seen["buttons"])
+
+
+    @unittest.skipUnless(PySide6, "PySide6 isn't installed")
+    def test_a_job_shows_how_it_went_and_can_run_again(self):
+        import khione_ui
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication, QLabel, QPushButton
+        app = QApplication.instance() or QApplication([])
+        tool = {"label": "Back Up Now", "text": "Sends a backup.", "icon": "document-send", "job": ["true"]}
+        seen = []
+
+        def look(window, button, tries=200):
+            texts = [label.text() for label in window.findChildren(QLabel) if label.text().startswith("Back Up Now: ")]
+            if texts and "working on it" not in texts[0]:
+                why = next(b for b in window.findChildren(QPushButton) if b.text().replace("&", "") == "Show Why")
+                seen.append((texts[0], button.isEnabled(), why.isVisible()))
+                window.close()
+            elif tries:
+                QTimer.singleShot(20, lambda: look(window, button, tries - 1))
+            else:
+                window.close()
+
+        def press():
+            window = next(w for w in app.topLevelWidgets() if w.isVisible())
+            button = next(b for b in window.findChildren(QPushButton) if b.accessibleName() == "Back Up Now")
+            button.click()
+            seen.append(button.isEnabled())
+            look(window, button)
+
+        for result in (("Done.", None), ("That didn't work.", ["kitty"])):
+            with mock.patch.object(khione_ui, "application", lambda *_: app), \
+                    mock.patch.object(hub, "do", lambda _: result):
+                QTimer.singleShot(0, press)
+                hub.qt_window("", [("Do it now", [tool])])
+        self.assertEqual(seen, [False, ("Back Up Now: done.", True, False),
+                                False, ("Back Up Now: that didn't work.", True, True)])
+
+
+class WhatTheButtonsRun(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+
+    def test_backing_up_is_skipped_until_its_set_up(self):
+        script = (PAYLOAD / "editions/server/backup/khione-backup-run").read_text()
+        for path in ("/etc/khione-backup", "/var/lib/hass", "/var/lib/khione-backup"):
+            self.assertIn(path, script)
+            script = script.replace(path, f"{self.tmp}{path}")
+        self.assertIn("ExecCondition=/usr/local/bin/khione-backup-run --is-set-up\n",
+                      (PAYLOAD / "editions/server/backup/khione-backup.service").read_text())
+
+        def is_set_up():
+            return subprocess.run(["bash", "-c", "systemd-cat() { :; }\n" + script, "run", "--is-set-up"]).returncode
+        self.assertEqual(is_set_up(), 1)
+        self.assertIn('"configured": false', (self.tmp / "var/lib/hass/snapshots/backup.json").read_text())
+        (self.tmp / "etc/khione-backup").mkdir(parents=True)
+        for name in ("repo.env", "restic-password"):
+            (self.tmp / "etc/khione-backup" / name).touch()
+        self.assertEqual(is_set_up(), 0)
+
+    def test_the_wallpaper_only_replaces_yours_when_asked(self):
+        log, image = self.tmp / "log", self.tmp / "rei.jpg"
+        image.touch()
+        for name, body in (("xrandr", "echo 'eDP-1 connected primary'"),
+                           ("xfconf-query", 'case "$*" in *count) echo 1;; *-s*) echo "$*" >>"$LOG";; *) echo /mine.jpg;; esac')):
+            (self.tmp / name).write_text(f"#!/bin/sh\n{body}\n")
+            (self.tmp / name).chmod(0o755)
+        script = (PAYLOAD / "editions/ulw/rootfs/usr/local/bin/rei-wallpaper").read_text()
+        script = re.sub(r"^IMG=.*", f"IMG={image}", script, flags=re.M)
+        for args, changed in (((), False), (("--everywhere",), True)):
+            subprocess.run(["sh", "-c", script, "rei-wallpaper", *args], check=True,
+                           env={"PATH": f"{self.tmp}:/usr/bin:/bin", "LOG": str(log)})
+            self.assertEqual(log.exists(), changed)
+
+    def test_steams_theme_is_kept_when_steam_hasnt_been_opened(self):
+        theme = self.tmp / "theme"
+        theme.mkdir()
+        source = PAYLOAD / "editions/desktop/dotfiles/local/share/Steam/millennium/themes/khione-mocha/generate.py"
+        (theme / "generate.py").write_text(source.read_text())
+        (theme / "client.css").write_text("shipped")
+        done = subprocess.run([sys.executable, "-I", str(theme / "generate.py"), "client"], capture_output=True, text=True,
+                              env={"HOME": str(self.tmp), "PATH": "/usr/bin"})
+        self.assertIn("Open it once first", done.stderr)
+        self.assertEqual((theme / "client.css").read_text(), "shipped")
+
+
+class Launch(unittest.TestCase):
+    def test_commands(self):
+        self.assertIsNone(launch.command({"app": "nothing-by-this-name"}))
+        self.assertEqual(launch.command({"open": "http://localhost"}), ["xdg-open", "http://localhost"])
+        self.assertEqual(launch.command({"job": ["python3", "~/x"]}), ["python3", os.path.expanduser("~/x")])
+
+    def systemd(self, start, show="ConditionResult=yes\nResult=success\n", stderr=""):
+        def run(argv, **_):
+            out, code = (show, 0) if "show" in argv else ("", start)
+            return subprocess.CompletedProcess(argv, code, out, stderr)
+        with mock.patch.object(launch.subprocess, "run", run):
+            return launch.do({"job": ["systemctl", "start", "khione-x.service"], "skipped": "Not set up."})
+
+    def test_a_job_says_how_it_went(self):
+        self.assertEqual(self.systemd(0), ("Done.", None))
+        self.assertEqual(self.systemd(0, "Result=exec-condition\nConditionResult=no\n"), ("Not set up.", None))
+        text, log = self.systemd(1, stderr="Job for khione-x.service failed")
+        self.assertEqual((text, log[-1]), ("That didn't work.", "khione-x.service"))
+        self.assertIn("password", self.systemd(1, stderr="Failed to start khione-x.service: Access denied")[0])
+
+    def test_a_job_that_is_a_plain_command(self):
+        self.assertEqual(launch.do({"job": ["true"]}), ("Done.", None))
+        self.assertEqual(launch.do({"job": ["sh", "-c", "echo first; echo why >&2; exit 3"]}), ("That didn't work: why", None))
+
+
+class FirstLogin(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.autostart = self.home / "khione-welcome.desktop"
+        self.autostart.write_text("[Desktop Entry]\n")
+        self.opened = []
+        for name, value in (("SHOWN", str(self.home / "state/welcome-shown")), ("AUTOSTART", str(self.autostart)),
+                            ("CONTENT", str(PAYLOAD / "editions/node/welcome")),
+                            ("qt_window", lambda *_: self.opened.append("qt") or 0),
+                            ("gtk_window", lambda *_: self.opened.append("gtk") or 0)):
+            patch = mock.patch.object(welcome, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def open(self, *args, desktop="KDE"):
+        with mock.patch.object(sys, "argv", ["khione-welcome", *args]), \
+                mock.patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": desktop}):
+            self.assertEqual(welcome.main(), 0)
+        return self.opened
+
+    def test_opens_by_itself_once(self):
+        self.assertEqual(self.open("--first-boot"), ["qt"])
+        self.assertFalse(self.autostart.exists())
+        self.assertEqual(self.open("--first-boot"), ["qt"])
+
+    def test_opens_from_the_menu_any_time(self):
+        self.open("--first-boot")
+        self.assertEqual(self.open(), ["qt", "qt"])
+
+    def test_xfce_gets_the_gtk_window(self):
+        self.assertEqual(self.open(desktop="XFCE"), ["gtk"])
+
+
+if __name__ == "__main__":
+    unittest.main()

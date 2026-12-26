@@ -15,14 +15,16 @@ if [[ ! -f "$CONF_DIR/repo.env" || ! -f "$CONF_DIR/restic-password" ]]; then
   echo "khione-backup-run: not configured -- run 'Set Up Off-Site Backup' first." | systemd-cat -t khione-backup -p warning
   printf '{"configured": false, "success": false, "last_run_started": %s}' "$started" >"$OUT.tmp"
   mv "$OUT.tmp" "$OUT"
-  exit 0
+  exit 1
 fi
+# The service asks this first, so a server with no backup set up skips it instead of failing.
+[[ "${1:-}" == --is-set-up ]] && exit 0
 
 # shellcheck disable=SC1091
 source "$CONF_DIR/repo.env"   # sets RESTIC_REPOSITORY
 export RESTIC_REPOSITORY
 export RESTIC_PASSWORD_FILE="$CONF_DIR/restic-password"
-SFTP_CMD="ssh -i $CONF_DIR/id_ed25519 -o UserKnownHostsFile=$CONF_DIR/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -s sftp"
+SSH_ARGS="-i $CONF_DIR/id_ed25519 -o UserKnownHostsFile=$CONF_DIR/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes"
 
 # --- Pre-backup hooks ---
 # Immich already auto-dumps Postgres daily into
@@ -111,12 +113,12 @@ echo "khione-backup-run: sources: ${SOURCES[*]}" | systemd-cat -t khione-backup 
 # big to pay for off-site and re-downloadable anyway: sudo touch /mnt/media/.nobackup
 # Jellyfin's metadata/ (posters, album art) is re-downloadable and
 # transcodes/ is scratch space, so both are skipped.
-summary="$(restic -o sftp.command="$SFTP_CMD" backup "${SOURCES[@]}" --exclude-caches --exclude-if-present .nobackup --exclude /var/lib/jellyfin/metadata --exclude /var/lib/jellyfin/transcodes "${jellyfin_excludes[@]}" "${arr_excludes[@]}" --tag khione-daily --json 2>"$CONF_DIR/.last-error" | tail -n1)"
+summary="$(restic -o sftp.args="$SSH_ARGS" backup "${SOURCES[@]}" --exclude-caches --exclude-if-present .nobackup --exclude /var/lib/jellyfin/metadata --exclude /var/lib/jellyfin/transcodes "${jellyfin_excludes[@]}" "${arr_excludes[@]}" --tag khione-daily --json 2>"$CONF_DIR/.last-error" | tail -n1)"
 backup_rc=$?
 
 success=false
 if [[ $backup_rc -eq 0 ]]; then
-  if restic -o sftp.command="$SFTP_CMD" forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune >/dev/null 2>>"$CONF_DIR/.last-error"; then
+  if restic -o sftp.args="$SSH_ARGS" forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune >/dev/null 2>>"$CONF_DIR/.last-error"; then
     success=true
   else
     echo "khione-backup-run: backup succeeded but retention/prune failed" | systemd-cat -t khione-backup -p warning
@@ -125,7 +127,7 @@ else
   echo "khione-backup-run: restic backup failed (exit $backup_rc)" | systemd-cat -t khione-backup -p err
 fi
 
-total_snapshots="$(restic -o sftp.command="$SFTP_CMD" snapshots --json 2>/dev/null | python3 -c 'import json,sys
+total_snapshots="$(restic -o sftp.args="$SSH_ARGS" snapshots --json 2>/dev/null | python3 -c 'import json,sys
 try:
     print(len(json.load(sys.stdin)))
 except Exception:

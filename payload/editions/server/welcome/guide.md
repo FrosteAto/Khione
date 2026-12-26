@@ -1,29 +1,4 @@
-# Welcome to Khione Server
-
-Setup has finished and services are configured.
-
-To open this page again later, press `Alt + Space` to open KRunner and type **Khione Welcome**.
-
-## Updates & Notices
-
-- Added independent Kara package
-- Added experimental theme switcher (Possibly defunct with KDE 6.7 theme update)
-- Added KDE partition manager
-- Added 7zip
-- Added tools for NAS management: mdadm, samba, wsdd, cockpit, cockpit-file-sharing,smartmontools
-- Added Home Assistant (containerised, port 8123) for smart-home control, now including the dashboard (weather, server stats, news) and the Meals rotation/weigh-in tracker
-- Replaced Plex with Jellyfin (port 8096, LAN + VPN only) — free hardware transcoding, auto-updated from the official repos
-- Jellyfin's web player is themed in Catppuccin Mocha with JetBrains Mono, to match Khione Desktop. It re-applies itself after every Jellyfin update
-- Added the download apps (Sonarr, Radarr, Lidarr, Prowlarr, qBittorrent, Bazarr, Seerr), with downloads sent through ProtonVPN behind a kill switch. Run **Set Up Downloads** to start them
-- The Docker apps, Immich included, now update every night at 04:00
-- Added a start page (port 80, LAN + VPN only) that links to every service and shows which ones are up
-- The download apps' pages are themed in Catppuccin Mocha too. The theme goes on again by itself after every update
-- Torrent sites you add in Prowlarr now reach Sonarr, Radarr and Lidarr whenever they have something for them. Before, an app could turn a site down without telling you
-- Lidarr now finds artists whose names aren't in Latin letters. It searches for their other spellings too (星街すいせい and Hoshimachi Suisei, for example), and understands how those uploads are named
-- Lidarr can take an album from YouTube when none of your sites have it. It's off until you say yes in **Set Up Downloads**
-- Music downloads that receive nothing for 6 hours are now replaced: Lidarr deletes the unfinished files, blocks that upload and searches for another
-
-## Start page
+## Server start page
 
 Open `http://khione-svr.local` from any device at home, or `http://10.73.0.1` over the VPN. It links to everything on this page and needs no login. (Changed the server's name? Use that name with `.local` instead.)
 
@@ -42,52 +17,19 @@ Home Assistant runs as a container. The very first start downloads its image, so
 
 ## Home Assistant dashboard
 
-Seven custom pages live in the sidebar: **Weather**, **Home** (clothing
-suggestion, RSS, server stats, disk/temp readouts, Jellyfin, Cockpit,
-download apps and VPN status),
-**Plants**, **Meals**, **Recipes**, **Security** (bans, AIDE/auditd status,
-blocked-connection noise, update buttons), and **TODO** (post-it-style
-cards). These are plain custom panels, not Lovelace dashboards — nothing
-to install or configure for them beyond what the installer already did.
+Seven pages live in the sidebar: **Weather**, **Home** (what to wear, news, how the server and its services are doing), **Plants**, **Meals**, **Recipes**, **Security** (bans, changed files, blocked connections, update buttons) and **TODO**. They're installed already, but need two things from you:
 
-A handful of pieces can't be baked into the installer, but one KRunner
-shortcut (Alt+Space, then type the name below) cuts most of the remaining
-clicking down to one run:
+1. **Open Set Up Home Assistant from KRunner.** It adds the weather, processor, memory and internet speed, and ends with two settings to change in Home Assistant itself.
+2. **Install pyscript,** which Meals, Recipes and TODO run on. In Home Assistant: Settings → Marketplace → Discover → search "pyscript" → Install, then restart Home Assistant. Until then those pages say "Entity not found".
 
-1. **Run "Finish Home Assistant integrations" from KRunner.** It'll ask you
-   to paste a long-lived access token — in HA, click your profile
-   (bottom-left) → Security → Long-Lived Access Tokens → Create Token,
-   paste it in. It then adds the Met.no, System Monitor, and Speedtest.net
-   integrations for you. Two small things it can't reach (both under
-   Settings → Entities, HA's entity-rename/enable is only a websocket
-   call, not plain REST):
-   - **Rename the new weather entity's Entity ID to `weather.home`** — it's
-     added as something like `weather.forecast_home`, but the Weather panel
-     and the clothing-recommendation sensor both expect the exact ID
-     `weather.home`.
-   - **Enable `sensor.system_monitor_processor_use` and
-     `sensor.system_monitor_memory_usage`** (they're created disabled by
-     default — gear icon → toggle "Enabled") — those exact entity IDs are
-     what the Home panel expects.
-2. **pyscript** (powers the Meals, Recipes, and TODO panels) — no shortcut
-   for this one, it's a manual step inside HA's own UI: Settings →
-   Marketplace → Discover → search "pyscript" → Install, then restart Home
-   Assistant once more. Those panels will show "Entity not found"
-   everywhere until this step is done.
+**Optional: your local news.** Home shows UK and Arch Linux headlines. Most local papers have an RSS feed too. Put its address in one file and it joins them:
 
-   HA 2026.11 folded HACS into core as this built-in Marketplace — there's
-   no separate HACS install or GitHub authorization step anymore. If
-   you're on an older HA version, install [HACS](https://get.hacs.xyz)
-   by hand first and get pyscript through that instead.
-3. **Optional: add your local news.** Home shows UK and Arch Linux headlines. Most local
-   papers have an RSS feed too; put its address in one file and it joins them:
+```bash
+sudo mkdir -p /etc/khione
+echo "https://your-paper.example/rss" | sudo tee /etc/khione/local-news
+```
 
-   ```bash
-   sudo mkdir -p /etc/khione
-   echo "https://your-paper.example/rss" | sudo tee /etc/khione/local-news
-   ```
-
-## Jellyfin (films, shows and music)
+## Films, shows and music
 
 Open `http://<server-ip>:8096` and follow the setup wizard once: create your admin account, then add libraries.
 
@@ -103,7 +45,7 @@ Replace `/mnt/media` with your folder. Keep media out of `/home`: Jellyfin's san
 
 Drives formatted exFAT or NTFS have no Unix groups, so skip the commands above for them. Mounted from `/etc/fstab` with default options, they're readable by every user, which is all Jellyfin needs. A drive mounted by clicking it in a file manager often isn't.
 
-Once your libraries are in, add Khione's plugins: Trakt and MyAnimeList sync, Skip Intro buttons, and anime metadata. Run **"Set Up Jellyfin Plugins"** from KRunner and answer its questions. It takes about 10 minutes, most of it creating a MyAnimeList API app. Running it again is safe: it skips whatever is already done.
+Once your libraries are in, add Khione's plugins: Trakt and MyAnimeList sync, Skip Intro buttons, and anime metadata. Open **Set Up Jellyfin Plugins** from KRunner and answer its questions. It takes about 10 minutes, most of it creating a MyAnimeList API app. Running it again is safe: it skips whatever is already done.
 
 For hardware transcoding, open your profile icon → **Dashboard** → **Playback** → **Transcoding** (it's the admin Dashboard, not your own Settings → Playback; direct link: `http://<server-ip>:8096/web/#/dashboard/playback/transcoding`). Set **Hardware acceleration** to **Video Acceleration API (VAAPI)**, the VA-API device to `/dev/dri/renderD128`, tick the codecs under **Enable hardware decoding for**, and save. Khione installs the VA-API driver for your Intel or AMD GPU.
 
@@ -113,13 +55,13 @@ The Khione Mocha theme is already applied. Keep **Settings → Display → Theme
 
 Away from home, connect the VPN first. Jellyfin is LAN + VPN only, at `http://10.73.0.1:8096` over the tunnel.
 
-## Downloads (Sonarr, Radarr, Lidarr)
+## Downloads
 
 Sonarr (shows), Radarr (films) and Lidarr (music) look out for what you add, Prowlarr searches torrent sites for it, and qBittorrent downloads it. Finished downloads are renamed and moved into your Jellyfin library folders, and Bazarr adds English subtitles. If your system drive is an SSD with 150 GB free and your media is on a hard drive, unfinished downloads stay on the SSD, which is much faster. Seerr lets anyone with a Jellyfin account ask for a show or film.
 
 qBittorrent and Prowlarr reach the internet only through ProtonVPN. If the VPN drops, they stop until it's back, and your home address never shows. The Home dashboard shows the apps and the VPN: the VPN tile is green only when the tunnel is up and hides your address.
 
-The apps stay off until you set them up. You need a paid ProtonVPN plan (for its P2P servers and port forwarding), and Jellyfin with its Shows, Films and Music libraries added. Then run **"Set Up Downloads"** from KRunner. It takes about 10 minutes, most of it downloading the apps, and asks for:
+The apps stay off until you set them up. You need a paid ProtonVPN plan (for its P2P servers and port forwarding), and Jellyfin with its Shows, Films and Music libraries added. Then open **Set Up Downloads** from KRunner. It takes about 10 minutes, most of it downloading the apps, and asks for:
 
 - your Jellyfin admin sign-in
 - which Jellyfin folder Sonarr, Radarr and Lidarr each fill. Downloads go to a `downloads` folder on the same drive, so finished ones move into the library at once
@@ -179,32 +121,38 @@ To give qBittorrent its own look back, untick **Tools → Options → WebUI → 
 
 A torrent whose file names use a character your drive can't store (exFAT refuses `:` and `?`, for example) shows an error in qBittorrent: remove it and pick another release.
 
-## Access from anywhere (WireGuard VPN)
+## Access from anywhere
 
 The VPN is already running. To use it from outside your home:
 
 1. On your router, give this server a fixed IP and forward **UDP port 51820** to it. Nothing else needs forwarding.
-2. Run **"Add VPN Device"** from KRunner, once per phone or laptop. The first run also asks for an address: use a free [DuckDNS](https://www.duckdns.org) name, so your devices can still find home when your IP changes.
+2. Open **Add VPN Device** from KRunner, once per phone or laptop. The first run also asks for an address: use a free [DuckDNS](https://www.duckdns.org) name, so your devices can still find home when your IP changes.
 3. Connect with Wi-Fi off, then open `http://10.73.0.1:8123`.
 
 Over the VPN the server is always `10.73.0.1`, with the same services as at home. Only traffic to the server uses the tunnel.
 
 Lost a device? Delete its `[Peer]` block from `/etc/wireguard/wg0.conf`, then run `sudo systemctl restart wg-quick@wg0`.
 
-## Recommended checks
+## Off-site backup
 
-- Verify key services:
+Every night this server can send an encrypted copy of its settings, photos, Home Assistant, Jellyfin's database and your file shares to rsync.net, a paid service. Open **Set Up Off-Site Backup** from KRunner to connect it. Keep the password it shows at the end somewhere safe that isn't this server: without it, nobody can open the backups.
 
-```bash
-systemctl status jellyfin
-systemctl status ufw
-```
+To leave a folder out, such as a big film collection, put an empty file called `.nobackup` in it.
 
-- Review installation logs if needed:
+## If something's wrong
 
-```bash
-ls -1 /var/log/khione/
-cat /var/log/archinstall/install.log
-```
+- The start page shows which services are running, and Home Assistant's Security page shows what needs a look.
+- Every setup tool can be opened again to change an answer. If one fails, its **Details** button shows what happened.
+- The installer's logs are in `/var/log/khione/` and `/var/log/archinstall/install.log`.
 
-You're good to go.
+## What's new
+
+- **Khione Hub** has every tool Khione adds in one window, and can run the nightly jobs right away. Press `Alt + Space` and type **Khione**.
+- The setup tools have proper windows now, and still work in a terminal over SSH.
+- Off-site backup can reach rsync.net again. Before, it never connected.
+- Lidarr can take an album from YouTube when none of your sites have it, if you say yes in **Set Up Downloads**.
+- Music downloads that receive nothing for 6 hours are replaced with another copy.
+- Lidarr finds artists whose names aren't in Latin letters, by searching for their other spellings too.
+- A start page links to every service and shows which are running.
+- The download apps (Sonarr, Radarr, Lidarr, Prowlarr, qBittorrent, Bazarr and Seerr) run behind a ProtonVPN kill switch.
+- Jellyfin replaced Plex, themed to match the rest of Khione.

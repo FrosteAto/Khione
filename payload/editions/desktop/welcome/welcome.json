@@ -1,0 +1,62 @@
+{
+  "title": "Welcome to Khione Desktop",
+  "intro": "Everything is installed and ready to use. These are worth a look first.",
+  "steps": [
+    {
+      "title": "Play your music, films and shows",
+      "text": "If you have a Khione Server, sign in to it in Feishin for music, and in Jellyfin for films and shows. The guide on the left has the addresses.",
+      "buttons": [
+        {
+          "label": "Feishin",
+          "app": "feishin"
+        },
+        {
+          "label": "Jellyfin",
+          "app": "org.jellyfin.JellyfinDesktop"
+        }
+      ]
+    },
+    {
+      "title": "Make music",
+      "text": "Bitwig Studio is installed. Windows Plugins adds your Windows VSTs to it.",
+      "buttons": [
+        {
+          "label": "Bitwig Studio",
+          "app": "com.bitwig.BitwigStudio"
+        },
+        {
+          "label": "Windows Plugins",
+          "app": "khione-plugins"
+        }
+      ]
+    },
+    {
+      "title": "Change the look",
+      "text": "Khione comes with three complete themes. Switch between them whenever you like.",
+      "buttons": [
+        {
+          "label": "Choose a Theme",
+          "icon": "preferences-desktop-theme",
+          "app": "khione-theme-switcher"
+        }
+      ]
+    },
+    {
+      "title": "Stay up to date",
+      "text": "Updates install by themselves every day. They wait only when Arch has news you should read first, and AUR apps update only when you ask.",
+      "buttons": [
+        {
+          "label": "Update Everything Now",
+          "icon": "system-software-update",
+          "run": [
+            "kitty",
+            "--hold",
+            "sh",
+            "-c",
+            "sudo informant read; yay"
+          ]
+        }
+      ]
+    }
+  ]
+}

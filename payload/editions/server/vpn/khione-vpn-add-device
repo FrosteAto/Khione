@@ -1,97 +1,153 @@
-#!/bin/bash
-set -euo pipefail
-[[ $EUID -eq 0 ]] || exec sudo "$0" "$@"
-# Same reasoning as khione-setup-backup: this runs inside a Terminal=true
-# desktop launch, so pause before the window (and the QR code) can close.
-trap 'echo; read -r -p "Press Enter to close: " _ || true' EXIT
-umask 077
+#!/usr/bin/python3 -I
+"""Let a phone or laptop reach this server from anywhere, over its WireGuard VPN.
 
-CONF=/etc/wireguard/wg0.conf
-ENDPOINT=/etc/wireguard/endpoint
-DDNS=/etc/wireguard/ddns.curl
+Run it once per device. The first run also asks for the address your devices use to find home.
+Open "Add VPN Device" from KRunner, or run it in a terminal:
 
-if [[ ! -f "$ENDPOINT" ]]; then
-  echo "First run: what address should your devices use to find home?"
-  echo
-  echo "Best: a free name from https://www.duckdns.org, which this server then"
-  echo "keeps pointed at your home IP. An IP address or any other hostname"
-  echo "works too, but nothing here will update it if your IP changes."
-  echo
-  read -r -p "Address (e.g. myhome.duckdns.org): " host
-  if [[ ! "$host" =~ ^[A-Za-z0-9.-]+$ ]]; then
-    echo "That address has unexpected characters in it, nothing saved."
-    exit 1
-  fi
-  if [[ "$host" == *.duckdns.org ]]; then
-    read -r -s -p "DuckDNS token (hidden): " token
-    echo
-    if [[ ! "$token" =~ ^[A-Za-z0-9-]+$ ]]; then
-      echo "That token has unexpected characters in it, nothing saved."
-      exit 1
-    fi
-    printf 'url = "https://www.duckdns.org/update?domains=%s&token=%s&ip="\n' "${host%.duckdns.org}" "$token" >"$DDNS.new"
-    if [[ "$(curl -4 -sSf -m 30 -K "$DDNS.new")" != OK ]]; then
-      rm -f "$DDNS.new"
-      echo "DuckDNS didn't accept that name and token, nothing saved."
-      exit 1
-    fi
-    mv "$DDNS.new" "$DDNS"
-  fi
-  echo "$host" >"$ENDPOINT"
-fi
-host="$(<"$ENDPOINT")"
+    sudo khione-vpn-add-device
 
-name="${1:-}"
-[[ -n "$name" ]] || read -r -p "Name for this device (e.g. phone): " name
-if [[ ! "$name" =~ ^[A-Za-z0-9_-]+$ ]]; then
-  echo "Device names can only use letters, numbers, - and _."
-  exit 1
-fi
-if grep -qx "# $name" "$CONF"; then
-  echo "There's already a device called $name. Delete its [Peer] block from $CONF first."
-  exit 1
-fi
+The server keeps only each device's public key, so its private key is shown this once.
+"""
+import os
+import re
+import subprocess
+import sys
 
-net="$(sed -n 's/^Address = \(.*\)\.1\/24$/\1/p' "$CONF")"
-# shortcut: no check for running out of addresses, matters past 253 devices.
-for n in {2..254}; do
-  grep -qxF "AllowedIPs = $net.$n/32" "$CONF" || break
-done
+sys.path.insert(0, "/usr/local/lib/khione")
+import khione_setup as ks  # noqa: E402
+from khione_setup import Stop, ask, ask_secret, say  # noqa: E402
 
-server_pub="$(sed -n 's/^PrivateKey = //p' "$CONF" | wg pubkey)"
-priv="$(wg genkey)"
-pub="$(wg pubkey <<<"$priv")"
-# WireGuard's key exchange isn't post-quantum on its own; a per-device
-# preshared key is its documented mitigation for that.
-psk="$(wg genpsk)"
+WIREGUARD = os.environ.get("KHIONE_WIREGUARD_DIR", "/etc/wireguard")
+CONF = os.path.join(WIREGUARD, "wg0.conf")
+ENDPOINT = os.path.join(WIREGUARD, "endpoint")
+DDNS = os.path.join(WIREGUARD, "ddns.curl")
+PORT = 51820
 
-cat >>"$CONF" <<PEER
+ABOUT = {
+    "title": "Add VPN Device",
+    "icon": "network-vpn",
+    "root": True,
+    "intro": "Lets a phone or laptop reach this server from anywhere, over a private connection of its own. Only "
+             "traffic to the server uses it. It takes about 2 minutes.",
+    "needs": [f"The first time: UDP port {PORT} forwarded to this server on your router",
+              "The first time: a free name from duckdns.org, so your devices can still find home when your internet "
+              "address changes",
+              "The WireGuard app on the phone or laptop"],
+    "steps": ["Your home's address", "The new device", "Connect it"],
+    "again": "Add Another Device",
+}
 
-[Peer]
-# $name
-PublicKey = $pub
-PresharedKey = $psk
-AllowedIPs = $net.$n/32
-PEER
-systemctl reload-or-restart wg-quick@wg0.service
 
-# AllowedIPs is only the server's own VPN address: normal browsing stays off
-# the tunnel, and it works even where the local network is also 192.168.1.x.
-client="[Interface]
-PrivateKey = $priv
-Address = $net.$n/32
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except FileNotFoundError:
+        return ""
 
-[Peer]
-PublicKey = $server_pub
-PresharedKey = $psk
-Endpoint = $host:51820
-AllowedIPs = $net.1/32"
 
-qrencode -t ansiutf8 <<<"$client"
-echo "Phone: scan that in the WireGuard app."
-echo "Computer: save the text below as khione.conf and import it."
-echo
-echo "$client"
-echo
-echo "This is the only time the device's key is shown. Once connected, the"
-echo "server is at $net.1 (e.g. http://$net.1:8123 for Home Assistant)."
+def write_private(path, content):
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(content)
+
+
+def wg(*args, stdin=None):
+    return subprocess.run(["wg", *args], input=stdin, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def home_address():
+    host = read(ENDPOINT).strip()
+    if host:
+        say(f"Your devices find home at {host}.")
+        return host
+    say("What address should your devices use to find home?")
+    say("Best is a free name from https://www.duckdns.org, which this server then keeps pointed at your home. An IP "
+        "address or any other name works too, but nothing here will update it if your address changes.")
+    while True:
+        host = ask("Address, like myhome.duckdns.org")
+        if re.fullmatch(r"[A-Za-z0-9.-]+", host):
+            break
+        say("An address has only letters, numbers, dots and dashes in it.")
+    if host.endswith(".duckdns.org"):
+        connect_duckdns(host.removesuffix(".duckdns.org"))
+    write_private(ENDPOINT, host + "\n")
+    return host
+
+
+def connect_duckdns(name):
+    """Check the name and token with DuckDNS, and keep them for khione-ddns.service."""
+    say("Your token is at the top of https://www.duckdns.org once you've signed in.")
+    for _ in range(3):
+        token = ask_secret("DuckDNS token")
+        if not re.fullmatch(r"[A-Za-z0-9-]+", token):
+            say("A DuckDNS token has only letters, numbers and dashes in it.")
+            continue
+        # In a file, so the token never shows in the list of running programs.
+        write_private(DDNS + ".new", f'url = "https://www.duckdns.org/update?domains={name}&token={token}&ip="\n')
+        answer = subprocess.run(["curl", "-4", "-sSf", "-m", "30", "-K", DDNS + ".new"],
+                                capture_output=True, text=True, check=False)
+        if answer.stdout.strip() == "OK":
+            os.replace(DDNS + ".new", DDNS)
+            return
+        os.remove(DDNS + ".new")
+        if answer.returncode:
+            raise Stop("DuckDNS can't be reached, so nothing was saved. Check this server's internet connection.")
+        say("DuckDNS didn't accept that name and token.")
+    raise Stop("DuckDNS didn't accept the name and token, so nothing was saved.")
+
+
+def device_name(conf):
+    while True:
+        name = ask("Name for this device, like phone")
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            say("A name has only letters, numbers, - and _ in it.")
+        elif f"# {name}" in conf.splitlines():
+            say(f"There's already a device called {name}. Pick another name, or delete its [Peer] block from {CONF}.")
+        else:
+            return name
+
+
+def free_address(conf, network):
+    for number in range(2, 255):
+        if f"AllowedIPs = {network}.{number}/32" not in conf.splitlines():
+            return f"{network}.{number}"
+    raise Stop("The VPN already has 253 devices, which is all it has room for.")
+
+
+def set_up():
+    ks.step(1, ABOUT["steps"])
+    host = home_address()
+
+    ks.step(2, ABOUT["steps"])
+    conf = read(CONF)
+    network = re.search(r"^Address = (.+)\.1/24$", conf, re.M)
+    server_key = re.search(r"^PrivateKey = (.+)$", conf, re.M)
+    if not (network and server_key):
+        raise Stop(f"The VPN isn't set up on this server: {CONF} is missing or incomplete.")
+    network = network.group(1)
+    name = device_name(conf)
+    address = free_address(conf, network)
+    private_key = wg("genkey")
+    # WireGuard's key exchange isn't post-quantum on its own; a preshared key per device is the
+    # answer its documentation gives.
+    shared_key = wg("genpsk")
+    with open(CONF, "a") as f:
+        f.write(f"\n[Peer]\n# {name}\nPublicKey = {wg('pubkey', stdin=private_key)}\nPresharedKey = {shared_key}\n"
+                f"AllowedIPs = {address}/32\n")
+    subprocess.run(["systemctl", "reload-or-restart", "wg-quick@wg0.service"], check=True)
+
+    ks.step(3, ABOUT["steps"])
+    ks.finish(f"{name} is ready to connect")
+    # AllowedIPs is only the server's own VPN address: normal browsing stays off the tunnel, and
+    # it works even where the local network uses the same addresses as home.
+    ks.device_config(f"khione-{name}.conf", (
+        f"[Interface]\nPrivateKey = {private_key}\nAddress = {address}/32\n\n"
+        f"[Peer]\nPublicKey = {wg('pubkey', stdin=server_key.group(1))}\nPresharedKey = {shared_key}\n"
+        f"Endpoint = {host}:{PORT}\nAllowedIPs = {network}.1/32\n"))
+    say("This is the only time it's shown. Once connected, the server's start page is at "
+        f"http://{network}.1 from anywhere.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(ks.main(ABOUT, set_up))

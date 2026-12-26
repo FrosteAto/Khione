@@ -1,0 +1,186 @@
+#!/usr/bin/python3 -I
+"""Khione's welcome window: the first things to do, each with a button that opens it, and the
+edition's guide a page at a time.
+
+    khione-welcome               open it (KRunner and the menu: Khione Welcome)
+    khione-welcome --first-boot  open it at the first login only
+    khione-welcome <folder>      open it with another edition's welcome.json, guide.md and logo.png
+
+Plasma gets a Qt window. Xfce gets a GTK one, because ULW has no Qt.
+"""
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, "/usr/local/lib/khione")
+from khione_launch import command, run  # noqa: E402
+
+CONTENT = "/usr/local/share/khione/welcome"
+HOME = os.path.expanduser("~")
+SHOWN = f"{HOME}/.config/khione/welcome-shown"
+AUTOSTART = f"{HOME}/.config/autostart/khione-welcome.desktop"
+AGAIN = "Khione Hub has all of this and more: press Alt + Space and type Khione."
+
+
+def main():
+    args = sys.argv[1:]
+    if args == ["--first-boot"]:
+        shown = os.path.exists(SHOWN)
+        os.makedirs(os.path.dirname(SHOWN), exist_ok=True)
+        open(SHOWN, "a").close()
+        if os.path.exists(AUTOSTART):
+            os.remove(AUTOSTART)
+        if shown:
+            return 0
+        args = []
+    folder = args[0] if args else CONTENT
+    with open(f"{folder}/welcome.json") as f:
+        welcome = json.load(f)
+    show = gtk_window if "XFCE" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper() else qt_window
+    return show(folder, welcome)
+
+
+def guide(folder):
+    """The guide's pages, [(title, text)]: one for each "## " heading."""
+    try:
+        with open(f"{folder}/guide.md") as f:
+            pages = re.split(r"^## ", f.read(), flags=re.M)[1:]
+    except FileNotFoundError:
+        return []
+    return [tuple(part.strip() for part in page.split("\n", 1)) for page in pages]
+
+
+def qt_window(folder, welcome):
+    from khione_ui import application, card, column, heading, holding, mute, paragraph, row, scrolling
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QFont, QIcon, QPixmap
+    from PySide6.QtWidgets import QApplication, QLabel, QListWidget, QPushButton, QStackedWidget, QWidget
+
+    app = application(sys.argv, welcome["title"], "khione-welcome")
+    window = QWidget()
+    window.setWindowTitle(welcome["title"])
+    window.setWindowIcon(QIcon(f"{folder}/logo.png"))
+
+    def page(*items):
+        inside = column(*items, None)
+        inside.setContentsMargins(4, 4, 16, 4)
+        return scrolling(holding(inside))
+
+    def step(number, item):
+        buttons = []
+        for button in item["buttons"]:
+            made = QPushButton(QIcon.fromTheme(button.get("icon", "")), button["label"])
+            made.clicked.connect(lambda _=False, button=button: run(button))
+            if command(button) is None:
+                made.setEnabled(False)
+                made.setToolTip("This app isn't installed.")
+            buttons.append(made)
+        words = column(heading(f"{number}. {item['title']}", 1.1), paragraph(item["text"]),
+                       *([row(*buttons, None)] if buttons else []), spacing=8)
+        return card(words)
+
+    def text(markdown):
+        label = QLabel(markdown)
+        label.setTextFormat(Qt.TextFormat.MarkdownText)
+        label.setWordWrap(True)
+        label.setOpenExternalLinks(True)
+        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        return label
+
+    def code(lines):
+        """Commands, with a button that copies them."""
+        label = QLabel(lines)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setFont(QFont("monospace"))
+        label.setWordWrap(True)
+        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        copy = QPushButton(QIcon.fromTheme("edit-copy"), "Copy")
+
+        def put():
+            QApplication.clipboard().setText(lines)
+            copy.setText("Copied")
+        copy.clicked.connect(put)
+        box = row(label, copy)
+        box.setStretch(0, 1)
+        box.setAlignment(copy, Qt.AlignmentFlag.AlignTop)
+        return card(box)
+
+    logo = QLabel()
+    logo.setPixmap(QPixmap(f"{folder}/logo.png").scaledToHeight(96, Qt.TransformationMode.SmoothTransformation))
+    top = row(logo, holding(column(None, heading(welcome["title"], 1.7), paragraph(welcome["intro"]), None, spacing=4)))
+    top.setSpacing(16)
+    top.setStretch(1, 1)
+
+    names, pages = QListWidget(), QStackedWidget()
+    names.addItem("Start here")
+    pages.addWidget(page(top, *(step(*item) for item in enumerate(welcome["steps"], 1))))
+    for title, markdown in guide(folder):
+        # Odd pieces are what was between ``` lines.
+        pieces = re.split(r"^```\w*\n(.*?)\n```$", markdown, flags=re.M | re.S)
+        names.addItem(title)
+        pages.addWidget(page(heading(title), *(code(piece) if number % 2 else text(piece.strip())
+                                               for number, piece in enumerate(pieces) if piece.strip())))
+    names.currentRowChanged.connect(pages.setCurrentIndex)
+    names.setCurrentRow(0)
+    names.setFixedWidth(names.sizeHintForColumn(0) + 32)
+    names.setVisible(names.count() > 1)
+
+    close = QPushButton("Close")
+    close.clicked.connect(window.close)
+    middle = row(names, pages)
+    middle.setSpacing(16)
+    bottom = row(mute(paragraph(AGAIN)), close)
+    bottom.setStretch(0, 1)
+    layout = column(middle, bottom)
+    layout.setContentsMargins(16, 16, 16, 16)
+    window.setLayout(layout)
+    window.resize(980, 720)
+    close.setFocus()
+    window.show()
+    return app.exec()
+
+
+def gtk_window(folder, welcome):
+    import gi
+    gi.require_version("Adw", "1")
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Adw, GLib, Gtk
+
+    def label(text, *styles):
+        return Gtk.Label(label=text, wrap=True, justify=Gtk.Justification.CENTER, css_classes=styles)
+
+    def step(item):
+        made = Adw.ActionRow(title=GLib.markup_escape_text(item["title"]),
+                             subtitle=GLib.markup_escape_text(item["text"]))
+        for button in item["buttons"]:
+            press = Gtk.Button(label=button["label"], valign=Gtk.Align.CENTER, sensitive=command(button) is not None)
+            press.connect("clicked", lambda _, button=button: run(button))
+            made.add_suffix(press)
+        return made
+
+    def build(app):
+        steps = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=["boxed-list"])
+        for item in welcome["steps"]:
+            steps.append(step(item))
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=12, margin_bottom=24,
+                      margin_start=18, margin_end=18)
+        logo = Gtk.Image.new_from_file(f"{folder}/logo.png")
+        logo.set_pixel_size(112)
+        for widget in (logo, label(welcome["title"], "title-1"), label(welcome["intro"]), steps,
+                       label(AGAIN, "dim-label")):
+            box.append(widget)
+        view = Adw.ToolbarView(content=Gtk.ScrolledWindow(
+            child=Adw.Clamp(child=box, maximum_size=720), hscrollbar_policy=Gtk.PolicyType.NEVER))
+        view.add_top_bar(Adw.HeaderBar(show_title=False))
+        Adw.ApplicationWindow(application=app, title=welcome["title"], content=view,
+                              default_width=760, default_height=680).present()
+
+    GLib.set_prgname("khione-welcome")
+    app = Adw.Application(application_id="org.khione.Welcome")
+    app.connect("activate", build)
+    return app.run([])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

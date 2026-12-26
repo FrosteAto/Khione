@@ -1,0 +1,8 @@
+#!/bin/bash
+# Runs at sign-in: opens the page chosen in Set Dashboard Page, if there is one.
+set -euo pipefail
+
+URL_FILE="$HOME/.config/khione/dashboard-url"
+[ -s "$URL_FILE" ] || exit 0
+
+exec firefox "$(cat "$URL_FILE")"

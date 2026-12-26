@@ -1,96 +1,132 @@
-#!/bin/bash
-set -uo pipefail
-# Same reasoning as khione-setup-ha-integrations: this runs inside a
-# Terminal=true desktop launch, so the EXIT trap guarantees there's
-# always a pause (and the output above it to actually read) before the
-# window can close.
-trap 'echo; read -r -p "Press Enter to close: " _ || true' EXIT
+#!/usr/bin/python3 -I
+"""Connect this server's nightly backups (khione-backup-run) to your rsync.net account.
 
-CONF_DIR=/etc/khione-backup
-sudo install -d -m700 "$CONF_DIR"
+Running it again is safe: the key and the password that encrypts the backups are made once and
+kept. Open "Set Up Off-Site Backup" from KRunner, or run it in a terminal:
 
-KEY="$CONF_DIR/id_ed25519"
-if [[ ! -f "$KEY" ]]; then
-  echo "Generating a dedicated SSH key for off-site backups..."
-  sudo ssh-keygen -t ed25519 -N '' -C khione-backup -f "$KEY" >/dev/null
-fi
+    sudo khione-setup-backup
+"""
+import base64
+import os
+import re
+import secrets
+import subprocess
+import sys
 
-echo
-echo "1) Sign up for an rsync.net account if you haven't already"
-echo "   (any plan works; their dedicated restic/Borg plans are cheapest)."
-echo "2) Add this public key to your account via the rsync.net member portal:"
-echo
-sudo cat "$KEY.pub"
-echo
-read -r -p "Press Enter once the key has been added: " _ || true
+sys.path.insert(0, "/usr/local/lib/khione")
+import khione_setup as ks  # noqa: E402
+from khione_setup import Stop, say  # noqa: E402
 
-rs_user="$(kdialog --title "Khione: Off-site backup" --inputbox "rsync.net username (from their welcome email):")"
-if [[ -z "${rs_user:-}" ]]; then
-  exit 0
-fi
-rs_host="$(kdialog --title "Khione: Off-site backup" --inputbox "rsync.net hostname (from their welcome email):")"
-if [[ -z "${rs_host:-}" ]]; then
-  exit 0
-fi
+CONF_DIR = os.environ.get("KHIONE_BACKUP_DIR", "/etc/khione-backup")
+KEY = os.path.join(CONF_DIR, "id_ed25519")
+KNOWN_HOSTS = os.path.join(CONF_DIR, "known_hosts")
+PASSWORD = os.path.join(CONF_DIR, "restic-password")
+HOST_KEYS_PAGE = "https://www.rsync.net/resources/notices/hostkeys.html"
 
-echo
-echo "Fetching $rs_host's SSH host key..."
-keyscan_out="$(ssh-keyscan -t ed25519,rsa -H "$rs_host" 2>/dev/null)"
-if [[ -z "$keyscan_out" ]]; then
-  echo "Could not reach $rs_host. Aborting."
-  exit 1
-fi
-printf '%s\n' "$keyscan_out" | sudo tee "$CONF_DIR/known_hosts.new" >/dev/null
+ABOUT = {
+    "title": "Set Up Off-Site Backup",
+    "icon": "drive-harddisk",
+    "root": True,
+    "intro": "Connects this server's nightly backups to your rsync.net account, encrypted before they leave the "
+             "house. It takes about 5 minutes. Running it again is safe.",
+    "needs": ["An rsync.net account. Any plan works; their restic and Borg plans are the cheapest",
+              "The username and hostname from their welcome email"],
+    "steps": ["Give rsync.net this server's key", "Your account", "Check it's really rsync.net",
+              "Start the backup", "Home Assistant"],
+}
 
-echo
-echo "Fingerprint(s):"
-sudo ssh-keygen -lf "$CONF_DIR/known_hosts.new"
-echo
-echo "Compare this against rsync.net's published host keys before trusting it:"
-echo "  https://www.rsync.net/resources/notices/hostkeys.html"
-read -r -p "Does it match? [y/N]: " confirm || true
-if [[ "${confirm:-}" != [yY] ]]; then
-  echo "Not confirmed -- aborting without trusting this host."
-  sudo rm -f "$CONF_DIR/known_hosts.new"
-  exit 1
-fi
-sudo mv "$CONF_DIR/known_hosts.new" "$CONF_DIR/known_hosts"
 
-if [[ ! -f "$CONF_DIR/restic-password" ]]; then
-  # Same generated-secret idiom as Immich's DB_PASSWORD -- never rotated
-  # once set, since it encrypts data already written to the repository.
-  openssl rand -base64 48 | sudo tee "$CONF_DIR/restic-password" >/dev/null
-  sudo chmod 600 "$CONF_DIR/restic-password"
-fi
+def write_private(name, content):
+    path = os.path.join(CONF_DIR, name)
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(content)
+    os.chmod(path, 0o600)
 
-repo="sftp:$rs_user@$rs_host:khione-backup"
-printf 'RESTIC_REPOSITORY=%s\n' "$repo" | sudo tee "$CONF_DIR/repo.env" >/dev/null
-sudo chmod 600 "$CONF_DIR/repo.env"
 
-sftp_cmd="ssh -i $CONF_DIR/id_ed25519 -o UserKnownHostsFile=$CONF_DIR/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -s sftp"
+def run(*command, **options):
+    result = subprocess.run(command, capture_output=True, text=True, check=False, **options)
+    for line in result.stderr.splitlines():
+        ks.log(line)
+    return result
 
-echo
-echo "Checking/initializing the restic repository on rsync.net..."
-if sudo env RESTIC_PASSWORD_FILE="$CONF_DIR/restic-password" restic -r "$repo" -o sftp.command="$sftp_cmd" snapshots >/dev/null 2>&1; then
-  echo "Repository already exists -- reusing it."
-elif sudo env RESTIC_PASSWORD_FILE="$CONF_DIR/restic-password" restic -r "$repo" -o sftp.command="$sftp_cmd" init; then
-  echo "Repository initialized."
-else
-  echo "Could not initialize the repository -- check the username/hostname and try again."
-  exit 1
-fi
 
-echo
-echo "Optional: paste a Home Assistant long-lived access token so backups"
-echo "can trigger HA's own consistent backup.create snapshot first (skip to"
-echo "just back up /var/lib/hass live, which is safe for everything except"
-echo "its SQLite recorder database)."
-ha_token="$(kdialog --title "Khione: Off-site backup" --password "Paste a Home Assistant long-lived access token (optional).\n\nCreate one in HA: your profile (bottom-left) -> Security -> Long-Lived Access Tokens -> Create Token.")"
-if [[ -n "${ha_token:-}" ]]; then
-  printf '%s\n' "$ha_token" | sudo tee "$CONF_DIR/ha-token" >/dev/null
-  sudo chmod 600 "$CONF_DIR/ha-token"
-fi
+def step(number):
+    ks.step(number, ABOUT["steps"])
 
-echo
-echo "Done. The nightly khione-backup.timer will use this from now on."
-echo "Run 'sudo systemctl start khione-backup.service' to back up right now."
+
+def set_up():
+    os.makedirs(CONF_DIR, mode=0o700, exist_ok=True)
+    os.chmod(CONF_DIR, 0o700)
+
+    step(1)
+    if not os.path.exists(KEY):
+        if run("ssh-keygen", "-t", "ed25519", "-N", "", "-C", "khione-backup", "-f", KEY).returncode:
+            raise Stop("The key for the backups couldn't be made.")
+    say("Sign in to rsync.net's account manager and add this key to your account.")
+    with open(KEY + ".pub") as f:
+        ks.copyable("This server's public key", f.read().strip())
+    ks.wait_for_you("rsync.net has the key")
+
+    step(2)
+    say("Both are in rsync.net's welcome email.")
+    while True:
+        user, host = ks.ask_form(ks.text("rsync.net username"), ks.text("rsync.net hostname"))
+        if re.fullmatch(r"[A-Za-z0-9_-]+", user) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", host):
+            break
+        say("They look like zh1234 and zh1234.rsync.net.")
+
+    step(3)
+    keys = run("ssh-keyscan", "-t", "ed25519,rsa", "-H", host).stdout
+    if not keys.strip():
+        raise Stop(f"Couldn't reach {host}. Check the hostname, then run this again.")
+    write_private("known_hosts.new", keys)
+    for line in run("ssh-keygen", "-lf", KNOWN_HOSTS + ".new").stdout.splitlines():
+        # "256 SHA256:... host (ED25519)": the kind, then what to compare.
+        words = line.split()
+        ks.copyable(f"{words[-1].strip('()')} fingerprint", words[1])
+    say(f"Compare these with the ones rsync.net publishes: {HOST_KEYS_PAGE}")
+    if not ks.ask_yes("Is each one on that page?", False):
+        os.remove(KNOWN_HOSTS + ".new")
+        raise Stop("Then it may not be rsync.net answering, so nothing was sent. Check the hostname, and ask "
+                   "rsync.net if it's right.")
+    os.replace(KNOWN_HOSTS + ".new", KNOWN_HOSTS)
+
+    step(4)
+    if not os.path.exists(PASSWORD):
+        # Never changed once it's set: it encrypts what's already in the backup.
+        write_private("restic-password", base64.b64encode(secrets.token_bytes(48)).decode() + "\n")
+    repo = f"sftp:{user}@{host}:khione-backup"
+    write_private("repo.env", f"RESTIC_REPOSITORY={repo}\n")
+    # The same connection as khione-backup-run's.
+    ssh = f"-i {KEY} -o UserKnownHostsFile={KNOWN_HOSTS} -o StrictHostKeyChecking=yes -o BatchMode=yes"
+    restic = ["restic", "-r", repo, "-o", f"sftp.args={ssh}"]
+    env = dict(os.environ, RESTIC_PASSWORD_FILE=PASSWORD)
+    say("Connecting...")
+    if run(*restic, "snapshots", env=env).returncode == 0:
+        say("There's a backup there already, so it carries on from that.")
+    elif run(*restic, "init", env=env).returncode == 0:
+        say("Ready for the first backup.")
+    else:
+        raise Stop("rsync.net didn't let this server in. Check that the key is on your account, and the username and "
+                   "hostname, then run this again.")
+
+    step(5)
+    say("Optional: with an access token, Home Assistant makes its own snapshot before each backup, so its history "
+        "can't be caught half-written. Everything else is safe without it.")
+    say("To make one, open Home Assistant, then your profile (bottom left), Security, Long-lived access tokens, "
+        "Create token.")
+    token = ks.ask_secret("Home Assistant access token", optional=True)
+    if token:
+        write_private("ha-token", token + "\n")
+
+    ks.finish("Done. This server backs up every night")
+    say("Keep this password somewhere safe that isn't this server, like your password manager. Without it, nobody "
+        "can open the backups, you included.")
+    with open(PASSWORD) as f:
+        ks.copyable("Backup password", f.read().strip())
+    say("It runs every night. To send the first one right now, open Khione Hub and press Back Up Now.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(ks.main(ABOUT, set_up))

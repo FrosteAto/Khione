@@ -160,18 +160,13 @@ GPU_DRIVERS_32BIT="${GPU_DRIVERS_32BIT:-false}"
 
 init_paths "$REPO_ROOT" "$ARCH_USER"
 
-FIRST_BOOT_DIALOG_TITLE="${FIRST_BOOT_DIALOG_TITLE:-Khione}"
-# Every edition carries its own editions/<mode>/first-boot.md by convention;
-# this default only needs overriding by modes that want the generic message.
-FIRST_BOOT_DIALOG_MARKDOWN_REL="${FIRST_BOOT_DIALOG_MARKDOWN_REL:-editions/$MODE_NAME/first-boot.md}"
-FIRST_BOOT_DIALOG_MARKDOWN_FILE="$REPO_ROOT/$FIRST_BOOT_DIALOG_MARKDOWN_REL"
-FIRST_BOOT_DIALOG_RENDERER_FILE="${FIRST_BOOT_DIALOG_RENDERER_FILE:-$REPO_ROOT/common/first-boot/render-first-boot-dialog.py}"
 THEME_PROFILES_DIR="${THEME_PROFILES_DIR:-$REPO_ROOT/editions}"
 THEME_METADATA_FILE="${THEME_METADATA_FILE:-$REPO_ROOT/common/theme-switcher/theme-profiles.json}"
 THEME_SWITCHER_FILE="${THEME_SWITCHER_FILE:-$REPO_ROOT/common/theme-switcher/khione-theme-switcher.sh}"
 THEME_METADATA_HELPER_FILE="${THEME_METADATA_HELPER_FILE:-$REPO_ROOT/common/theme-switcher/theme-metadata-tool.py}"
 THEME_WALLPAPERS_DIR="${THEME_WALLPAPERS_DIR:-$REPO_ROOT/editions}"
 THEME_DEFAULT_ID="${THEME_DEFAULT_ID:-$MODE_NAME}"
+DASHBOARD_LAUNCHER_DIR_REL="${DASHBOARD_LAUNCHER_DIR_REL:-}"
 HOME_ASSISTANT_UNIT_REL="${HOME_ASSISTANT_UNIT_REL:-}"
 HA_DASHBOARD_DIR_REL="${HA_DASHBOARD_DIR_REL:-}"
 HA_COLLECTORS_DIR_REL="${HA_COLLECTORS_DIR_REL:-}"
@@ -180,7 +175,7 @@ JELLYFIN_THEME_DIR_REL="${JELLYFIN_THEME_DIR_REL:-}"
 JELLYFIN_PLUGINS_TOOL_REL="${JELLYFIN_PLUGINS_TOOL_REL:-}"
 LANDING_PAGE_DIR_REL="${LANDING_PAGE_DIR_REL:-}"
 ARR_DIR_REL="${ARR_DIR_REL:-}"
-SETUP_LIB_REL="${SETUP_LIB_REL:-}"
+SETUP_TOOLS_DIR_REL="${SETUP_TOOLS_DIR_REL:-}"
 MOCHA_ENGINE_FILE="${MOCHA_ENGINE_FILE:-$REPO_ROOT/editions/desktop/dotfiles/local/share/Steam/millennium/themes/khione-mocha/generate.py}"
 SETUP_OFFSITE_BACKUP="${SETUP_OFFSITE_BACKUP:-false}"
 BACKUP_DIR_REL="${BACKUP_DIR_REL:-}"
@@ -234,17 +229,19 @@ install_aur_packages "$ARCH_USER" AUR_PACKAGES
 section "Installing Flatpak packages"
 install_flatpak_packages FLATPAK_PACKAGES
 
+install_window_library "$REPO_ROOT/common/ui"
+
 section "Configuring services and firewall"
 configure_home_assistant "${HOME_ASSISTANT_UNIT_REL:+$REPO_ROOT/$HOME_ASSISTANT_UNIT_REL}"
 configure_home_assistant_dashboard "${HA_DASHBOARD_DIR_REL:+$REPO_ROOT/$HA_DASHBOARD_DIR_REL}"
-configure_ha_desktop_shortcuts "${HA_DASHBOARD_DIR_REL:+$REPO_ROOT/$HA_DASHBOARD_DIR_REL}"
+configure_ha_setup_tool "${HA_DASHBOARD_DIR_REL:+$REPO_ROOT/$HA_DASHBOARD_DIR_REL}"
 configure_host_collectors "${HA_COLLECTORS_DIR_REL:+$REPO_ROOT/$HA_COLLECTORS_DIR_REL}"
 configure_immich "${IMMICH_DIR_REL:+$REPO_ROOT/$IMMICH_DIR_REL}"
 configure_arr "${ARR_DIR_REL:+$REPO_ROOT/$ARR_DIR_REL}" "$ARCH_USER"
 configure_docker_port_lockdown DOCKER_LAN_PORTS
 configure_jellyfin "$ARCH_USER"
 configure_jellyfin_theme "${JELLYFIN_THEME_DIR_REL:+$REPO_ROOT/$JELLYFIN_THEME_DIR_REL}" "$MOCHA_ENGINE_FILE"
-configure_setup_lib "${SETUP_LIB_REL:+$REPO_ROOT/$SETUP_LIB_REL}"
+configure_setup_tools "${SETUP_TOOLS_DIR_REL:+$REPO_ROOT/$SETUP_TOOLS_DIR_REL}"
 configure_jellyfin_plugins_tool "${JELLYFIN_PLUGINS_TOOL_REL:+$REPO_ROOT/$JELLYFIN_PLUGINS_TOOL_REL}"
 configure_landing_page "${LANDING_PAGE_DIR_REL:+$REPO_ROOT/$LANDING_PAGE_DIR_REL}" \
   "${JELLYFIN_THEME_DIR_REL:+$REPO_ROOT/$JELLYFIN_THEME_DIR_REL/fonts}" "$ARCH_USER"
@@ -332,11 +329,9 @@ section "Configuring first-login experience"
 if [[ "$DESKTOP_ENVIRONMENT" == "plasma" ]]; then
   disable_kde_welcome_popup "$ARCH_USER"
 fi
-install_first_boot_dialog_autostart_required \
-  "$ARCH_USER" "$FIRST_BOOT_DIALOG_MARKDOWN_FILE" "$FIRST_BOOT_DIALOG_TITLE" "$FIRST_BOOT_DIALOG_RENDERER_FILE"
-if [[ "${SETUP_DASHBOARD_LAUNCHER:-false}" == "true" ]]; then
-  configure_dashboard_launcher "$ARCH_USER"
-fi
+# Every edition has its own steps and tools in editions/<mode>/welcome.
+install_welcome_and_hub "$ARCH_USER" "$REPO_ROOT/common" "$REPO_ROOT/editions/$MODE_NAME/welcome"
+configure_dashboard_launcher "$ARCH_USER" "${DASHBOARD_LAUNCHER_DIR_REL:+$REPO_ROOT/$DASHBOARD_LAUNCHER_DIR_REL}"
 
 log "Installation complete."
 log "Rebooting in 3 seconds..."
