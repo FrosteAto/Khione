@@ -45,7 +45,7 @@ Krita, Blender, Kdenlive, OBS Studio, Audacity, and Darktable cover illustration
 
 **Music Production**
 
-A dedicated setup script configures a Wine prefix specifically for FL Studio and Hatsune Miku V4X & Piapro Studio - sidestepping one of the most painful things to get working on Linux.
+Bitwig Studio is installed and ready. Windows-only plugins go in through a small window: drop an installer on it, and the plugin turns up in Bitwig. Hatsune Miku V4X & Piapro Studio have an installer of their own, and a setup script covers FL Studio - sidestepping some of the most painful things to get working on Linux.
 
 **Desktop Polish**
 
@@ -334,7 +334,7 @@ ULW still has a colour coded theme made to look as close to the KDE - based flav
 
 <h2 align="center">Roadmap</h2>
 
-1. Music production revamp: Bitwig Studio by default, with Bottles as an easy VST manager: one bottle per plugin suite (Miku is one of them), and the FL Studio installer moved into its own bottle
+1. FL Studio in its own bottle, like the Windows plugins, with an installer of its own
 2. Move the VPN address off DuckDNS and onto my own domain (e.g. with deSEC)
 
 ---
@@ -437,11 +437,30 @@ Khione is now installed and ready to use, tweak, and build on.
 
 <h2 align="center">Music Production Support</h2>
 
-Linux and music production have historically not gotten along, especially in the PulseAudio days. DAW support isn't great and wine tends to fight back. Khione includes a dedicated setup script that handles the fiddly bits for you.
+Linux and music production have historically not gotten along, especially in the PulseAudio days. DAW support isn't great and wine tends to fight back. Khione comes with Bitwig Studio, which runs natively on Linux, and takes care of the Windows-only plugins for you.
+
+## Windows plugins in Bitwig
+
+Open **Windows Plugins** from KRunner and drop a plugin's Windows installer on it. Its own installer opens, and when it's finished the plugin is ready to use: rescan in Bitwig and it's there. Zips and plain `.vst3`, `.clap` and `.dll` files work too.
+
+Each plugin maker gets its own bottle in Bottles, so a broken installer or licence tool can't take the rest down with it, and removing a maker is one button. [yabridge](https://github.com/robbert-vdh/yabridge) connects the plugins to Bitwig. Khione builds a newer yabridge than the last release, which can hang in Bitwig, and moves to the next release by itself.
+
+The [full guide](payload/editions/desktop/audio/music-production.md) covers how it fits together, removing plugins and what to do when something's wrong. On an installed system it's at `/usr/local/share/doc/khione/music-production.md`.
+
+## Hatsune Miku in Bitwig
+
+Open **Install Miku for Bitwig** from KRunner and choose the zip you got from SonicWire. It sets up the Japanese fonts and settings Crypton's installers need, then opens each installer in turn.
+
+**Supported:**
+- Piapro Studio VST
+- Hatsune Miku V4X voicebank
+- Hatsune Miku V4 English voicebank
+
+> **Note:** Start her part at bar 2 or later. Piapro Studio needs a short run-up, so notes in the first two beats are silent.
 
 ## FL Studio + Hatsune Miku
 
-`fl-miku-setup` creates a dedicated Wine prefix pre-configured for FL Studio and the Crypton Piapro Studio voicebank suite, including Japanese locale and font setup so the installers actually render correctly.
+For FL Studio there's a separate script, `fl-miku-setup`. It creates a dedicated Wine prefix pre-configured for FL Studio and the Crypton Piapro Studio voicebank suite, including Japanese locale and font setup so the installers actually render correctly.
 
 **Supported:**
 - FL Studio 25
