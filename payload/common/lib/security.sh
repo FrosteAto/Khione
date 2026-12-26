@@ -844,9 +844,11 @@ configure_apparmor() {
 # connect: No such file or directory" from the old
 # `conn="$(nmcli ...)"` line, then `set -e` killed the whole installer
 # on that failed command substitution before the old empty-$conn guard
-# ever ran. Re-running on every boot (not just once) is deliberate and
-# harmless -- nmcli con mod/up are idempotent, and it self-heals if
-# anything ever resets these settings.
+# ever ran. Re-running on every boot (not just once) is deliberate: it
+# self-heals if anything ever resets these settings, and covers a laptop
+# that starts up on another network. It waits for network-online, since
+# before that there's no active connection to find, and only reconnects
+# when the DNS isn't set yet, so later boots don't drop the network.
 # ---------------------------------------------------------------------
 configure_post_boot_tasks() {
   echo "Setting up khione's post-boot tasks (DNS threat blocking)..."
@@ -862,6 +864,10 @@ task_dns_threat_blocking() {
     echo "khione-post-boot-tasks: no active wired/wireless connection found, skipping DNS threat blocking."
     return 0
   fi
+  if [[ "$(nmcli -g ipv4.dns con show "$conn")" == "9.9.9.9,149.112.112.112" ]]; then
+    echo "khione-post-boot-tasks: '$conn' already uses Quad9's filtered DNS."
+    return 0
+  fi
   echo "khione-post-boot-tasks: pointing '$conn' at Quad9's filtered DNS (9.9.9.9)..."
   nmcli con mod "$conn" ipv4.dns "9.9.9.9 149.112.112.112" ipv4.ignore-auto-dns yes
   nmcli con mod "$conn" ipv6.dns "2620:fe::fe 2620:fe::9" ipv6.ignore-auto-dns yes
@@ -873,8 +879,8 @@ EOF
   sudo tee /etc/systemd/system/khione-post-boot-tasks.service >/dev/null <<'EOF'
 [Unit]
 Description=Run khione's post-boot tasks (DNS threat blocking, ...)
-After=NetworkManager.service
-Wants=NetworkManager.service
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=oneshot
