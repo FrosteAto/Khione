@@ -5,6 +5,20 @@ REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 OUT_DIR="$REPO_ROOT/out"
 ISO_COMMON="$REPO_ROOT/iso-common"
 TMP_PROFILE_ROOT="$(mktemp -d /tmp/khione-profiles.XXXXXX)"
+# Several GB per edition while it builds. /tmp is held in memory, which is fast;
+# point this at a folder on the disk if there isn't enough.
+WORK_ROOT="${KHIONE_ISO_WORK:-/tmp}"
+
+# archiso can build as a normal user, in a user namespace that only needs the ID range
+# every Arch account gets. Older ones, and accounts without a range, need root.
+if [[ "$(id -u)" -ne 0 ]] && grep -q '^ *_unshare()' "$(command -v mkarchiso)" &&
+	unshare --map-auto --map-root-user true 2>/dev/null; then
+	AS_BUILDER=()
+	AS_OWNER=( unshare --map-auto --map-root-user )
+else
+	AS_BUILDER=( sudo )
+	AS_OWNER=( sudo )
+fi
 
 cleanup() {
 	rm -rf "$TMP_PROFILE_ROOT"
@@ -86,9 +100,9 @@ else
 fi
 
 for edition in "${EDITIONS[@]}"; do
-	sudo rm -rf "/tmp/work-$edition"
+	"${AS_OWNER[@]}" rm -rf "$WORK_ROOT/work-$edition"
 done
-mkdir -p "$OUT_DIR"
+mkdir -p "$OUT_DIR" "$WORK_ROOT"
 
 for edition in "${EDITIONS[@]}"; do
 	read -r suffix hostname kernel <<<"$(edition_meta "$edition")"
@@ -96,14 +110,13 @@ for edition in "${EDITIONS[@]}"; do
 done
 
 for edition in "${EDITIONS[@]}"; do
-	sudo mkarchiso -v -w "/tmp/work-$edition" -o "$OUT_DIR" "$TMP_PROFILE_ROOT/iso-$edition"
-	# /tmp is tmpfs (RAM-backed) on Arch -- mkarchiso's work dir holds a full
-	# airootfs copy plus squashfs staging, several GB per edition. Clean it
-	# up right after this edition's build instead of leaving it to pile up
-	# in RAM across all 4 editions (confirmed live: that's what was eating
-	# 20+GB permanently -- nothing used to free it until next reboot or a
-	# manual rm).
-	sudo rm -rf "/tmp/work-$edition"
+	"${AS_BUILDER[@]}" mkarchiso -v -w "$WORK_ROOT/work-$edition" -o "$OUT_DIR" "$TMP_PROFILE_ROOT/iso-$edition"
+	# mkarchiso's work dir holds a full airootfs copy plus squashfs staging,
+	# several GB per edition. Clean it up right after this edition's build
+	# instead of leaving it to pile up in RAM across all 4 editions (confirmed
+	# live: that's what was eating 20+GB permanently -- nothing used to free it
+	# until next reboot or a manual rm).
+	"${AS_OWNER[@]}" rm -rf "$WORK_ROOT/work-$edition"
 done
 
 rename_iso() {
