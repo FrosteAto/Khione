@@ -169,6 +169,13 @@ configure_crowdsec() {
     return 0
   fi
   echo "Configuring CrowdSec..."
+  # It signs in to its blocklist as it starts, and stops for a minute if there's no
+  # network yet. The first boot's DNS change also drops the network for a moment.
+  sudo install -Dm644 /dev/stdin /etc/systemd/system/crowdsec.service.d/khione-network.conf <<'EOF'
+[Unit]
+Wants=network-online.target
+After=network-online.target khione-post-boot-tasks.service
+EOF
   sudo systemctl enable crowdsec.service
 
   local collection

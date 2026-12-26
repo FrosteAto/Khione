@@ -8,4 +8,4 @@ ExecStartPre=/bin/sleep 2
 ExecStart=%h/.local/bin/betterdiscord-guard.sh
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target

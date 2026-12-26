@@ -32,7 +32,8 @@ AUR_PACKAGES=(
   discord betterdiscord-installer-bin betterdiscordctl visual-studio-code-bin
   gamescope unityhub proton-vpn-gtk-app
   jellyfin-desktop    # films and shows from the Khione Server's Jellyfin
-  kwin-effects-better-blur-dx kwin-effect-rounded-corners-git kwin-scripts-krohnkite-git
+  kwin-effects-better-blur-dx kwin-effect-rounded-corners-git
+  kwin-scripts-krohnkite  # not the -git one: its site times out on a full copy of the source
   bitwig-studio
   lsp-plugins hayase-desktop-bin input-wacom-dkms-git
   konsave millennium

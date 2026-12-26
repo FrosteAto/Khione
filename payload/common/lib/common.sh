@@ -107,11 +107,15 @@ install_official_packages() {
 # Go's default GOPATH is a visible ~/go, and AUR builds of Go programs (yay
 # itself, crowdsec) fill it with over a gigabyte of modules. makepkg reads
 # this drop-in for every build, yay's included, so they cache in ~/.cache/go.
+# Go also builds in /tmp, which is held in memory: half of it, so 4 GB on an
+# 8 GB machine. crowdsec needs more, and its build stopped with "no space left".
 configure_go_build_cache() {
-  echo "Pointing Go builds at ~/.cache/go..."
+  echo "Pointing Go builds at ~/.cache/go and /var/tmp..."
   sudo install -Dm644 /dev/stdin /etc/makepkg.conf.d/khione-go.conf <<'EOF'
-# Khione: Go builds keep their module cache in ~/.cache/go, not a visible ~/go.
+# Khione: Go builds keep their module cache in ~/.cache/go, not a visible ~/go,
+# and their temporary files on the disk instead of in memory.
 export GOPATH="${XDG_CACHE_HOME:-$HOME/.cache}/go"
+export GOTMPDIR=/var/tmp
 EOF
 }
 
@@ -162,16 +166,21 @@ install_yay() {
 install_aur_packages() {
   local arch_user="$1"
   local -n pkgs="$2"
+  local pkg round todo=("${pkgs[@]}") failed=()
 
   echo "Installing AUR packages..."
-  local failed=()
-  for pkg in "${pkgs[@]}"; do
-    echo "→ $pkg"
-    if sudo -u "$arch_user" yay -S --needed --noconfirm "$pkg"; then
-      :
-    else
-      failed+=("$pkg")
-    fi
+  # Their sources come from many different sites, and one of those being busy
+  # shouldn't leave an app out. Whatever failed gets two more tries at the end.
+  for round in 1 2 3; do
+    failed=()
+    for pkg in "${todo[@]}"; do
+      echo "→ $pkg"
+      sudo -u "$arch_user" yay -S --needed --noconfirm "$pkg" || failed+=("$pkg")
+    done
+    if ((${#failed[@]} == 0 || round == 3)); then break; fi
+    echo "Trying again in 30 seconds: ${failed[*]}"
+    sleep 30
+    todo=("${failed[@]}")
   done
 
   if [ ${#failed[@]} -ne 0 ]; then
@@ -231,6 +240,14 @@ mask_services() {
   sudo systemctl mask "${svcs[@]}"
 }
 
+# ufw.service loads the rules at startup only if ufw.conf says ENABLED=yes, and
+# it ships saying no. `ufw enable` writes that, but also loads the rules into the
+# running kernel right away, which is the installer's own when installing from the ISO.
+enable_firewall_at_startup() {
+  sudo sed -i 's/^ENABLED=.*/ENABLED=yes/' "${KHIONE_UFW_CONF:-/etc/ufw/ufw.conf}"
+  echo "The firewall's rules are set, and it comes on at the first boot."
+}
+
 configure_firewall() {
   local -n rules="$1"
   local -n lan_rules="$2"
@@ -284,21 +301,20 @@ configure_firewall() {
   fi
 
   if in_chroot; then
-    echo "Skipping immediate UFW activation inside chroot."
-    echo "UFW rules are configured and ufw.service will activate firewall on first boot."
+    enable_firewall_at_startup
     return 0
   fi
 
   kernel_release="$(uname -r)"
   if [[ ! -d "/lib/modules/$kernel_release" ]]; then
-    echo "Skipping immediate UFW activation (running kernel modules '$kernel_release' not present in target root)."
-    echo "UFW rules are configured and ufw.service will activate firewall on first boot."
+    # A kernel update removed the running kernel's modules, so it can't load them now.
+    enable_firewall_at_startup
     return 0
   fi
 
   if ! sudo ufw --force enable; then
-    echo "Warning: UFW could not be enabled during install."
-    echo "ufw.service is enabled and will retry activation on first boot."
+    echo "Warning: the firewall couldn't be turned on during the install."
+    enable_firewall_at_startup
   fi
 }
 
@@ -1928,14 +1944,13 @@ install_user_systemd_guard() {
   local user_home="/home/$arch_user"
   local user_bin="$user_home/.local/bin"
   local user_systemd_dir="$user_home/.config/systemd/user"
-  local wants_dir="$user_systemd_dir/default.target.wants"
-  local script_name path_name service_name
+  local script_name path_name service_name unit unit_source target
 
   script_name="$(basename "$script_source")"
   path_name="$(basename "$path_unit_source")"
   service_name="$(basename "$service_unit_source")"
 
-  sudo -u "$arch_user" mkdir -p "$user_bin" "$wants_dir"
+  sudo -u "$arch_user" mkdir -p "$user_bin" "$user_systemd_dir"
   sudo -u "$arch_user" cp "$script_source" "$user_bin/$script_name"
   sudo -u "$arch_user" chmod +x "$user_bin/$script_name"
   sudo -u "$arch_user" cp "$path_unit_source" "$user_systemd_dir/$path_name"
@@ -1944,9 +1959,15 @@ install_user_systemd_guard() {
   # No systemd --user instance is running yet to "systemctl --user enable"
   # against at install time -- this is the same .wants symlink that command
   # would create. The user's real --user manager picks it up normally at
-  # first login.
-  sudo -u "$arch_user" ln -sf "../$path_name" "$wants_dir/$path_name"
-  sudo -u "$arch_user" ln -sf "../$service_name" "$wants_dir/$service_name"
+  # first login. The target has to be the unit's own: a service that waits for
+  # the desktop but belongs to default.target makes a loop, and systemd breaks
+  # it by dropping parts of Plasma, like the one that asks for passwords.
+  for unit_source in "$path_unit_source" "$service_unit_source"; do
+    unit="$(basename "$unit_source")"
+    target="$(sed -n 's/^WantedBy=//p' "$unit_source")"
+    sudo -u "$arch_user" mkdir -p "$user_systemd_dir/$target.wants"
+    sudo -u "$arch_user" ln -sf "../$unit" "$user_systemd_dir/$target.wants/$unit"
+  done
 }
 
 configure_betterdiscord() {

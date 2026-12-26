@@ -16,7 +16,8 @@ fail2ban_active=false
 ban_entries=()
 if command -v fail2ban-client &>/dev/null; then
   systemctl is-active --quiet fail2ban.service && fail2ban_active=true
-  jail_list="$(fail2ban-client status 2>/dev/null | sed -n 's/.*Jail list:[[:space:]]*//p')"
+  # Not up yet when this first runs at startup, which is no reason to give up on the rest.
+  jail_list="$(fail2ban-client status 2>/dev/null | sed -n 's/.*Jail list:[[:space:]]*//p' || true)"
   if [[ -n "$jail_list" ]]; then
     IFS=',' read -ra jails <<<"$jail_list"
     for j in "${jails[@]}"; do
