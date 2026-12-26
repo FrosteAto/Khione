@@ -661,6 +661,22 @@ configure_jellyfin_theme() {
   fi
 }
 
+# Cockpit in Catppuccin Mocha: most pages through /etc/cockpit/branding, where Cockpit looks
+# for a machine's branding, and the few that don't load that through a copy of the page.
+configure_cockpit_theme() {
+  local theme_dir="$1"
+  if [[ -z "$theme_dir" ]]; then
+    echo "No Cockpit theme for this mode, skipping."
+    return 0
+  fi
+  echo "Installing the Khione Mocha theme for Cockpit..."
+  sudo install -Dm644 "$theme_dir/branding.css" /etc/cockpit/branding/branding.css
+  sudo install -Dm755 "$theme_dir/khione-cockpit-theme" /usr/local/bin/khione-cockpit-theme
+  sudo install -Dm644 "$theme_dir/khione-cockpit-theme.hook" /etc/pacman.d/hooks/khione-cockpit-theme.hook
+  sudo /usr/local/bin/khione-cockpit-theme ||
+    echo "WARNING: some of Cockpit's pages keep their own look. Try again with: sudo khione-cockpit-theme"
+}
+
 # ---------------------------------------------------------------------
 # Immich (self-hosted photo/video backup), via docker compose -- the
 # official images run multiple interdependent containers (server, ML,
@@ -729,6 +745,11 @@ configure_immich() {
     } | sudo tee /etc/immich/.env >/dev/null
     sudo chmod 600 /etc/immich/.env
   fi
+
+  # Its colours. They go in Immich's database, so this waits for Immich's first start.
+  sudo install -Dm644 "$compose_dir/khione-mocha.css" /usr/local/lib/khione/immich-theme/khione-mocha.css
+  sudo install -Dm755 "$compose_dir/khione-immich-theme" /usr/local/bin/khione-immich-theme
+  sudo install -Dm644 "$compose_dir/khione-immich-theme.service" /etc/systemd/system/khione-immich-theme.service
 
   sudo tee /etc/systemd/system/immich.service >/dev/null <<'EOF'
 [Unit]

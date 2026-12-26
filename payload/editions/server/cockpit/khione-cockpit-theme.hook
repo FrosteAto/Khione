@@ -1,0 +1,13 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Path
+Target = usr/share/cockpit/systemd/*
+Target = usr/share/cockpit/networkmanager/*
+Target = usr/share/cockpit/file-sharing/*
+
+[Action]
+Description = Giving the last of Cockpit's pages Khione's colours...
+When = PostTransaction
+Exec = /usr/local/bin/khione-cockpit-theme

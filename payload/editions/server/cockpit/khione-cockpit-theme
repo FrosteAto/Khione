@@ -1,0 +1,125 @@
+#!/usr/bin/python3 -I
+"""Give the last of Cockpit's pages Khione Mocha.
+
+Most of them take their colours from /etc/cockpit/branding/branding.css. A few don't load it:
+Services, Logs, Terminal and the firewall, by oversight, and File Sharing, which comes from
+45Drives and works differently. For those this makes a copy in /usr/local, where Cockpit looks
+first: links to the same files, with a line added to the pages, and for File Sharing a
+stylesheet with its dark look's colours swapped.
+
+The pacman hook runs this again whenever the pages change. If a copy doesn't fit any more all
+the same, Cockpit sees that one of its files is gone and uses the original.
+
+    sudo khione-cockpit-theme
+"""
+import argparse
+import gzip
+import json
+import re
+import shutil
+from pathlib import Path
+
+PAGES = ("systemd", "networkmanager", "file-sharing")
+BRANDING = "../../static/branding.css"
+BASE, SURFACE0, SURFACE1, SURFACE2 = "#1e1e2e", "#313244", "#45475a", "#585b70"
+OVERLAY0, OVERLAY1, SUBTEXT, TEXT, CRUST = "#6c7086", "#7f849c", "#a6adc8", "#cdd6f4", "#11111b"
+MAUVE, LAVENDER, RED, MAROON, GREEN, TEAL = "#cba6f7", "#b4befe", "#f38ba8", "#eba0ac", "#a6e3a1", "#94e2d5"
+ORANGE, YELLOW = "#fab387", "#f9e2af"
+
+# File Sharing's dark colours, by what they colour. Anything else stays as it is.
+FILLS = {
+    "23 23 23": BASE, "38 38 38": SURFACE0, "34 34 34": SURFACE1, "51 51 51": SURFACE1, "64 64 64": SURFACE1,
+    "51 65 85": MAUVE, "30 41 59": LAVENDER, "71 85 105": SURFACE2, "153 27 27": MAUVE, "127 29 29": LAVENDER,
+    "190 18 60": RED, "159 18 57": MAROON, "220 38 38": RED, "185 28 28": MAROON,
+    "34 197 94": GREEN, "22 163 74": GREEN, "21 128 61": TEAL, "22 101 52": TEAL,
+}
+TEXTS = {
+    "243 244 246": TEXT, "255 255 255": TEXT, "156 163 175": SUBTEXT, "115 115 115": OVERLAY1, "82 82 82": OVERLAY0,
+    "51 65 85": MAUVE, "30 41 59": LAVENDER, "71 85 105": SUBTEXT, "61 105 166": MAUVE,
+    "220 38 38": RED, "190 18 60": RED, "185 28 28": MAROON, "159 18 57": MAROON, "153 27 27": RED,
+    "34 197 94": GREEN, "22 163 74": TEAL, "249 115 22": ORANGE, "234 88 12": YELLOW,
+}
+LINES = TEXTS | {"64 64 64": SURFACE1, "82 82 82": SURFACE2, "115 115 115": OVERLAY1, "229 229 229": TEXT,
+                 "153 27 27": MAUVE, "22 163 74": MAUVE}
+RULE = re.compile(r"([^{};]+)\{([^{}]*)\}")
+COLOUR = re.compile(r"^rgb\((\d+ \d+ \d+) ?/ ?[^()]*(?:\([^()]*\))?\)(!important)?$")
+# Dark text on the bright fills, as everywhere else in the theme.
+ON_FILLS = """
+html.dark :is(.btn-primary, .btn-danger, .bg-primary, .bg-danger, .bg-success):not(:disabled),
+html.dark :is(.btn-primary, .btn-danger, .bg-primary, .bg-danger, .bg-success):not(:disabled) .text-white {{ color: {CRUST} }}
+""".format(CRUST=CRUST)
+
+
+def swap(selector, name, value):
+    """The Mocha colour for one declaration, or None to leave it alone."""
+    found = COLOUR.match(value.strip())
+    if not found:
+        return None
+    table = FILLS if "background" in name else TEXTS if name == "color" else LINES
+    if table is FILLS and "secondary" in selector:  # a quieter button than the accent
+        table = FILLS | {"51 65 85": OVERLAY0}
+    new = table.get(found[1])
+    return new and new + (found[2] or "")
+
+
+def dark_rules(css):
+    """The dark look's rules with their colours swapped. They keep their selectors, so loaded
+    after the page's own they win."""
+    rules = []
+    for selector, body in RULE.findall(css):
+        if ".dark" not in selector:
+            continue
+        changed = []
+        for declaration in body.split(";"):
+            name, colon, value = declaration.partition(":")
+            new = colon and swap(selector, name.strip(), value)
+            if new:
+                changed.append(f"{name.strip()}:{new}")
+        if changed:
+            rules.append(f"{selector.strip()}{{{';'.join(changed)}}}")
+    return "\n".join(rules)
+
+
+def build(source, target):
+    """Makes the copy of one of Cockpit's folders. Returns whether it was needed."""
+    shutil.rmtree(target, ignore_errors=True)
+    if not (source / "manifest.json").is_file():
+        return False
+    stylesheet = BRANDING
+    if source.name == "file-sharing":
+        stylesheet = "./khione-mocha.css"
+        css = "".join(path.read_text(encoding="utf-8") for path in sorted(source.glob("assets/*.css")))
+        target.mkdir(parents=True)
+        (target / stylesheet).write_text(dark_rules(css) + ON_FILLS, encoding="utf-8")
+    needed = []
+    for path in sorted(source.rglob("*")):
+        name = path.relative_to(source)
+        if not path.is_file() or path.name == "manifest.json":
+            continue
+        (target / name).parent.mkdir(parents=True, exist_ok=True)
+        if path.name.endswith((".html", ".html.gz")):
+            page = (gzip.decompress(path.read_bytes()) if path.suffix == ".gz" else path.read_bytes()).decode()
+            if "branding.css" not in page:
+                (target / name).with_name(path.name.removesuffix(".gz")).write_text(page.replace(
+                    "</head>", f'<link href="{stylesheet}" type="text/css" rel="stylesheet" />\n</head>'), encoding="utf-8")
+                continue
+        (target / name).symlink_to(path)
+        if not path.name.startswith("po."):  # translations come and go
+            needed.append({"path-exists": str(path)})
+    manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
+    manifest["conditions"] = manifest.get("conditions", []) + needed
+    (target / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Give the last of Cockpit's pages Khione's colours.")
+    parser.add_argument("--source", type=Path, default="/usr/share/cockpit")
+    parser.add_argument("--target", type=Path, default="/usr/local/share/cockpit")
+    args = parser.parse_args()
+    done = [name for name in PAGES if build(args.source / name, args.target / name)]
+    print(f"Khione's colours are on: {', '.join(done) or 'nothing, Cockpit is not installed'}")
+
+
+if __name__ == "__main__":
+    main()

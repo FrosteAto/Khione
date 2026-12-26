@@ -1,0 +1,13 @@
+[Unit]
+Description=Give Immich Khione's colours, once for each version of them
+Wants=network-online.target
+After=network-online.target immich.service
+Requires=docker.service
+
+[Service]
+# exec, not oneshot: the first time it waits for Immich's download, which mustn't hold up the rest.
+Type=exec
+ExecStart=/usr/local/bin/khione-immich-theme
+
+[Install]
+WantedBy=multi-user.target

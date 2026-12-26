@@ -1,0 +1,191 @@
+/* Khione Mocha for Cockpit. Every one of Cockpit's own pages loads this after its own styles,
+   from /etc/cockpit/branding, which is where Cockpit looks for a machine's own branding.
+
+   It fills in the names Cockpit's dark look takes its colours from, so nothing here depends
+   on how a page is put together. Cockpit goes dark when your device is, or when you pick Dark
+   under Session > Style; its light look stays as it is.
+
+   Exact Catppuccin Mocha (https://catppuccin.com/palette), as in the Jellyfin theme: accent
+   mauve, crust text on accent fills, crust chrome, base content, surface0 and up for cards
+   and inputs. */
+
+:root:root {
+  /* Page, cards, and what floats above them */
+  --pf-t--global--dark--background--color--100: #1e1e2e;
+  --pf-t--global--dark--background--color--200: #313244;
+  --pf-t--global--dark--background--color--300: #45475a;
+  --pf-t--global--dark--background--color--400: #cdd6f4;
+  --pf-t--global--dark--background--color--450: #bac2de;
+  --pf-t--global--dark--background--color--500: rgb(17 17 27 / 80%);
+  --pf-t--global--dark--background--color--600: rgb(205 214 244 / 10%);
+  --pf-t--global--dark--background--color--700: rgb(205 214 244 / 18%);
+  --pf-t--global--dark--background--color--highlight--100: #f9e2af;
+  --pf-t--global--dark--background--color--highlight--200: #fab387;
+
+  /* Text and icons */
+  --pf-t--global--dark--text--color--100: #cdd6f4;
+  --pf-t--global--dark--text--color--200: #a6adc8;
+  --pf-t--global--dark--text--color--300: #11111b;
+  --pf-t--global--dark--text--color--400: #f38ba8;
+  --pf-t--global--dark--text--color--link--100: #cba6f7;
+  --pf-t--global--dark--text--color--link--200: #b4befe;
+  --pf-t--global--dark--text--color--link--300: #b4befe;
+  --pf-t--global--dark--text--color--link--400: #cba6f7;
+  --pf-t--global--dark--icon--color--100: #cdd6f4;
+  --pf-t--global--dark--icon--color--200: #a6adc8;
+  --pf-t--global--dark--icon--color--300: #11111b;
+
+  /* Lines */
+  --pf-t--global--dark--border--color--50: #45475a;
+  --pf-t--global--dark--border--color--100: #585b70;
+  --pf-t--global--dark--border--color--200: #7f849c;
+  --pf-t--global--dark--border--color--300: #a6adc8;
+  --pf-t--global--dark--focus-ring--color--100: #b4befe;
+
+  /* Accent */
+  --pf-t--global--dark--color--brand--100: #cba6f7;
+  --pf-t--global--dark--color--brand--200: #b4befe;
+  --pf-t--global--dark--color--brand--300: #b4befe;
+  --pf-t--global--dark--color--brand--subtle--100: #45475a;
+  --pf-t--global--dark--color--brand--subtle--200: #585b70;
+  --pf-t--global--dark--color--brand--subtle--300: #cba6f7;
+  --pf-t--global--dark--color--brand--accent--100: #cba6f7;
+  --pf-t--global--dark--color--brand--accent--200: #b4befe;
+  --pf-t--global--dark--color--brand--accent--300: #f5c2e7;
+  --pf-t--global--dark--color--brand--accent--350: #bac2de;
+  --pf-t--global--dark--color--brand--accent--400: #cdd6f4;
+  --pf-t--global--dark--color--disabled--100: #7f849c;
+  --pf-t--global--dark--color--disabled--200: #6c7086;
+  --pf-t--global--dark--color--disabled--300: #45475a;
+  --pf-t--global--dark--color--disabled--400: #313244;
+  --pf-t--global--dark--color--favorite--100: #f9e2af;
+  --pf-t--global--dark--color--favorite--200: #fab387;
+
+  /* How things are going */
+  --pf-t--global--dark--color--status--danger--100: #f38ba8;
+  --pf-t--global--dark--color--status--danger--200: #f38ba8;
+  --pf-t--global--dark--color--status--danger--250: #eba0ac;
+  --pf-t--global--dark--color--status--danger--300: #eba0ac;
+  --pf-t--global--dark--color--status--warning--100: #f9e2af;
+  --pf-t--global--dark--color--status--warning--200: #fab387;
+  --pf-t--global--dark--color--status--success--100: #a6e3a1;
+  --pf-t--global--dark--color--status--success--200: #a6e3a1;
+  --pf-t--global--dark--color--status--success--300: #94e2d5;
+  --pf-t--global--dark--color--status--info--100: #89b4fa;
+  --pf-t--global--dark--color--status--info--200: #89b4fa;
+  --pf-t--global--dark--color--status--info--300: #74c7ec;
+  --pf-t--global--dark--color--status--custom--100: #94e2d5;
+  --pf-t--global--dark--color--status--custom--200: #94e2d5;
+  --pf-t--global--dark--color--status--custom--300: #89dceb;
+  --pf-t--global--dark--color--severity--undefined--100: #7f849c;
+  --pf-t--global--dark--color--severity--none--100: #89b4fa;
+  --pf-t--global--dark--color--severity--minor--100: #a6adc8;
+  --pf-t--global--dark--color--severity--moderate--100: #f9e2af;
+  --pf-t--global--dark--color--severity--important--100: #fab387;
+  --pf-t--global--dark--color--severity--critical--100: #f38ba8;
+  --pf-t--global--dark--color--severity--critical--200: #f38ba8;
+
+  /* Coloured labels */
+  --pf-t--global--dark--color--nonstatus--red--100: #f38ba8;
+  --pf-t--global--dark--color--nonstatus--red--200: #eba0ac;
+  --pf-t--global--dark--color--nonstatus--red--300: #f2cdcd;
+  --pf-t--global--dark--color--nonstatus--orangered--100: #eba0ac;
+  --pf-t--global--dark--color--nonstatus--orangered--200: #f38ba8;
+  --pf-t--global--dark--color--nonstatus--orangered--300: #f2cdcd;
+  --pf-t--global--dark--color--nonstatus--orange--100: #fab387;
+  --pf-t--global--dark--color--nonstatus--orange--200: #f9e2af;
+  --pf-t--global--dark--color--nonstatus--orange--300: #f5e0dc;
+  --pf-t--global--dark--color--nonstatus--yellow--100: #f9e2af;
+  --pf-t--global--dark--color--nonstatus--yellow--200: #fab387;
+  --pf-t--global--dark--color--nonstatus--yellow--300: #f5e0dc;
+  --pf-t--global--dark--color--nonstatus--green--100: #a6e3a1;
+  --pf-t--global--dark--color--nonstatus--green--200: #94e2d5;
+  --pf-t--global--dark--color--nonstatus--green--300: #f5e0dc;
+  --pf-t--global--dark--color--nonstatus--teal--100: #94e2d5;
+  --pf-t--global--dark--color--nonstatus--teal--200: #89dceb;
+  --pf-t--global--dark--color--nonstatus--teal--300: #f5e0dc;
+  --pf-t--global--dark--color--nonstatus--blue--100: #89b4fa;
+  --pf-t--global--dark--color--nonstatus--blue--200: #74c7ec;
+  --pf-t--global--dark--color--nonstatus--blue--300: #b4befe;
+  --pf-t--global--dark--color--nonstatus--purple--100: #cba6f7;
+  --pf-t--global--dark--color--nonstatus--purple--200: #b4befe;
+  --pf-t--global--dark--color--nonstatus--purple--300: #f5c2e7;
+  --pf-t--global--dark--color--nonstatus--gray--50: #45475a;
+  --pf-t--global--dark--color--nonstatus--gray--100: #585b70;
+  --pf-t--global--dark--color--nonstatus--gray--200: #7f849c;
+  --pf-t--global--dark--color--nonstatus--gray--300: #a6adc8;
+}
+
+:root.pf-v6-theme-dark {
+  color-scheme: dark;
+  --pf-t--global--background--color--striped--row--default: rgb(17 17 27 / 30%);
+  --ct-animation-new-background: #45475a;
+
+  /* Graphs */
+  --pf-t--chart--color--blue--300: #cba6f7;
+  --pf-t--chart--color--green--100: #a6e3a1;
+  --pf-t--chart--color--teal--200: #94e2d5;
+  --pf-t--chart--color--purple--100: #89b4fa;
+  --pf-t--chart--color--gold--300: #f9e2af;
+  --pf-t--chart--color--orange--300: #fab387;
+  --pf-t--chart--color--red-orange--200: #f38ba8;
+  --pf-t--chart--color--teal--300: #89dceb;
+  --pf-t--chart--color--black--500: #7f849c;
+
+  /* The sign-in page, which has names of its own */
+  --color-background: #313244;
+  --color-body-background: #1e1e2e;
+  --color-text: #cdd6f4;
+  --color-text-light: #a6adc8;
+  --color-text-lighter: #a6adc8;
+  --color-text-white: #11111b;
+  --color-secondary-text: #cdd6f4;
+  --color-primary: #cba6f7;
+  --color-primary-active: #b4befe;
+  --color-link: #cba6f7;
+  --color-link-active: #b4befe;
+  --color-border: #45475a;
+  --color-border-light: #585b70;
+  --color-input-background: #1e1e2e;
+  --color-input: #cdd6f4;
+  --color-disabled-background: #45475a;
+  --color-disabled-text: #7f849c;
+  --color-danger: #f38ba8;
+  --color-danger-dark: #f38ba8;
+  --color-warning: #f9e2af;
+  --color-warning-dark: #f9e2af;
+  --color-error: #f38ba8;
+  --color-error-background: #45475a;
+  --color-status-danger-accent: #f38ba8;
+  --color-status-warning-accent: #f9e2af;
+  --color-status-info-accent: #89b4fa;
+}
+
+/* The sign-in page's logo and name. This file stands in for the one with Arch's. */
+#badge {
+  inline-size: 225px;
+  block-size: 80px;
+  background: url("logo.png") no-repeat;
+  background-size: contain;
+}
+
+#brand::before {
+  content: "Khione <b>Server</b>";
+}
+
+/* Pages are base, so the cards on them stand out. */
+.pf-v6-theme-dark .pf-v6-c-page__main-container,
+.pf-v6-theme-dark .pf-v6-c-page__main,
+.pf-v6-theme-dark .pf-v6-c-page__main-section,
+.pf-v6-theme-dark .pf-v6-c-page__main-breadcrumb {
+  background-color: #1e1e2e;
+}
+
+/* The bar on top and the list of pages are darker than the pages themselves. */
+.pf-v6-theme-dark .pf-v6-c-page__sidebar,
+.pf-v6-theme-dark .pf-v6-c-masthead,
+.pf-v6-theme-dark .area-ct-subnav,
+.pf-v6-theme-dark .nav-system-menu,
+.pf-v6-theme-dark .view-hosts {
+  background-color: #11111b;
+}

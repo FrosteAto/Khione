@@ -70,6 +70,7 @@ SERVICES_ENABLE=(
   docker.service
   home-assistant.service
   immich.service
+  khione-immich-theme.service   # gives Immich Khione's colours, once
   khione-containers-update.timer   # nightly image updates for Immich and the download apps
   khione-backup.timer   # timer only -- khione-backup.service is run by the timer, not enabled itself
   wg-quick@wg0.service
@@ -138,6 +139,7 @@ IMMICH_DIR_REL="editions/server/immich"
 # Gluetun (the ProtonVPN kill switch). See configure_arr() in common.sh.
 ARR_DIR_REL="editions/server/arr"
 JELLYFIN_THEME_DIR_REL="editions/server/jellyfin-theme"
+COCKPIT_THEME_DIR_REL="editions/server/cockpit"
 # The start page on port 80. Also uses the Jellyfin theme's fonts.
 LANDING_PAGE_DIR_REL="editions/server/home"
 JELLYFIN_PLUGINS_TOOL_REL="editions/server/jellyfin-plugins/khione-jellyfin-plugins"

@@ -1,0 +1,125 @@
+/* Khione Mocha for Immich. Immich goes dark when your device is, or with its sun and moon
+   button; its light look stays as it is. Photos and videos keep their own colours.
+
+   Exact Catppuccin Mocha (https://catppuccin.com/palette), as in the Jellyfin theme: accent
+   mauve, crust text on accent fills, base content, surface0 and up for cards and inputs. */
+
+.dark:not(#\#) {
+  color-scheme: dark;
+
+  /* Page and text */
+  --immich-ui-light: #1e1e2e;
+  --immich-ui-dark: #cdd6f4;
+  --immich-ui-gray: #181825;
+  --immich-ui-muted: #a6adc8;
+  --immich-ui-default-border: #45475a;
+  --immich-dark-bg: 30 30 46;
+  --immich-dark-fg: 205 214 244;
+  --immich-dark-gray: 49 50 68;
+  /* The light look's names. In the dark they're for text, and for the odd light patch. */
+  --immich-bg: 205 214 244;
+  --immich-fg: 17 17 27;
+  --immich-gray: 186 194 222;
+
+  /* Accent */
+  --immich-primary: 203 166 247;
+  --immich-dark-primary: 203 166 247;
+  --immich-ui-primary-50: #313244;
+  --immich-ui-primary-100: #45475a;
+  --immich-ui-primary-200: #585b70;
+  --immich-ui-primary-300: #6c7086;
+  --immich-ui-primary-400: #b4befe;
+  --immich-ui-primary-500: #cba6f7;
+  --immich-ui-primary-600: #b4befe;
+  --immich-ui-primary-700: #b4befe;
+  --immich-ui-primary-800: #cdd6f4;
+  --immich-ui-primary-900: #cdd6f4;
+  --immich-ui-primary-950: #cdd6f4;
+
+  /* Greys, from the page up to the text. Three sets of names for the same thing. */
+  --color-neutral-950: #181825;
+  --color-neutral-900: #313244;
+  --color-neutral-800: #45475a;
+  --color-neutral-700: #585b70;
+  --color-neutral-600: #6c7086;
+  --color-neutral-500: #7f849c;
+  --color-neutral-400: #a6adc8;
+  --color-neutral-300: #bac2de;
+  --color-neutral-200: #cdd6f4;
+  --color-neutral-100: #cdd6f4;
+  --color-neutral-50: #cdd6f4;
+  --color-gray-900: #181825;
+  --color-gray-800: #313244;
+  --color-gray-700: #45475a;
+  --color-gray-600: #585b70;
+  --color-gray-500: #7f849c;
+  --color-gray-400: #a6adc8;
+  --color-gray-300: #bac2de;
+  --color-gray-200: #cdd6f4;
+  --color-gray-100: #cdd6f4;
+  --color-gray-50: #cdd6f4;
+  --color-slate-800: #313244;
+  --color-slate-700: #45475a;
+  --color-slate-300: #bac2de;
+  --color-slate-200: #cdd6f4;
+  --color-slate-100: #cdd6f4;
+  --color-slate-50: #cdd6f4;
+  --color-zinc-800: #313244;
+
+  /* How things are going */
+  --immich-ui-success-50: #313244;
+  --immich-ui-success-100: #45475a;
+  --immich-ui-success-200: #585b70;
+  --immich-ui-success-300: #a6e3a1;
+  --immich-ui-success-400: #94e2d5;
+  --immich-ui-success-500: #a6e3a1;
+  --immich-ui-success-600: #a6e3a1;
+  --immich-ui-success-700: #a6e3a1;
+  --immich-ui-success-800: #a6e3a1;
+  --immich-ui-success-900: #a6e3a1;
+  --immich-ui-success-950: #a6e3a1;
+  --immich-ui-danger-50: #313244;
+  --immich-ui-danger-100: #45475a;
+  --immich-ui-danger-200: #585b70;
+  --immich-ui-danger-300: #f38ba8;
+  --immich-ui-danger-400: #eba0ac;
+  --immich-ui-danger-500: #f38ba8;
+  --immich-ui-danger-600: #f38ba8;
+  --immich-ui-danger-700: #f38ba8;
+  --immich-ui-danger-800: #f38ba8;
+  --immich-ui-danger-900: #f38ba8;
+  --immich-ui-danger-950: #f38ba8;
+  --immich-ui-warning-50: #313244;
+  --immich-ui-warning-100: #45475a;
+  --immich-ui-warning-200: #585b70;
+  --immich-ui-warning-300: #f9e2af;
+  --immich-ui-warning-400: #fab387;
+  --immich-ui-warning-500: #f9e2af;
+  --immich-ui-warning-600: #f9e2af;
+  --immich-ui-warning-700: #f9e2af;
+  --immich-ui-warning-800: #f9e2af;
+  --immich-ui-warning-900: #f9e2af;
+  --immich-ui-warning-950: #f9e2af;
+  --immich-ui-info-50: #313244;
+  --immich-ui-info-100: #45475a;
+  --immich-ui-info-200: #585b70;
+  --immich-ui-info-300: #89b4fa;
+  --immich-ui-info-400: #74c7ec;
+  --immich-ui-info-500: #89b4fa;
+  --immich-ui-info-600: #89b4fa;
+  --immich-ui-info-700: #89b4fa;
+  --immich-ui-info-800: #89b4fa;
+  --immich-ui-info-900: #89b4fa;
+  --immich-ui-info-950: #89b4fa;
+  --color-red-300: #eba0ac;
+  --color-red-400: #f38ba8;
+  --color-red-500: #f38ba8;
+  --color-red-600: #f38ba8;
+  --color-green-400: #a6e3a1;
+  --color-green-500: #a6e3a1;
+  --color-green-600: #a6e3a1;
+  --color-blue-500: #89b4fa;
+  --color-blue-600: #89b4fa;
+  --color-amber-500: #fab387;
+  --color-yellow-500: #f9e2af;
+}
