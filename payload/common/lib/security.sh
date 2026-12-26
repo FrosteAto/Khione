@@ -254,6 +254,10 @@ configure_file_integrity_monitoring() {
       echo "!/sys"
       echo "!/run"
       echo "!/tmp"
+      # etckeeper's own store, which grows with every change it notes. The files the changes
+      # are in are watched themselves, and so are the scripts it runs (/etc/.git/hooks).
+      echo "!/etc/.git/objects"
+      echo "!/etc/.git/logs"
       if [[ "$scope" == "system-only" ]]; then
         echo "!/home"
         echo "!/var/lib/flatpak"
@@ -270,14 +274,25 @@ configure_file_integrity_monitoring() {
     } | sudo tee -a /etc/aide.conf >/dev/null
   fi
 
-  echo "Building the initial AIDE database (can take a few minutes)..."
-  sudo aide --init
-  sudo mv -f /var/lib/aide/aide.db.new.gz /var/lib/aide/aide.db.gz
+  # /boot is FAT, which makes up new inode numbers every time it's mounted, so with those
+  # in the comparison every file on it counts as changed after every start.
+  sudo sed -i 's|^/boot\s\+NORMAL$|/boot DATAONLY|' /etc/aide.conf
 
   # The AUR aide package ships its own aidecheck.service/.timer (daily
   # 05:00, logs to /var/log/aide.log + `journalctl -abu aidecheck`) --
   # reusing it instead of rolling a duplicate unit.
   sudo systemctl enable aidecheck.timer
+}
+
+# The first picture of the system's files, which the daily check compares with. It's the last
+# step of an install: whatever is installed after it counts as a change.
+take_file_integrity_baseline() {
+  if ! command -v aide &>/dev/null; then
+    return 0
+  fi
+  echo "Building the initial AIDE database (can take a few minutes)..."
+  sudo aide --init
+  sudo mv -f /var/lib/aide/aide.db.new.gz /var/lib/aide/aide.db.gz
 }
 
 # ---------------------------------------------------------------------

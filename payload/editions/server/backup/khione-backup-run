@@ -24,6 +24,8 @@ fi
 source "$CONF_DIR/repo.env"   # sets RESTIC_REPOSITORY
 export RESTIC_REPOSITORY
 export RESTIC_PASSWORD_FILE="$CONF_DIR/restic-password"
+# A system service has no home folder, and restic stops if it can't tell where its cache goes.
+export RESTIC_CACHE_DIR=/var/cache/khione-backup
 SSH_ARGS="-i $CONF_DIR/id_ed25519 -o UserKnownHostsFile=$CONF_DIR/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes"
 
 # --- Pre-backup hooks ---

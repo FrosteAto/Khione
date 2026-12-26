@@ -123,5 +123,28 @@ class GoBuilds(Steps):
         self.assertEqual(shown, "/home/x/.cache/go /var/tmp\n")
 
 
+class FileWatcher(Steps):
+    """AIDE, which compares the system's files with a picture of them every day."""
+    SECURITY = REPO / "payload/common/lib/security.sh"
+
+    def test_the_picture_is_the_last_thing_an_install_does(self):
+        steps = [line.strip() for line in (REPO / "payload/install.sh").read_text().splitlines()]
+        after = steps[steps.index("take_file_integrity_baseline") + 1:]
+        self.assertEqual([step for step in after if step.startswith(("configure_", "install_", "apply_"))], [])
+
+    def test_a_restart_does_not_look_like_a_change(self):
+        conf = self.folder / "aide.conf"
+        conf.write_text("/usr      NORMAL\n/boot                               NORMAL\n")
+        self.bash(f"""
+          source "{self.SECURITY}"
+          aide() {{ echo "the picture was taken too early"; exit 1; }}
+          sudo() {{ [[ $1 == systemctl ]] || "${{@//\\/etc\\/aide.conf/{conf}}}"; }}
+          EXTRA=("/var/lib/some app")
+          configure_file_integrity_monitoring everything EXTRA""")
+        text = conf.read_text()
+        self.assertIn("/usr      NORMAL\n/boot DATAONLY\n", text)
+        self.assertIn("/var/lib/some\\ app NORMAL\n", text)
+
+
 if __name__ == "__main__":
     unittest.main()

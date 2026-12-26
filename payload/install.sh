@@ -333,6 +333,11 @@ fi
 install_welcome_and_hub "$ARCH_USER" "$REPO_ROOT/common" "$REPO_ROOT/editions/$MODE_NAME/welcome"
 configure_dashboard_launcher "$ARCH_USER" "${DASHBOARD_LAUNCHER_DIR_REL:+$REPO_ROOT/$DASHBOARD_LAUNCHER_DIR_REL}"
 
+if [[ "$SETUP_SECURITY_HARDENING" == "true" ]]; then
+  section "Taking the first picture of the system's files"
+  take_file_integrity_baseline
+fi
+
 log "Installation complete."
 log "Rebooting in 3 seconds..."
 sleep 3
