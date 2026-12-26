@@ -1,0 +1,412 @@
+"""The Server's own: everything answers, only the right people reach it, and its features work."""
+import json
+import time
+
+from .. import PASSWORD, USER
+from ..machine import quoted
+from . import Wrong, check, wrong_if
+
+BOTH_TIMES = ("start", "restart")
+ONLY = ("server",)
+CONTAINERS = {"home-assistant", "immich_server", "immich_machine_learning", "immich_postgres", "immich_redis"}
+# Two pretend networks inside the machine: the internet, and a computer in the house.
+# Both are only wires to a second set of network settings, so nothing leaves it.
+SERVER, STRANGER, ATTACKER, BANNED, HOME = "203.0.113.1", "203.0.113.5", "203.0.113.6", "203.0.113.7", "10.0.2.200"
+NETWORKS = f"""
+ip netns list | grep -q outside && exit 0
+set -e
+for name in outside house; do
+  ip netns add $name
+  ip link add $name type veth peer name wire netns $name
+  ip link set $name up
+  ip -n $name link set lo up
+  ip -n $name link set wire up
+done
+ip addr add {SERVER}/24 dev outside
+ip addr add 2001:db8::1/64 dev outside nodad
+for address in {STRANGER} {ATTACKER} {BANNED}; do ip -n outside addr add $address/24 dev wire; done
+ip -n outside addr add 2001:db8::5/64 dev wire nodad
+ip route add {HOME}/32 dev house
+ip -n house addr add {HOME}/24 dev wire
+"""
+REACHES = """
+import concurrent.futures, socket, sys
+source, target, *ports = sys.argv[1:]
+def reaches(port):
+    try:
+        socket.create_connection((target, int(port)), 3, (source, 0)).close()
+        return True
+    except OSError:
+        return False
+with concurrent.futures.ThreadPoolExecutor(5) as pool:
+    print(*(port for port, open in zip(ports, pool.map(reaches, ports)) if open))
+"""
+
+
+def reaches(m, network, source, target, *ports):
+    """Which of the server's ports a computer on one of the pretend networks gets through to."""
+    m.ok(NETWORKS)
+    m.write("/tmp/khione-reaches", REACHES)
+    return m.text(f"ip netns exec {network} python3 -I /tmp/khione-reaches {source} {target} {' '.join(map(str, ports))}",
+                  120).split()
+
+
+def until(seconds, true, what):
+    """Asks again until it's true."""
+    end = time.monotonic() + seconds
+    while not true():
+        if time.monotonic() > end:
+            raise Wrong(what)
+        time.sleep(2)
+
+
+def web(m, address, *options, body=None, method=None, timeout=60):
+    """What a web address answers, read as JSON when it is."""
+    if body is not None:
+        m.write("/tmp/khione-body", json.dumps(body))
+        options += ("-H 'Content-Type: application/json'", "--data-binary @/tmp/khione-body")
+    if method:
+        options += (f"-X {method}",)
+    code, answer = m.run(f"curl -ksS --fail-with-body -m {timeout} {' '.join(options)} {quoted(address)}", timeout + 10)
+    if code:
+        raise Wrong(f"{address.split('?')[0]} said: {answer[-300:]}")
+    try:
+        return json.loads(answer)
+    except ValueError:
+        return answer
+
+
+def set_up(m, tool, *answers, timeout=300):
+    """Runs a setup tool the way its window does, with the answers ready. Returns what it showed."""
+    m.write("/tmp/khione-answers", "".join(json.dumps({"answer": answer}) + "\n" for answer in answers))
+    code, output = m.run(f"PKEXEC_UID=1000 {tool} --window </tmp/khione-answers 2>/tmp/khione-tool.log", timeout)
+    shown = [json.loads(line) for line in output.splitlines() if line.startswith('{"khione"')]
+    if code:
+        why = [message["text"] for message in shown if message["khione"] in ("fail", "say")][-1:]
+        raise Wrong(f"It stopped: {why[0] if why else m.text('tail -c 300 /tmp/khione-tool.log')}")
+    return shown
+
+
+def shown(messages, kind):
+    return [message for message in messages if message["khione"] == kind]
+
+
+# ---- it runs ----
+
+@check("Home Assistant and Immich are running", *BOTH_TIMES, only=ONLY)
+def containers(m):
+    def problems():
+        found = dict(line.split("|") for line in m.lines("docker ps --format '{{.Names}}|{{.Status}}'"))
+        return [f"{name} ({found.get(name, 'missing')})" for name in sorted(CONTAINERS)
+                if not found.get(name, "").startswith("Up") or "starting" in found[name] or "unhealthy" in found[name]]
+    try:
+        until(900, lambda: not problems(), "")  # the first time, it downloads them
+    except Wrong:
+        wrong_if(problems(), "Not running")
+
+
+@check("The start page opens, and shows every service as running", *BOTH_TIMES, only=ONLY)
+def start_page(m):
+    if "Khione" not in str(web(m, "http://localhost/")):
+        raise Wrong("Something else is on port 80")
+    apps = {"seerr", "sonarr", "radarr", "lidarr", "prowlarr", "bazarr", "qbittorrent"}  # not set up yet
+
+    def down():
+        m.ok("systemctl start khione-home-status.service")
+        services = web(m, "http://localhost/status/status.json")["services"]
+        return sorted(name for name, state in services.items() if state != "up" and name not in apps)
+    try:
+        until(120, lambda: not down(), "")
+    except Wrong:
+        wrong_if(down(), "It says these are down")
+
+
+def jellyfin_is_up(m):
+    until(120, lambda: m.text("curl -s -m 10 http://localhost:8096/health") == "Healthy", "Jellyfin isn't healthy")
+
+
+@check("Jellyfin, Immich, Home Assistant and Cockpit answer", *BOTH_TIMES, only=ONLY)
+def answers(m):
+    jellyfin_is_up(m)
+    until(120, lambda: "pong" in m.text("curl -s -m 10 http://localhost:2283/api/server/ping"), "Immich doesn't answer")
+    until(180, lambda: "Home Assistant" in m.text("curl -sL -m 10 http://localhost:8123/"), "Home Assistant doesn't answer")
+    if web(m, "https://localhost:9090/ping").get("service") != "cockpit":
+        raise Wrong("Cockpit doesn't answer")
+
+
+@check("Everything it does by the clock works when its time comes", "features", only=ONLY)
+def timers(m):
+    jobs = [name.replace(".timer", ".service") for name in m.settings["SERVICES_ENABLE"] if name.endswith(".timer")]
+    m.run(f"systemctl start {' '.join(jobs)}", 900)
+    problems = []
+    for job in jobs:
+        if m.text(f"systemctl show {job} -p Result --value") not in ("success", "exec-condition"):
+            problems.append(f"{job}: {(m.lines(f'journalctl -u {job} -b -n 1 -o cat --no-pager') or ['?'])[-1][:150]}")
+    if problems:
+        raise Wrong(" | ".join(problems))
+    return f"{len(jobs)} jobs"
+
+
+# ---- who gets in ----
+
+@check("From the internet, only SSH and the VPN can be reached", *BOTH_TIMES, only=ONLY)
+def internet(m):
+    listening = [line.split()[3].rsplit(":", 1) for line in m.lines("ss -Hltn")]
+    ports = {port for address, port in listening if not address.startswith(("127.", "[::1]", "[::ffff:127."))}
+    ports |= {rule.split("/")[0] for rule in m.settings["FIREWALL_RULES_LAN"]} | set(m.settings["DOCKER_LAN_PORTS"])
+    for source, target in ((STRANGER, SERVER), ("2001:db8::5", "2001:db8::1")):
+        found = reaches(m, "outside", source, target, *sorted(ports, key=int))
+        wrong_if(sorted(set(found) - {"22"}), f"Open over {'IPv6' if ':' in source else 'IPv4'}")
+        if "22" not in found:
+            raise Wrong("SSH can't be reached")
+    return f"{len(ports)} ports tried"
+
+
+@check("From the house, every service can be reached", *BOTH_TIMES, only=ONLY)
+def house(m):
+    wanted = {rule.split("/")[0] for rule in m.settings["FIREWALL_RULES_LAN"] if rule.endswith("/tcp")} | {"22"}
+    wrong_if(sorted(wanted - set(reaches(m, "house", HOME, "10.0.2.15", *sorted(wanted)))), "Can't be reached")
+    return f"{len(wanted)} ports"
+
+
+@check("SSH takes the right password, and never root's", "features", only=ONLY)
+def ssh(m):
+    m.ok(NETWORKS)
+    m.ok(f"install -m755 /dev/stdin /tmp/khione-password <<<$'#!/bin/sh\\necho {PASSWORD}'")
+    sign_in = ("ip netns exec outside env SSH_ASKPASS=/tmp/khione-password SSH_ASKPASS_REQUIRE=force ssh "
+               "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o NumberOfPasswordPrompts=1 -o LogLevel=ERROR")
+    code, answer = m.run(f"{sign_in} {USER}@{SERVER} whoami </dev/null")
+    if code or USER not in answer:
+        raise Wrong(f"{USER} can't sign in: {answer[-200:]}")
+    settings = m.lines("/usr/bin/sshd -T | tr A-Z a-z | grep -E '^(permitrootlogin|maxauthtries|x11forwarding|permitemptypasswords) '")
+    wanted = {"permitrootlogin no", "maxauthtries 3", "x11forwarding no", "permitemptypasswords no"}
+    wrong_if(sorted(wanted - set(settings)), "Not set")
+
+
+@check("Guessing passwords gets an address blocked, over SSH and in Cockpit", "features", only=ONLY)
+def guessing(m):
+    m.ok(NETWORKS)
+    wrong_if(sorted(set(m.settings["FAIL2BAN_JAILS"]) - set(
+        m.text("fail2ban-client status | sed -n 's/.*Jail list:\\s*//p' | tr -d ,").split())), "Not watched")
+    m.ok("install -m755 /dev/stdin /tmp/khione-guess <<<$'#!/bin/sh\\necho guess'")
+    for _ in range(2):  # once it's blocked, the connection just goes quiet
+        m.run(f"SSH_ASKPASS=/tmp/khione-guess SSH_ASKPASS_REQUIRE=force timeout 25 ip netns exec outside ssh -b {ATTACKER} "
+              "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o NumberOfPasswordPrompts=3 "
+              f"nobody-here@{SERVER} true </dev/null")
+    until(30, lambda: "22" not in reaches(m, "outside", ATTACKER, SERVER, 22), "SSH still lets the guesser try")
+    if "22" not in reaches(m, "outside", STRANGER, SERVER, 22):
+        raise Wrong("SSH blocked somebody else as well")
+    for _ in range(5):
+        m.run("ip netns exec house curl -ks -m 20 -o /dev/null -u nobody-here:guess https://10.0.2.15:9090/cockpit/login")
+    until(30, lambda: "9090" not in reaches(m, "house", HOME, "10.0.2.15", 9090), "Cockpit still lets the guesser try")
+    m.run("fail2ban-client unban --all; cscli decisions delete --all")
+    until(30, lambda: "9090" in reaches(m, "house", HOME, "10.0.2.15", 9090), "Unblocking doesn't work")
+
+
+@check("CrowdSec blocks known attackers", "features", only=ONLY)
+def crowdsec(m):
+    if "22" not in reaches(m, "outside", BANNED, SERVER, 22):
+        raise Wrong("The address was blocked before")
+    m.ok(f"cscli decisions add --ip {BANNED} --duration 10m --reason test")
+    until(40, lambda: "22" not in reaches(m, "outside", BANNED, SERVER, 22), "An address it knows about still gets in")
+    m.run(f"cscli decisions delete --ip {BANNED}")
+    # The list itself only comes 2 hours after the first start.
+    status = m.text("cscli capi status")
+    for wanted in ("You can successfully interact", "Sharing signals is disabled", "Pulling community blocklist is enabled"):
+        if wanted not in status:
+            raise Wrong(f"CrowdSec doesn't say: {wanted}")
+
+
+# ---- features ----
+
+@check("Add VPN Device lets a phone in, and only to the server", "features", only=ONLY)
+def vpn(m):
+    m.ok(NETWORKS)
+    messages = set_up(m, "khione-vpn-add-device", [SERVER], ["phone"])
+    device = shown(messages, "device")[0]
+    if not device["picture"]:
+        raise Wrong("There's no code to scan")
+    m.write("/tmp/khione-phone.conf", device["config"])
+    m.ok("""
+      set -e
+      ip -n outside link add phone type wireguard
+      ip netns exec outside wg setconf phone <(wg-quick strip /tmp/khione-phone.conf)
+      ip -n outside addr add $(sed -n 's/^Address = //p' /tmp/khione-phone.conf) dev phone
+      ip -n outside link set phone up
+      ip -n outside route add 10.73.0.1/32 dev phone""")
+    address = m.text("sed -n 's/^Address = //p' /tmp/khione-phone.conf").split("/")[0]
+    wanted = {"22", "80", "8096", "8123", "2283", "9090", "445"}
+    wrong_if(sorted(wanted - set(reaches(m, "outside", address, "10.73.0.1", *sorted(wanted)))), "The phone can't reach")
+
+
+@check("Off-site backup sends everything, and it can be put back", "features", only=ONLY)
+def backup(m):
+    # This machine plays rsync.net's part too.
+    m.ok(f"""
+      install -d -m700 -o {USER} -g {USER} /home/{USER}/.ssh
+      install -d -m700 /etc/khione-backup
+      [ -f /etc/khione-backup/id_ed25519 ] || ssh-keygen -qt ed25519 -N '' -C khione-backup -f /etc/khione-backup/id_ed25519
+      install -m600 -o {USER} -g {USER} /etc/khione-backup/id_ed25519.pub /home/{USER}/.ssh/authorized_keys
+      echo 'a photo' >/var/lib/immich/library/khione-test""")
+    set_up(m, "khione-setup-backup", True, [USER, "localhost"], True, [""])
+    code, _ = m.run("systemctl start khione-backup.service", 900)
+    last = json.loads(m.text("cat /var/lib/hass/snapshots/backup.json"))
+    if code or not last["success"]:
+        raise Wrong(f"The backup failed: {last.get('output_tail', '')[-300:]}")
+    m.ok("""
+      set -e
+      . /etc/khione-backup/repo.env
+      ssh="-i /etc/khione-backup/id_ed25519 -o UserKnownHostsFile=/etc/khione-backup/known_hosts -o BatchMode=yes"
+      restic -r "$RESTIC_REPOSITORY" --password-file /etc/khione-backup/restic-password -o sftp.args="$ssh" \\
+        restore latest --target /var/tmp/khione-restored \\
+        --include /var/lib/immich/library/khione-test --include /etc/fstab --include /var/lib/khione-backup""", 300)
+    code, difference = m.run("""
+      cd /var/tmp/khione-restored && cmp etc/fstab /etc/fstab &&
+      cmp var/lib/immich/library/khione-test /var/lib/immich/library/khione-test &&
+      sqlite3 var/lib/khione-backup/jellyfin-db/jellyfin.db 'pragma integrity_check' | grep -qx ok""")
+    if code:
+        raise Wrong(f"What came back isn't what was sent: {difference}")
+    m.run(f"rm -rf /home/{USER}/khione-backup /home/{USER}/.ssh /var/tmp/khione-restored /var/lib/immich/library/khione-test "
+          "/etc/khione-backup/repo.env")
+    return f"{last['files_new']} files"
+
+
+@check("A shared folder can be used from another computer", "features", only=ONLY)
+def samba(m):
+    m.ok(f"""
+      set -e
+      install -d -o {USER} /srv/khione-test
+      printf '{PASSWORD}\\n{PASSWORD}\\n' | smbpasswd -sa {USER}
+      net conf delshare Test 2>/dev/null || true
+      net conf addshare Test /srv/khione-test writeable=y guest_ok=n
+      echo hello >/tmp/khione-hello""")
+    client = "ip netns exec house smbclient //10.0.2.15/Test"
+    code, said = m.run(f"{client} -U {USER}%{PASSWORD} -c 'put /tmp/khione-hello hello.txt; get hello.txt /tmp/khione-back' && "
+                       "cmp /tmp/khione-hello /tmp/khione-back")
+    if code:
+        raise Wrong(said[-300:])
+    if not m.run(f"{client} -N -c ls")[0]:
+        raise Wrong("It opens without a password")
+
+
+@check("Jellyfin has Khione's look, and plays a film it has to convert", "features", only=ONLY)
+def jellyfin(m):
+    base = "http://localhost:8096"
+    identity = 'MediaBrowser Client="Khione", Device="test", DeviceId="test", Version="1.0"'
+    if "khione-theme" not in str(web(m, f"{base}/Branding/Css")):
+        raise Wrong("It has its own look")
+    m.ok("""
+      set -e
+      install -d "/srv/films/Test Film (2020)"
+      /usr/lib/jellyfin-ffmpeg/ffmpeg -loglevel error -y -f lavfi -i testsrc=duration=20:size=640x360:rate=24 \\
+        -f lavfi -i sine=duration=20 -c:v mpeg4 -c:a aac "/srv/films/Test Film (2020)/Test Film (2020).mkv" """, 120)
+    web(m, f"{base}/Startup/Configuration", body={"UICulture": "en-GB", "MetadataCountryCode": "GB",
+                                                  "PreferredMetadataLanguage": "en"})
+    web(m, f"{base}/Startup/User")
+    web(m, f"{base}/Startup/User", body={"Name": USER, "Password": PASSWORD})
+    web(m, f"{base}/Startup/Complete", method="POST")
+    token = web(m, f"{base}/Users/AuthenticateByName", f"-H {quoted('Authorization: ' + identity)}",
+                body={"Username": USER, "Pw": PASSWORD})["AccessToken"]
+    signed_in = f"-H {quoted(f'Authorization: {identity}, Token={chr(34)}{token}{chr(34)}')}"
+    web(m, f"{base}/Library/VirtualFolders?name=Films&collectionType=movies&refreshLibrary=false&paths=%2Fsrv%2Ffilms",
+        signed_in, body={"LibraryOptions": {}})
+    films = []
+
+    def scanned():
+        # Drawing the library's picture can crash it, when its own copy of HarfBuzz meets the
+        # system's. systemd has it back in seconds, and the check for crashes will mention it.
+        try:
+            web(m, f"{base}/Library/Refresh", signed_in, method="POST")
+            time.sleep(8)
+            films[:] = web(m, f"{base}/Items?Recursive=true&IncludeItemTypes=Movie", signed_in)["Items"]
+        except Wrong:
+            time.sleep(3)
+        return films
+    until(120, scanned, "It didn't find the film")
+    jellyfin_is_up(m)
+    film = films[0]["Id"]
+    size = m.text(f"curl -sS -m 90 {signed_in} '{base}/Videos/{film}/stream.mp4?static=false&videoCodec=h264&audioCodec=aac"
+                  "&videoBitRate=1000000&mediaSourceId=" + film + "' | wc -c", 100)
+    if int(size) < 20000:
+        raise Wrong(f"Converting it gave {size} bytes")
+
+
+@check("Set Up Jellyfin Plugins installs them all", "features", only=ONLY)
+def jellyfin_plugins(m):
+    jellyfin_is_up(m)
+    # Then: no anime libraries, and no Trakt account.
+    messages = set_up(m, "khione-jellyfin-plugins", [USER, PASSWORD], [], False, timeout=900)
+    installed = m.text("ls /var/lib/jellyfin/plugins")
+    wrong_if([name for name in ("Trakt", "TheTVDB", "AniList", "Ani-Sync", "Intro Skipper") if name not in installed],
+             "Missing")
+    problems = [message["text"] for message in shown(messages, "say") if "isn't running" in message["text"]]
+    if problems:
+        raise Wrong(" ".join(problems))
+
+
+@check("Immich takes a photo and makes its previews", "features", only=ONLY)
+def immich(m):
+    base = "http://localhost:2283/api"
+    person = {"email": "tester@example.com", "password": PASSWORD}
+    web(m, f"{base}/auth/admin-sign-up", body=person | {"name": USER})
+    signed_in = f"-H 'Authorization: Bearer {web(m, f'{base}/auth/login', body=person)['accessToken']}'"
+    m.ok("/usr/lib/jellyfin-ffmpeg/ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=1600x1200 -frames:v 1 /tmp/khione-photo.jpg")
+    photo = web(m, f"{base}/assets", signed_in, "-F assetData=@/tmp/khione-photo.jpg", "-F deviceAssetId=1",
+                "-F deviceId=test", "-F fileCreatedAt=2026-01-01T00:00:00.000Z", "-F fileModifiedAt=2026-01-01T00:00:00.000Z")["id"]
+    until(120, lambda: int(m.text(f"curl -s -m 20 {signed_in} '{base}/assets/{photo}/thumbnail?size=preview' | wc -c")) > 5000,
+          "The preview never came")
+    if not m.lines("find /var/lib/immich/library/upload -type f"):
+        raise Wrong("The photo isn't in Immich's folder")
+
+
+@check("Home Assistant gets its dashboard, and Khione's readings", "features", only=ONLY)
+def home_assistant(m):
+    base = "http://localhost:8123"
+    client = f"{base}/"
+    code = web(m, f"{base}/api/onboarding/users", body={
+        "client_id": client, "name": USER, "username": USER, "password": PASSWORD, "language": "en"})["auth_code"]
+    token = web(m, f"{base}/auth/token", f"--data-urlencode client_id={client}", "-d grant_type=authorization_code",
+                f"-d code={code}")["access_token"]
+    signed_in = f"-H 'Authorization: Bearer {token}'"
+    web(m, f"{base}/api/onboarding/core_config", signed_in, body={})
+    said = " ".join(message["text"] for message in shown(set_up(m, "khione-setup-ha-integrations", [token]), "say"))
+    if "refused" in said:
+        raise Wrong(said)
+    empty = []
+
+    def readings():
+        states = {state["entity_id"]: state["state"] for state in web(m, f"{base}/api/states", signed_in)}
+        # These have nothing to say until the first nightly update, the first press of a button,
+        # and the first backup.
+        khione = {name: state for name, state in states.items() if name.startswith("sensor.khione_")
+                  and name not in ("sensor.khione_container_updates", "sensor.khione_actions", "sensor.khione_backup")}
+        empty[:] = [name for name, state in khione.items() if state in ("unavailable", "unknown")] if khione else ["all"]
+        return not empty
+    try:
+        until(150, readings, "")
+    except Wrong:
+        raise Wrong(f"Nothing in: {', '.join(empty)}") from None
+    pages = m.lines("sed -n 's/^ *module_url: //p' /var/lib/hass/configuration.yaml")
+    wrong_if([page for page in pages if m.run(f"curl -fsS -m 20 -o /dev/null {base}{page}")[0]] or
+             ([] if pages else ["any"]), "Dashboard pages missing")
+    return f"{len(pages)} pages"
+
+
+@check("Cockpit and Immich have Khione's look", "features", only=ONLY)
+def look(m):
+    if "#cba6f7" not in str(web(m, "https://localhost:9090/cockpit/static/branding.css")):
+        raise Wrong("Cockpit's own pages don't")
+    pages = m.text("cockpit-bridge --packages")
+    wrong_if([name for name in ("systemd", "networkmanager", "file-sharing") if f"/usr/local/share/cockpit/{name}" not in pages],
+             "Cockpit uses the original")
+    until(120, lambda: "khione-theme" in m.text("curl -s -m 10 http://localhost:2283/custom.css"), "Immich doesn't")
+
+
+@check("The download apps' setup is complete", "features", only=ONLY)
+def downloads(m):
+    # Starting them takes a ProtonVPN account.
+    code, said = m.run("cd /etc/arr && docker compose --env-file <(cat .env 2>/dev/null) config -q")
+    if code and "required variable" not in said and "is not set" not in said:
+        raise Wrong(said[-300:])
+    about = json.loads(m.ok("khione-arr-setup --about"))
+    return f"{len(about['steps'])} steps to do"

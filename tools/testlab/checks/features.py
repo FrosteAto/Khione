@@ -1,0 +1,144 @@
+"""Using the features that aren't only the Server's."""
+import json
+import time
+
+from .. import PASSWORD, USER
+from ..installs import built_file
+from . import Wrong, check, wrong_if
+from .desktop import PLASMA, in_desktop, opens, windows
+
+HOME = f"/home/{USER}"
+# They need an account or a big download before they show a window.
+NEEDS_MORE = {"steam", "unityhub", "protonvpn-app", "proton.vpn.app.gtk", "yad-settings"}
+
+
+@check("Sound plays", "features")
+def sound(m):
+    m.ok("head -c 200000 /dev/zero >/tmp/khione-quiet.raw")
+    code, said = in_desktop(m, "pactl list short sinks | grep -v auto_null | grep -q . && "
+                               "timeout 20 pw-cat -p --raw --rate 48000 --channels 2 /tmp/khione-quiet.raw")
+    if code:
+        raise Wrong(said[-200:] or "There's no sound output")
+
+
+@check("The screen locks, and the password unlocks it", "features", only=PLASMA)
+def lock(m):
+    def locked():
+        return "true" in m.as_user("busctl --user call org.freedesktop.ScreenSaver /ScreenSaver "
+                                   "org.freedesktop.ScreenSaver GetActive")[1]
+
+    def wait(state):
+        until = time.monotonic() + 20
+        while locked() != state and time.monotonic() < until:
+            time.sleep(1)
+        return locked() == state
+    m.ok("loginctl lock-sessions")
+    if not wait(True):
+        raise Wrong("It didn't lock")
+    time.sleep(3)
+    m.control(("send-key", {"keys": [{"type": "qcode", "data": "shift"}]}))  # brings up the password box
+    time.sleep(1)
+    m.type(PASSWORD)
+    if not wait(False):
+        m.run("loginctl unlock-sessions")
+        raise Wrong("The password didn't unlock it")
+
+
+@check("Every theme can be put on, and the edition's own put back", "features", only=PLASMA)
+def themes(m):
+    profiles = json.loads(built_file(m.edition, "payload/common/theme-switcher/theme-profiles.json"))["profiles"]
+    for theme in sorted(profiles, key=lambda theme: theme["id"] == m.edition):
+        code, said = in_desktop(m, f"khione-theme-switcher --apply-id {theme['id']}", 180)
+        if code:
+            raise Wrong(f"{theme['name']}: {said[-300:]}")
+        time.sleep(5)
+        colours = m.as_user("kreadconfig6 --file kdeglobals --group General --key ColorScheme")[1]
+        if colours != theme["colorScheme"]:
+            raise Wrong(f"{theme['name']} has the colours of {colours}")
+        wallpaper = m.lines(f"grep '^Image=' {HOME}/.config/plasma-org.kde.plasma.desktop-appletsrc")
+        if not any(theme["wallpaper"] in line for line in wallpaper):
+            raise Wrong(f"{theme['name']} has another wallpaper: {', '.join(wallpaper)}")
+        if m.run(f"pgrep -u {USER} -x plasmashell")[0]:
+            raise Wrong(f"The panels were gone after putting on {theme['name']}")
+    return f"{len(profiles)} themes"
+
+
+@check("Put the Rei Wallpaper Back does", "features", only=("ulw",))
+def rei(m):
+    images = "xfconf-query -c xfce4-desktop -lv | grep last-image"
+    in_desktop(m, "for p in $(xfconf-query -c xfce4-desktop -l | grep last-image); do "
+                  "xfconf-query -c xfce4-desktop -p $p -s /usr/share/backgrounds/xfce/other.png; done")
+    in_desktop(m, "rei-wallpaper --everywhere")
+    found = in_desktop(m, images)[1].splitlines()
+    screen = in_desktop(m, "xrandr --query | awk '/ connected/ {print $1}'")[1].split()[0]
+    here = [line for line in found if f"monitor{screen}/" in line]
+    wrong_if([line for line in here if "rei-wallpaper.jpg" not in line] or ([] if here else ["any"]), "Not back")
+    return f"{len(here)} workspaces"
+
+
+@check("The dashboard page opens after signing in", "features", "restart", only=("node",))
+def dashboard(m):
+    if not m.run(f"test -e {HOME}/.config/khione/dashboard-url")[0]:
+        until = time.monotonic() + 40
+        while not any("Khione test page" in title for title in windows(m)):
+            if time.monotonic() > until:
+                raise Wrong(f"Open windows: {', '.join(windows(m)) or 'none'}")
+            time.sleep(2)
+        return "it did"
+    page = f"{HOME}/.cache/khione-test-page.html"
+    m.as_user(f"mkdir -p {HOME}/.config/khione; echo '<title>Khione test page</title>' >{page}; "
+              f"echo file://{page} >{HOME}/.config/khione/dashboard-url")
+    return "set for the restart"
+
+
+@check("Every app opens", "features")
+def every_app(m):
+    wanted = m.settings["OFFICIAL_PACKAGES"] + m.settings["AUR_PACKAGES"]
+    entries = m.lines(f"""
+      pacman -Qlq {' '.join(wanted)} 2>/dev/null | grep '^/usr/share/applications/[^/]*\\.desktop$' | sort -u |
+        while read -r file; do
+          grep -qiE '^(NoDisplay|Hidden|Terminal)=true' "$file" || basename "$file" .desktop
+        done""")
+    entries = [entry for entry in entries if entry not in NEEDS_MORE]
+    m.run("pacman -Sy --noconfirm vulkan-swrast", 300)  # instead of the graphics card some apps insist on
+    problems, slow = [], []
+    for entry in entries:
+        for tries in (1, 2):
+            try:
+                opens(m, f"gtk-launch {entry}", 60)
+                break
+            except Wrong as found:
+                (slow if tries == 1 else problems).append(f"{entry}: {found}" if tries == 2 else entry)
+            finally:
+                m.run(f"pkill -KILL -u {USER} -f '^/tmp/.mount'")
+    if problems:
+        raise Wrong(" | ".join(problems))
+    return f"{len(entries)} apps" + (f", but only at the second try: {', '.join(slow)}" if slow else "")
+
+
+@check("Discord sets itself up, comes back with BetterDiscord, and stays", "features", only=("desktop",))
+def discord(m):
+    m.as_user("rm -rf ~/.config/discord $XDG_RUNTIME_DIR/khione-discord-restarted")
+    in_desktop(m, "setsid systemd-run --user --scope --collect --unit=khione-discord -- gtk-launch discord "
+                  ">/dev/null 2>&1 </dev/null &")
+    until = time.monotonic() + 120
+    while m.as_user("journalctl --user -b -u betterdiscord-guard.service | grep -q 'Discord relaunched'")[0]:
+        if time.monotonic() > until:
+            raise Wrong("BetterDiscord's guard didn't restart it within 2 minutes")
+        time.sleep(3)
+    time.sleep(50)  # its launcher looks for a freeze after 30 seconds, and mustn't find one
+    inside = "injected: yes" in m.as_user("betterdiscordctl status")[1]
+    now = windows(m)
+    m.as_user("pkill -KILL -f /.config/discord/; pkill -KILL -x firefox")  # it opens a page there too
+    if not any(title.endswith("Discord") for title in now):
+        raise Wrong(f"It isn't there. Open windows: {', '.join(now) or 'none'}")
+    if not inside:
+        raise Wrong("BetterDiscord isn't in it")
+
+
+@check("The nightly update works", "features")
+def update(m):
+    m.run("systemctl start khione-auto-update.service", 1500)
+    if m.text("systemctl show khione-auto-update.service -p Result --value") != "success":
+        raise Wrong(m.text("journalctl -u khione-auto-update.service -b -n 5 -o cat --no-pager"))
+    wrong_if((line.split()[0] for line in m.lines("pacman -Qu")), "Still old")

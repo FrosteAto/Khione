@@ -88,7 +88,7 @@ Sonarr, Radarr and Lidarr find new episodes, films and albums, Prowlarr searches
 
 **Photos**
 
-Immich runs containerised on :2283 (LAN and VPN only) as a self-hosted photo and video library, with its data kept outside the container so it survives reinstalls. It updates every night at 04:00 with the download apps, and the dashboard shows what changed or failed.
+Immich runs containerised on :2283 (LAN and VPN only) as a self-hosted photo and video library, with its data kept outside the container so it survives reinstalls. It updates every night at 04:00 with the download apps, and the dashboard shows what changed or failed. Its dark look is in Catppuccin Mocha too.
 
 **Off-site Backups**
 
@@ -96,7 +96,7 @@ A daily restic job ships /etc, Home Assistant, the Immich library, Jellyfin (its
 
 **File Sharing**
 
-Samba handles file sharing, with wsdd making the server show up properly in Windows' Network browser. Cockpit adds a web GUI for shares, disks, and RAID arrays, with smartmontools watching disk health.
+Samba handles file sharing, with wsdd making the server show up properly in Windows' Network browser. Cockpit adds a web GUI for shares, disks, and RAID arrays, with smartmontools watching disk health. It's themed in Catppuccin Mocha as well, when your device uses a dark look.
 
 **Dashboard & Smart Home**
 
@@ -502,6 +502,16 @@ and if it's part of the AUR you can do
 yay -S *packageName*
 ```
 to install it.
+
+## Can I try it, or test a change, without a spare computer?
+
+On an Arch or Khione PC, yes. This opens the **Khione Test Lab**, and adds it to KRunner:
+
+```
+python3 tools/test-lab.py
+```
+
+It shows the four editions side by side. Press Build to make an edition's ISO and install it in a virtual machine, click its picture to use it, and press Test to have every feature tried out for you. Each edition takes about 10 to 45 minutes to build and up to 30 GB of disk space. **Remove All** cleans everything up again.
 
 ---
 

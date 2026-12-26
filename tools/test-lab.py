@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""Khione Test Lab: every edition in its own virtual machine.
+
+  tools/test-lab.py                    open the window
+  tools/test-lab.py all [edition...]   build, install and test everything, or just these
+  tools/test-lab.py build <edition>    build its ISO and install it
+  tools/test-lab.py test <edition>     run the feature tests on a fresh copy
+  tools/test-lab.py open <edition>     use it (sign in as tester, password khione)
+  tools/test-lab.py fresh <edition>    the same, from the very first start
+  tools/test-lab.py installer <edition>  go through its installer yourself
+  tools/test-lab.py run <edition> 'ls'   run a command as root in the open one
+  tools/test-lab.py remove             delete the machines, the ISOs and the menu entry
+
+Nothing here needs your password, and nothing on this computer is changed.
+"""
+import sys
+
+from testlab import commands
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+    sys.exit(commands.main(sys.argv[1:], __doc__))

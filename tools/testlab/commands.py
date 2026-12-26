@@ -1,0 +1,174 @@
+"""What tools/test-lab.py and the window's buttons do."""
+import concurrent.futures
+import os
+import shutil
+import signal
+import subprocess
+import sys
+
+from . import DATA, EDITIONS, PASSWORD, REPO, USER, Failed, jobs, minutes
+from .installs import build, install, iso, missing
+from .machine import Machine
+
+MENU = DATA.parents[1] / "applications/khione-test-lab.desktop"
+SPACE = 120  # GB free, to build and test all four
+
+
+def main(arguments, usage):
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("Stopped."))
+    action, *rest = arguments or ["window"]
+    editions = [name for name in rest if name in EDITIONS]
+    try:
+        if action == "window" and not rest:
+            from . import window
+            return window.show()
+        if action == "remove" and not rest:
+            return remove()
+        if action == "all" and editions == rest:
+            return everything(editions or list(EDITIONS))
+        if action == "test" and editions == rest[:1]:
+            return test(editions[0], " ".join(rest[1:]))
+        if action == "run" and editions == rest[:1] and rest[1:]:
+            return run(editions[0], " ".join(rest[1:]))
+        if action in ("build", "open", "fresh", "installer") and len(rest) == 1 and editions:
+            return globals()[action + "_one"](editions[0])
+    except Failed as problem:
+        return f"Didn't work: {problem}"
+    except KeyboardInterrupt:
+        return "\nStopped."
+    print(usage)
+    return 0 if action in ("-h", "--help", "help") else 2
+
+
+def ready():
+    needed = missing()
+    if needed:
+        raise Failed(f"this PC still needs {', '.join(needed)}. Run: sudo pacman -S --needed {' '.join(needed)}")
+    DATA.mkdir(parents=True, exist_ok=True)
+    DATA.chmod(0o700)
+
+
+def awake():
+    """Keeps the PC awake until this program ends, also with the lid closed."""
+    subprocess.Popen(["systemd-inhibit", "--what=idle:sleep:handle-lid-switch", "--who=Khione Test Lab",
+                      "--why=Testing Khione", "tail", f"--pid={os.getpid()}", "-f", "/dev/null"],
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def build_one(edition):
+    ready()
+    awake()
+    with jobs.Job(edition) as job:
+        took = install(edition, job, build(edition, job))
+    print(f"{EDITIONS[edition]} is installed. It took {minutes(took)}.")
+
+
+def test(edition, wanted=""):
+    from . import checks
+    ready()
+    awake()
+    with jobs.Job(edition) as job:
+        if not Machine(edition).base.exists() or not jobs.read(edition, "installed"):
+            raise Failed(f"{EDITIONS[edition]} isn't installed yet")
+        results = checks.run(edition, job, wanted=wanted)
+    return report(edition, results)
+
+
+def report(edition, results):
+    problems = [result for result in results if not result["ok"]]
+    print(f"\n{EDITIONS[edition]}: {len(results) - len(problems)} of {len(results)} passed")
+    for result in problems:
+        print(f"  ✗ {result['text']} ({result['stage'].lower()})\n      {result['detail']}")
+    return int(bool(problems))
+
+
+def everything(editions):
+    """Two at a time where there's memory for it, the slowest first."""
+    from . import checks
+    ready()
+    if shutil.disk_usage(DATA).free < SPACE << 30:
+        raise Failed(f"this needs {SPACE} GB free")
+    awake()
+
+    def one(edition):
+        try:
+            with jobs.Job(edition) as job:
+                install(edition, job, build(edition, job))
+                return checks.run(edition, job)
+        except (Failed, OSError, ValueError, subprocess.SubprocessError) as problem:
+            return [{"text": "Building and installing it", "stage": "Installing", "ok": False,
+                     "detail": jobs.sentence(problem)}]
+
+    memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") >> 30
+    order = [edition for edition in ("desktop", "server", "ulw", "node") if edition in editions]
+    with concurrent.futures.ThreadPoolExecutor(2 if memory >= 28 else 1) as pool:
+        results = dict(zip(order, pool.map(one, order), strict=True))
+    return max(report(edition, results[edition]) for edition in editions)
+
+
+def view(machine):
+    """Shows a running machine in a window. Closing the window leaves it running."""
+    subprocess.Popen(["remote-viewer", "--title", f"Khione {EDITIONS[machine.edition]}",
+                      f"spice+unix://{machine.path('screen')}"],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+
+
+def open_one(edition):
+    ready()
+    machine = Machine(edition)
+    if not machine.base.exists():
+        raise Failed(f"{EDITIONS[edition]} isn't installed yet")
+    if not machine.disk.exists():
+        machine.fresh()
+    machine.start()
+    view(machine)
+    print(f"Sign in as {USER}, password {PASSWORD}.")
+
+
+def fresh_one(edition):
+    machine = Machine(edition)
+    machine.unplug()
+    machine.disk.unlink(missing_ok=True)
+    open_one(edition)
+
+
+def installer_one(edition):
+    """Its ISO with an empty disk, to go through the installer by hand."""
+    ready()
+    awake()
+    with jobs.Job(edition) as job:
+        build(edition, job)
+    machine = Machine(edition, "installer")
+    machine.unplug()
+    machine.empty()
+    machine.start(iso(edition), 8)
+    view(machine)
+
+
+def run(edition, command):
+    machine = Machine(edition)
+    if not machine.running():
+        raise Failed(f"{EDITIONS[edition]} isn't open")
+    machine.attach()
+    code, output = machine.run(command, 3600)
+    print(output)
+    return code
+
+
+def remove():
+    for edition in EDITIONS:
+        jobs.cancel(edition)
+        for copy in ("base", "play", "test", "installer"):
+            Machine(edition, copy).unplug()
+    MENU.unlink(missing_ok=True)
+    shutil.rmtree(DATA, ignore_errors=True)
+    print("Removed the test machines, their ISOs and the menu entry.")
+
+
+def add_to_menu():
+    """One entry, for the window."""
+    MENU.parent.mkdir(parents=True, exist_ok=True)
+    MENU.write_text("[Desktop Entry]\nType=Application\nName=Khione Test Lab\nIcon=computer\n"
+                    "Comment=Build, test and try every Khione edition in virtual machines\n"
+                    f'Categories=System;\nExec=python3 "{REPO}/tools/test-lab.py"\n')
