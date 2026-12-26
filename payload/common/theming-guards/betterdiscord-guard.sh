@@ -7,7 +7,8 @@ if ! command -v betterdiscordctl >/dev/null 2>&1; then
     exit 0
 fi
 
-ACTIVE_APP="$(readlink -f "$HOME/.config/discord/Discord" 2>/dev/null || true)"
+# -e: only if it is really there. With -f, a setup that never finished would count.
+ACTIVE_APP="$(readlink -e "$HOME/.config/discord/Discord" 2>/dev/null || true)"
 
 if [ -z "$ACTIVE_APP" ]; then
     log "Discord doesn't appear to be installed yet (no ~/.config/discord/Discord symlink) -- nothing to do"
@@ -21,8 +22,18 @@ APP_DIR="$(dirname "$ACTIVE_APP")"
 # revert the index.js injection while leaving a stale shim file behind (seen
 # live -- shim present, "index.js" injected: no), which a file-existence
 # check alone would read as "still installed" and skip reinstalling.
+BD_DIR="$HOME/.config/BetterDiscord"
+OFF="$BD_DIR/off-after-a-freeze"  # left by Discord's launcher, see discord-launcher-guard.sh
+# It used to turn BetterDiscord off by renaming this, which Discord doesn't start without.
+if [ -f "$BD_DIR/data/betterdiscord.asar.disabled-by-guard" ] && [ ! -f "$BD_DIR/data/betterdiscord.asar" ]; then
+    mv "$BD_DIR/data/betterdiscord.asar.disabled-by-guard" "$BD_DIR/data/betterdiscord.asar"
+fi
+
 if betterdiscordctl status 2>/dev/null | grep -q '^Discord "index.js" injected: yes$'; then
     log "BetterDiscord still injected into $APP_DIR, nothing to do"
+    rm -f "$OFF"
+elif [ -f "$OFF" ]; then
+    log "BetterDiscord is off because Discord froze with it. To turn it back on: betterdiscordctl install"
 else
     log "BetterDiscord not injected into $APP_DIR (likely a Discord self-update) -- reinstalling"
     # betterdiscordctl tracks "installed" via a patch marker inside Discord's
@@ -49,17 +60,20 @@ else
         log "Restarting Discord to load BetterDiscord (first reapply this boot)"
         mkdir -p "$RUNTIME_DIR"
         touch "$RESTART_MARKER"
-        pkill -u "$(id -u)" -f -- "$ACTIVE_APP" || true
+        # Just the first, which is Discord itself: without its helpers it would crash instead of closing.
+        pkill -o -u "$(id -u)" -f -- "$ACTIVE_APP" || true
         for _ in $(seq 1 20); do
             pgrep -u "$(id -u)" -f -- "$ACTIVE_APP" >/dev/null 2>&1 || break
             sleep 0.5
         done
         pkill -9 -u "$(id -u)" -f -- "$ACTIVE_APP" 2>/dev/null || true
-        # systemd-run --scope puts Discord in its own transient scope, so it
-        # survives this oneshot service exiting -- a bare `discord &` here
-        # would get killed along with this service's cgroup moments later.
-        systemd-run --user --scope --quiet -- discord >/dev/null 2>&1 &
-        disown
+        # A unit of its own, or Discord would be killed along with this
+        # service's cgroup moments later. ExitType=cgroup because Discord's
+        # launcher (which adds the x11 flag, and isn't in a service's PATH)
+        # ends before Discord does.
+        launcher="$HOME/.local/bin/discord"
+        [ -x "$launcher" ] || launcher=/usr/bin/discord
+        systemd-run --user --quiet --collect --property=ExitType=cgroup -- "$launcher"
         log "Discord relaunched"
     fi
 fi

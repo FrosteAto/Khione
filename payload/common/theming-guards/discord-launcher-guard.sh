@@ -23,9 +23,8 @@
 # BetterDiscord patch breaking Discord's startup (see that file's own
 # header). discord.desktop's Exec= now points there too instead of calling
 # /usr/bin/discord directly, so both launch paths go through supervision.
-# The checks below verify for THAT wrapper's presence/routing, not just the
-# x11 flag by itself -- a bare x11-only wrapper is drift, same as a missing
-# one, because it silently drops the crash supervision.
+# The checks below compare it with THAT wrapper, not just the x11 flag -- a
+# bare x11-only wrapper or an older version is drift, same as a missing one.
 
 set -euo pipefail
 
@@ -34,7 +33,6 @@ log() { echo "[discord-launcher-guard] $*"; }
 DESKTOP_FILE="$HOME/.local/share/applications/discord.desktop"
 WRAPPER="$HOME/.local/bin/discord"
 EXEC_LINE="Exec=$WRAPPER --url -- %u"
-MARKER="discord-launch-guard"
 changed=0
 
 # --- .desktop launcher (what app menu / taskbar / pinned icons use) ---
@@ -65,8 +63,8 @@ elif ! grep -qF -- "$EXEC_LINE" "$DESKTOP_FILE"; then
 fi
 
 # --- ~/.local/bin/discord (terminal-launch override, shadows /usr/bin) ---
-write_wrapper() {
-    cat > "$WRAPPER" <<'EOF'
+wrapper_text() {
+    cat <<'EOF'
 #!/bin/bash
 # Launches Discord with x11 ozone, then supervises its own log output for a
 # silent hang before handing control back.
@@ -87,14 +85,17 @@ write_wrapper() {
 # startup window. This also means it isn't tied to one specific error string
 # -- it should catch a differently-worded future hang too.
 #
+# Silence only counts while the splash screen is still up, though (2026-12-26):
+# signed out, a healthy Discord shows its sign-in page and says nothing more.
+#
 # On detecting a hang, this script's first guess is still BetterDiscord
-# (common pattern: injected mods breaking after an app update) -- it
-# disables BD by renaming its core asar out of the way (BD's own shim at
-# resources/app/index.js already falls through to stock Discord if that
-# require() fails, so this is a safety net BD's installer built in, not
-# something invented here) and relaunches once, clean. If the clean relaunch
-# ALSO hangs, BetterDiscord wasn't the cause -- it gives up retrying rather
-# than thrashing, and says so via notify-send.
+# (common pattern: injected mods breaking after an app update) -- it takes
+# BetterDiscord out of Discord and relaunches once, clean. Renaming its asar
+# isn't enough: Discord then stops at a fatal error, as its index.js still
+# asks for the file. The note it leaves keeps betterdiscord-guard.sh from
+# putting BetterDiscord straight back. If the clean relaunch ALSO hangs,
+# BetterDiscord wasn't the cause -- it gives up retrying rather than
+# thrashing, and says so via notify-send.
 #
 # Lives in ~/.local/bin (ahead of /usr/bin in PATH) so it shadows the
 # pacman-owned /usr/bin/discord bootstrap. discord.desktop's Exec= also
@@ -102,13 +103,16 @@ write_wrapper() {
 # app-menu/taskbar launch and a terminal `discord` get the same supervision.
 
 REAL=/usr/bin/discord
-BD_ASAR="$HOME/.config/BetterDiscord/data/betterdiscord.asar"
-BD_DISABLED="$BD_ASAR.disabled-by-guard"
+BD_OFF="$HOME/.config/BetterDiscord/off-after-a-freeze"  # betterdiscord-guard.sh looks for this too
+PAGE_UP="splashScreen.pageReady"
 STARTUP_WINDOW=30
 SILENCE_LIMIT=18
 TAG=discord-launch-guard
 
 log() { echo "[$TAG] $*" >&2; }
+
+# The very first time, Discord downloads itself. However long that takes, it isn't a hang.
+[ -e "$HOME/.config/discord/Discord" ] || exec "$REAL" --ozone-platform=x11 "$@"
 
 launch_and_watch() {
     "$REAL" --ozone-platform=x11 "$@" 2>&1 | systemd-cat --identifier="$TAG" &
@@ -130,6 +134,10 @@ launch_and_watch() {
     if [ -z "$out" ]; then
         log "nothing logged at all in ${STARTUP_WINDOW}s -- treating as hung"
         return 1
+    fi
+
+    if grep -qF -- "$PAGE_UP" <<<"$out"; then
+        return 0
     fi
 
     last_ts="$(printf '%s\n' "$out" | tail -1 | awk '{print $1}')"
@@ -154,36 +162,31 @@ fi
 
 log "Discord hung during startup (no activity for ${SILENCE_LIMIT}s+) -- client was frozen on the splash screen"
 
-if [ -f "$BD_ASAR" ]; then
-    log "first guess is BetterDiscord -- disabling it ($BD_ASAR -> $BD_DISABLED) and relaunching once"
+if betterdiscordctl status 2>/dev/null | grep -q 'injected: yes$'; then
+    log "first guess is BetterDiscord -- taking it out and relaunching once"
     kill_discord
-    mv -f "$BD_ASAR" "$BD_DISABLED"
+    touch "$BD_OFF"
+    betterdiscordctl uninstall >&2
 
     if launch_and_watch "$@"; then
-        log "clean relaunch succeeded with BetterDiscord disabled"
-        notify-send -u critical "Discord" "Discord hung on startup and BetterDiscord was auto-disabled to recover it. Discord is running without it. Re-enable later with: betterdiscordctl install, or mv back ${BD_DISABLED##*/}." 2>/dev/null
+        log "clean relaunch succeeded without BetterDiscord"
+        notify-send -u critical "Discord" "Discord froze while starting, so BetterDiscord was turned off. Discord works without it. To turn it back on, run: betterdiscordctl install" 2>/dev/null
         exit 0
     fi
 
     log "relaunch without BetterDiscord ALSO hung -- not a BetterDiscord problem, giving up auto-recovery"
-    notify-send -u critical "Discord" "Discord is hanging on startup even without BetterDiscord. Needs manual debugging." 2>/dev/null
-    exit 1
 else
-    log "BetterDiscord already disabled and Discord still hung on startup -- not a BetterDiscord problem, giving up auto-recovery"
-    notify-send -u critical "Discord" "Discord is hanging on startup (BetterDiscord already disabled). Needs manual debugging." 2>/dev/null
-    exit 1
+    log "BetterDiscord isn't in Discord and it still hung on startup -- giving up auto-recovery"
 fi
+notify-send -u critical "Discord" "Discord freezes while starting, and not because of BetterDiscord. What it says is in: journalctl -t $TAG" 2>/dev/null
+exit 1
 EOF
-    chmod +x "$WRAPPER"
 }
 
-if [ ! -f "$WRAPPER" ]; then
-    log "$WRAPPER missing entirely -- recreating the supervising wrapper"
-    write_wrapper
-    changed=1
-elif ! grep -qF -- "$MARKER" "$WRAPPER"; then
-    log "$WRAPPER lost its crash supervision (looks like a plain x11-only wrapper) -- restoring"
-    write_wrapper
+if ! wrapper_text | cmp -s - "$WRAPPER"; then
+    log "$WRAPPER is missing, or isn't this version of the supervising wrapper -- restoring"
+    wrapper_text > "$WRAPPER"
+    chmod +x "$WRAPPER"
     changed=1
 fi
 

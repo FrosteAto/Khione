@@ -1263,6 +1263,11 @@ install_rootfs_files() {
   # cp without -a, so the files end up owned by root regardless of how
   # they're checked out of git.
   sudo cp -r "$src_dir/." /
+  # The ISO keeps no execute permissions, so its programs need theirs back.
+  local program
+  for program in "$src_dir"/usr/local/bin/*; do
+    [[ ! -f "$program" ]] || sudo chmod 755 "/usr/local/bin/${program##*/}"
+  done
 }
 
 install_icon_theme() {
