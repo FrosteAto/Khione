@@ -45,6 +45,8 @@ configure_ssh_hardening() {
     fi
   } | sudo tee /etc/ssh/sshd_config.d/99-khione-hardening.conf >/dev/null
 
+  # sshd -t needs host keys, and a fresh install has none until sshd first starts.
+  sudo ssh-keygen -A >/dev/null
   if sudo sshd -t; then
     sudo systemctl reload sshd 2>/dev/null || systemctl_live restart sshd
   else
