@@ -295,6 +295,9 @@ def jellyfin(m):
     identity = 'MediaBrowser Client="Khione", Device="test", DeviceId="test", Version="1.0"'
     if "khione-theme" not in str(web(m, f"{base}/Branding/Css")):
         raise Wrong("It has its own look")
+    # Without a font cache, as after a fonts update, drawing the library's picture used to crash it.
+    m.run("systemctl stop jellyfin; rm -rf /var/cache/fontconfig/* /var/lib/jellyfin/.cache/fontconfig; systemctl start jellyfin")
+    jellyfin_is_up(m)
     m.ok("""
       set -e
       install -d "/srv/films/Test Film (2020)"
@@ -313,14 +316,9 @@ def jellyfin(m):
     films = []
 
     def scanned():
-        # Drawing the library's picture can crash it, when its own copy of HarfBuzz meets the
-        # system's. systemd has it back in seconds, and the check for crashes will mention it.
-        try:
-            web(m, f"{base}/Library/Refresh", signed_in, method="POST")
-            time.sleep(8)
-            films[:] = web(m, f"{base}/Items?Recursive=true&IncludeItemTypes=Movie", signed_in)["Items"]
-        except Wrong:
-            time.sleep(3)
+        web(m, f"{base}/Library/Refresh", signed_in, method="POST")
+        time.sleep(8)
+        films[:] = web(m, f"{base}/Items?Recursive=true&IncludeItemTypes=Movie", signed_in)["Items"]
         return films
     until(120, scanned, "It didn't find the film")
     jellyfin_is_up(m)

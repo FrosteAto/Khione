@@ -731,6 +731,10 @@ EOF
 # - ProtectHome=true: media must not live under /home. If yours does,
 #   change it to ProtectHome=read-only.
 # - Never MemoryDenyWriteExecute: Jellyfin is .NET, which JIT-compiles.
+# - BindReadOnlyPaths gives Jellyfin the system's HarfBuzz in place of its
+#   own old copy. When the font cache is out of date (after a fonts update,
+#   say), FreeType loads the system's one into Jellyfin too, the two get
+#   mixed, and Jellyfin crashes while drawing a library's picture.
 # If Jellyfin fails to start with this, bisect it the way Plex's sandbox
 # was: drop one directive at a time, restart, check, until it runs.
 harden_jellyfin_service() {
@@ -759,6 +763,7 @@ DevicePolicy=closed
 DeviceAllow=char-drm rw
 SupplementaryGroups=render video
 ReadWritePaths=/var/lib/jellyfin /var/cache/jellyfin /var/log/jellyfin /etc/jellyfin
+BindReadOnlyPaths=-/usr/lib/libharfbuzz.so.0:/usr/lib/jellyfin/libHarfBuzzSharp.so
 EOF
   systemctl_live daemon-reload
   systemctl_live restart jellyfin.service
