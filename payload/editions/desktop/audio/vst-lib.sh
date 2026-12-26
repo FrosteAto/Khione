@@ -207,6 +207,8 @@ connect_plugins() {
     echo "yabridgectl is missing. Install it with: sudo pacman -S yabridgectl" >&2
     return 1
   fi
+  # Bitwig only watches the folders that were there when it started.
+  mkdir -p "$HOME/.vst/yabridge" "$HOME/.vst3/yabridge" "$HOME/.clap/yabridge"
   forget_missing_plugins
   known="$(yabridgectl list 2>/dev/null || true)"
   while IFS= read -r name; do

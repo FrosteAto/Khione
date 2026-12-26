@@ -9,7 +9,8 @@ Khione comes with **Bitwig Studio**, which runs on Linux by itself. Many plugins
 3. Drop the installer on the window, or press **Add Plugin…** and choose it. Zips and plain `.vst3`, `.clap` and `.dll` files work too.
 4. Check the maker's name it suggests, and press **OK**.
 5. The plugin's own installer opens. Go through it, and keep the folders it suggests.
-6. In Bitwig, open **Settings → Locations** and press **Rescan**.
+
+That's all: Bitwig finds the plugin by itself, even while it's open.
 
 The first plugin takes a few minutes longer, because Khione downloads the Wine it needs.
 
@@ -21,7 +22,7 @@ You need the Hatsune Miku V4X Bundle for Windows from SonicWire. Leave it as the
 
 1. Open **Install Miku for Bitwig** from KRunner and choose the zip.
 2. Four installers open one after the other. Go through each one, and keep the folders they suggest.
-3. In Bitwig, rescan, then add **Piapro Studio VSTi** to an instrument track.
+3. In Bitwig, add **Piapro Studio VSTi** to an instrument track.
 
 It needs about 17 GB of free space while it installs, and keeps 11 GB of it. Miku V6 and VOCALOID6 don't work under Wine.
 
@@ -45,7 +46,7 @@ Some makers have an app that downloads their plugins, such as Native Access. Add
 
 ## When something's wrong
 
-- **The plugin isn't in Bitwig.** Check that it's listed in Windows Plugins, then rescan in Bitwig. If it isn't listed, press **Reconnect**. If it still isn't, its installer put it in an unusual folder or it's a 32-bit plugin, which doesn't work here.
+- **The plugin isn't in Bitwig.** Check that it's listed in Windows Plugins, then start Bitwig again. If it isn't listed, press **Reconnect**. If it still isn't, its installer put it in an unusual folder or it's a 32-bit plugin, which doesn't work here.
 - **The installer is closed and the window is still waiting.** Something it started is still running. Press **I've Finished Installing**.
 - **The plugin's window is frozen but its sound works.** DXVK is off in that bottle. Add any plugin to the same maker again and Khione turns it on.
 - **A fan spins up while a plugin's window is open.** DXVK keeps part of the processor busy while a plugin's window is on screen. Close the window when you don't need it.

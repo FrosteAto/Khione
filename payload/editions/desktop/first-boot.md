@@ -19,7 +19,8 @@ To open this page again later, press `Alt + Space` to open KRunner and type **Kh
 
 1. Press `Alt + Space`, type **Windows Plugins** and open it.
 2. Drop the plugin's Windows installer on the window, and go through the installer that opens.
-3. In Bitwig, open **Settings → Locations** and press **Rescan**.
+
+Bitwig finds the plugin by itself, even while it's open.
 
 For **Hatsune Miku V4X** and Piapro Studio, open **Install Miku for Bitwig** instead and choose the zip you got from SonicWire. For **FL Studio**, open **Set Up FL Studio + Miku**.
 

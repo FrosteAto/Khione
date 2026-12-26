@@ -325,6 +325,11 @@ class ConnectingToBitwig(Bottles):
             self.vst("remove", name, "--yes", ok=False)
         self.assertTrue((self.bottles / "vst-y").exists())
 
+    def test_the_folders_bitwig_watches_are_there_before_the_first_plugin(self):
+        self.vst("sync")
+        for folder in (".vst", ".vst3", ".clap"):
+            self.assertTrue((self.home / folder / "yabridge").is_dir())
+
     def test_the_list_shows_makers_without_plugins(self):
         self.assertEqual(self.listed(), [])
         self.bottle("vst-x")
@@ -533,7 +538,7 @@ class TheWindow(Bottles):
         window.run([self.plugins.ENGINE, "install", "Maker", str(self.file(self.downloads / "Setup.exe"))])
         self.wait(lambda: window.process is None)
         self.assertEqual(window.step.text(), "Added: Synth")
-        self.assertIn("press Rescan", window.hint.text())
+        self.assertIn("Bitwig finds it by itself", window.hint.text())
         window.show_plugins()
         self.assertEqual(window.makers, {"vst-maker": {"Synth": ["VST3"]}})
         self.assertEqual(window.tree.topLevelItem(0).text(0), "Maker")

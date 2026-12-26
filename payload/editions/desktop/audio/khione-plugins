@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 ENGINE = os.environ.get("KHIONE_VST", "/usr/local/bin/khione-vst")
 MIKU = os.environ.get("KHIONE_VST_MIKU", "/usr/local/bin/khione-vst-miku")
 TITLE = "Windows Plugins"
-RESCAN = "In Bitwig, open Settings, then Locations, and press Rescan. Or start Bitwig again."
+IN_BITWIG = "Bitwig finds it by itself, even while it's open. If it doesn't, start Bitwig again."
 KINDS = ("exe", "msi", "zip", "7z", "rar", "vst3", "clap", "dll")
 # Words in an installer's file name that aren't its maker or product.
 NOT_A_NAME = re.compile(
@@ -268,8 +268,8 @@ class Window(QWidget):
         self.done_button.show()
         self.done_button.setFocus()
         if code == 0:
-            if not self.last_step.startswith("Removed"):
-                self.hint.setText(" ".join(filter(None, [self.hint.text(), RESCAN])))
+            if self.last_step.startswith("Added"):
+                self.hint.setText(IN_BITWIG)
             return
         self.step.setText("That didn't work")
         reason = re.sub(r"^khione-vst(-miku)?: ", "", self.last_line)

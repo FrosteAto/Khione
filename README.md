@@ -441,7 +441,7 @@ Linux and music production have historically not gotten along, especially in the
 
 ## Windows plugins in Bitwig
 
-Open **Windows Plugins** from KRunner and drop a plugin's Windows installer on it. Its own installer opens, and when it's finished the plugin is ready to use: rescan in Bitwig and it's there. Zips and plain `.vst3`, `.clap` and `.dll` files work too.
+Open **Windows Plugins** from KRunner and drop a plugin's Windows installer on it. Its own installer opens, and when it's finished the plugin is there in Bitwig, even if Bitwig was already open. Zips and plain `.vst3`, `.clap` and `.dll` files work too.
 
 Each plugin maker gets its own bottle in Bottles, so a broken installer or licence tool can't take the rest down with it, and removing a maker is one button. [yabridge](https://github.com/robbert-vdh/yabridge) connects the plugins to Bitwig. Khione builds a newer yabridge than the last release, which can hang in Bitwig, and moves to the next release by itself.
 
