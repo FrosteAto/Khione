@@ -74,7 +74,7 @@ def build(edition, job):
         with open(log, "wb") as output:
             process = subprocess.Popen([source / "build-iso.sh", edition], stdout=output, stderr=output,
                                        stdin=subprocess.DEVNULL, start_new_session=True,
-                                       env=os.environ | {"KHIONE_ISO_WORK": str(DATA / "iso-work")})
+                                       env=os.environ | {"KHIONE_ISO_WORK": str(DATA / "iso-work"), "KHIONE_ISO_QUICK": "yes"})
             try:
                 code = process.wait()
             except BaseException:  # stopped: take everything it started along

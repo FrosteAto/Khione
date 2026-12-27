@@ -14,7 +14,8 @@ def apps(m):
     wanted = m.settings["OFFICIAL_PACKAGES"] + m.settings["AUR_PACKAGES"]
     # Some are groups, like plasma, which stand for everything in them.
     missing = m.lines(f"""
-      for name in {' '.join(wanted)}; do pacman -Sgq "$name" 2>/dev/null || echo "$name"; done | xargs pacman -T""")
+      wanted=({' '.join(wanted)})
+      {{ comm -23 <(printf '%s\\n' "${{wanted[@]}}" | sort) <(pacman -Sg | sort); pacman -Sgq "${{wanted[@]}}" 2>/dev/null; }} | xargs pacman -T""")
     flatpaks = m.lines("flatpak list --system --app --columns=application")
     missing += [app for app in m.settings["FLATPAK_PACKAGES"] if app not in flatpaks]
     wrong_if(missing, "Missing")

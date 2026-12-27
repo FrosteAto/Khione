@@ -150,3 +150,22 @@ def update(m):
     if m.text("systemctl show khione-auto-update.service -p Result --value") != "success":
         raise Wrong(m.text("journalctl -u khione-auto-update.service -b -n 5 -o cat --no-pager"))
     wrong_if((line.split()[0] for line in m.lines("pacman -Qu")), "Still old")
+
+
+@check("The password works on a text console", "features")
+def console(m):
+    def press(*keys):
+        m.control(("send-key", {"keys": [{"type": "qcode", "data": key} for key in keys]}))
+    before = m.text("fgconsole")
+    press("ctrl", "alt", "f3")
+    time.sleep(3)
+    m.type(USER)
+    time.sleep(1.5)
+    m.type(PASSWORD)
+    sessions = f"loginctl list-sessions --no-legend | grep -w {USER} | grep -w tty3 | awk '{{print $1}}'"
+    until = time.monotonic() + 20
+    while not (session := m.text(sessions)) and time.monotonic() < until:
+        time.sleep(0.5)
+    m.run(f"loginctl terminate-session {session}; faillock --user {USER} --reset; chvt {before}")
+    if not session:
+        raise Wrong(m.text("journalctl -b -t login --no-pager -o cat | grep FAILED | tail -1") or "Nothing came of it")
