@@ -129,6 +129,11 @@ def feishin(m):
     said = m.as_user("journalctl --user -b -u khione-feishin-theme.service -o cat --no-pager")[1]
     if "Khione Mocha is on" not in said:
         raise Wrong(said[-300:] or "It wasn't chosen at the first sign-in")
+    # The theme colours Feishin's parts by their names, which a new Feishin may have changed.
+    gone = m.as_user(r"""names() { grep -ohaE 'fs-[a-z-]+-module-[a-z-]+' "$1" | sort -u; }
+        comm -23 <(names ~/.config/feishin/Themes/khione-mocha.css) <(names /usr/lib/feishin/app.asar)""")[1].split()
+    if gone:
+        raise Wrong(f"Feishin has no {', '.join(gone)} any more, which khione-mocha.css colours")
 
     def mauve():
         """How many pixels have Mocha's main colour, or nearly: windows are very slightly see-through."""

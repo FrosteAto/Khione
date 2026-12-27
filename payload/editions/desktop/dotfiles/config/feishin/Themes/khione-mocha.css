@@ -1,10 +1,198 @@
-/* Khione Mocha for Feishin: JetBrains Mono everywhere, like the rest of Khione. !important so
-   it beats Feishin's own Settings > General > Font. Feishin's icons are SVGs, so nothing here
-   can turn an icon into text. */
+/* Khione Mocha for Feishin. The colours themselves are in khione-mocha.json; this puts them
+   where the rest of Khione has them, because Feishin draws its play buttons, sliders and links
+   in white or grey whatever the theme says.
+
+   The class names are the ones Feishin makes for themes to use: fs-<part>-module-<piece>.
+   !important, because Feishin loads most of its own styles after this. */
+
 * {
+  /* Also beats Settings > General > Font. The icons are SVGs, so none turn into text. */
   font-family: "JetBrains Mono", monospace !important;
+}
+:root {
+  /* Feishin sets this one after the theme, as a see-through white. */
+  --theme-colors-border: #45475a !important;
 }
 ::selection {
   background: #cba6f7;
   color: #11111b;
+}
+
+/* The title bar and the player: the darkest shade. */
+.fs-window-bar-module-windows-container,
+.fs-window-bar-module-macos-container,
+.fs-window-controls-module-windows-button-group,
+.fs-player-bar-module-container,
+.fs-playerbar-module-container,
+.fs-mobile-playerbar-module-container {
+  background: #11111b !important;
+}
+.fs-window-bar-module-windows-container,
+.fs-window-bar-module-macos-container {
+  border-bottom-color: #313244 !important;
+}
+.fs-playerbar-module-container {
+  border-top-color: #313244 !important;
+}
+.fs-window-bar-module-windows-button:hover,
+.fs-window-controls-module-windows-button:hover {
+  background: #313244 !important;
+}
+.fs-window-bar-module-windows-button.fs-window-bar-module-exit:hover,
+.fs-window-controls-module-windows-button.fs-window-controls-module-exit-button:hover {
+  background: #f38ba8 !important;
+  color: #11111b !important;
+}
+
+/* Play buttons: mauve with a dark icon, lavender under the mouse. */
+.fs-play-button-module-play-button,
+.fs-play-button-module-play-button::before,
+.fs-play-button-module-text-button.fs-play-button-module-unthemed,
+.fs-play-button-module-wide-text-button,
+.fs-play-button-module-wide-text-button.fs-play-button-module-unthemed,
+.fs-player-button-module-main,
+.fs-item-card-controls-module-primary {
+  background: #cba6f7 !important;
+  color: #11111b !important;
+}
+.fs-play-button-module-play-button:hover,
+.fs-play-button-module-play-button:hover::before,
+.fs-play-button-module-text-button.fs-play-button-module-unthemed:hover,
+.fs-play-button-module-wide-text-button:hover,
+.fs-play-button-module-wide-text-button.fs-play-button-module-unthemed:hover,
+.fs-player-button-module-main:hover,
+.fs-item-card-controls-module-primary:hover {
+  background: #b4befe !important;
+}
+.fs-play-button-module-play-button svg,
+.fs-play-button-module-text-button.fs-play-button-module-unthemed svg,
+.fs-play-button-module-wide-text-button svg,
+.fs-player-button-module-main svg,
+.fs-item-card-controls-module-primary svg {
+  color: #11111b !important;
+  stroke: #11111b !important;
+}
+.fs-play-button-module-play-button.fs-play-button-module-fill svg,
+.fs-play-button-module-text-button.fs-play-button-module-unthemed svg,
+.fs-play-button-module-wide-text-button svg,
+.fs-player-button-module-main svg,
+.fs-item-card-controls-module-primary svg {
+  fill: #11111b !important;
+}
+.fs-play-button-module-wide-text-button-label {
+  color: #11111b !important;
+}
+
+/* Links, buttons that are only text, and the one that's chosen out of a few. */
+.fs-button-module-root[data-variant="subtle"]:not([class*="fs-sidebar-"]),
+.fs-dropdown-menu-module-selected,
+.fs-text-module-link:hover,
+.fs-text-title-module-link:hover,
+.fs-item-detail-list-module-metadata-link:hover,
+.fs-action-icon-module-root[data-variant="subtle"]:hover,
+.fs-action-icon-module-root[data-variant="transparent"]:hover,
+.fs-tabs-module-tab:hover,
+.fs-tabs-module-tab[data-active] {
+  color: #cba6f7 !important;
+}
+.fs-action-icon-module-root[data-variant="subtle"]:hover svg,
+.fs-player-button-module-secondary:hover svg,
+.fs-player-button-module-tertiary:hover svg {
+  color: #cba6f7 !important;
+}
+.fs-segmented-control-module-label[data-active="true"] {
+  background: #cba6f7 !important;
+  color: #11111b !important;
+}
+
+/* Menus and dialogs. */
+.fs-modal-module-header,
+.fs-modal-module-content,
+.fs-context-menu-module-content,
+.fs-dropdown-menu-module-menu-dropdown,
+.fs-popover-module-dropdown,
+.fs-select-module-dropdown,
+.fs-multi-select-module-dropdown,
+.fs-autocomplete-module-dropdown,
+.fs-tags-input-module-dropdown,
+.fs-hover-card-module-dropdown {
+  background: #181825 !important;
+}
+.mantine-Modal-overlay {
+  background: rgb(17 17 27 / 60%) !important;
+}
+.mantine-Checkbox-icon {
+  color: #11111b !important;
+}
+
+/* Sliders: how far the song is, the volume, and the ones in the settings. */
+.fs-playerbar-slider-module-bar,
+.mantine-Slider-bar {
+  background: #cba6f7 !important;
+}
+.fs-slider-module-thumb,
+.fs-playerbar-slider-module-thumb {
+  background: #cba6f7 !important;
+  border-color: #cba6f7 !important;
+}
+
+/* The page you're on: a mauve bar at its left. */
+.fs-sidebar-item-module-link.fs-sidebar-item-module-active,
+.fs-sidebar-collection-list-module-row-active {
+  background: #313244 !important;
+  box-shadow: inset 3px 0 #cba6f7;
+}
+
+/* Under the mouse: mauve. */
+.fs-sidebar-item-module-link:hover,
+.fs-sidebar-collection-list-module-row-link:hover,
+.fs-sidebar-playlist-list-module-row:hover,
+.fs-context-menu-module-item:hover,
+.fs-context-menu-module-item[data-highlighted],
+.fs-dropdown-menu-module-menu-item:hover,
+.fs-select-module-option:hover,
+.fs-multi-select-module-option:hover,
+.fs-autocomplete-module-option:hover,
+.fs-tags-input-module-option:hover {
+  background: #313244 !important;
+  color: #cba6f7 !important;
+}
+
+/* Lists. */
+.fs-item-table-list-column-module-container,
+.fs-item-detail-list-module-row {
+  border-color: #313244 !important;
+}
+.fs-item-table-list-column-module-container.fs-item-table-list-column-module-data-row.fs-item-table-list-column-module-row-selected,
+.fs-item-detail-list-module-track-row.fs-item-detail-list-module-track-row-selected {
+  background: #45475a !important;
+  box-shadow: none !important;
+}
+[class*="-column-module-folder-icon"] {
+  fill: #cba6f7 !important;
+}
+
+/* Pictures that aren't there, and the words over the big one on the home page. */
+.fs-image-module-unloader {
+  background: #45475a !important;
+}
+.fs-feature-carousel-module-title,
+.fs-feature-carousel-module-artist,
+.fs-feature-carousel-module-badge {
+  color: #cdd6f4 !important;
+}
+
+/* Boxes to type in. */
+.fs-album-detail-content-module-search-text-input,
+.fs-text-input-module-input {
+  border-color: #45475a !important;
+  border-radius: 6px !important;
+}
+[class*="-input-module-input"]:focus,
+[class*="-input-module-input"]:focus-within,
+.fs-select-module-input:focus,
+.fs-multi-select-module-input:focus-within,
+.fs-textarea-module-input:focus,
+.fs-autocomplete-module-input:focus {
+  border-color: #cba6f7 !important;
 }

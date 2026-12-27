@@ -17,6 +17,8 @@
     "state-warning": "#f9e2af"
   },
   "app": {
+    "overlay-header": "linear-gradient(transparent 0%, rgb(17 17 27 / 85%) 100%)",
+    "overlay-subheader": "linear-gradient(180deg, rgb(17 17 27 / 5%) 0%, #1e1e2e 100%)",
     "scrollbar-handle-background": "#45475a",
     "scrollbar-handle-hover-background": "#585b70",
     "scrollbar-handle-active-background": "#cba6f7",
@@ -27,6 +29,12 @@
   "mantineOverride": {
     "primaryShade": { "dark": 2, "light": 2 },
     "autoContrast": true,
+    "colors": {
+      "primary": ["#cba6f7", "#cba6f7", "#cba6f7", "#b4befe", "#cba6f7", "#cba6f7", "#cba6f7", "#cba6f7", "#cba6f7", "#7f849c"],
+      "dark": ["#cdd6f4", "#bac2de", "#a6adc8", "#7f849c", "#45475a", "#45475a", "#313244", "#1e1e2e", "#181825", "#11111b"],
+      "gray": ["#cdd6f4", "#cdd6f4", "#bac2de", "#bac2de", "#a6adc8", "#a6adc8", "#7f849c", "#585b70", "#45475a", "#313244"]
+    },
+    "radius": { "xs": "6px", "sm": "6px", "md": "6px" },
     "fontFamily": "\"JetBrains Mono\", monospace",
     "fontFamilyMonospace": "\"JetBrains Mono\", monospace",
     "headings": { "fontFamily": "\"JetBrains Mono\", monospace" }
