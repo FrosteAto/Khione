@@ -149,6 +149,10 @@ Every night this server can send an encrypted copy of its settings, photos, Home
 
 To leave a folder out, such as a big film collection, put an empty file called `.nobackup` in it.
 
+It keeps the last 7 days, 4 weeks and 6 months.
+
+To put back Jellyfin's users, playlists and history, stop Jellyfin and copy its databases from `/var/lib/khione-backup/jellyfin-db/` in the backup to `/var/lib/jellyfin/data/`. Remove any `-wal` and `-shm` files there.
+
 ## If something's wrong
 
 - The start page shows which services are running, and Home Assistant's Security page shows what needs a look.
