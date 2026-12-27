@@ -24,7 +24,7 @@ Khione runs on ordinary 64-bit Intel and AMD PCs and laptops, old or new.
 | Recommended minimum disk space | 64 GB | 64 GB | 32 GB | 16 GB |
 | Disk usage upon install | 34 GB | 25 GB | 10.5 GB | 7 GB |
 
-The memory to install and run is what every edition is tested with, so more is better, especially for games, Blender or a Server with the download apps switched on. The Server's films, shows, music and photos need room of their own.
+Every edition is tested with this much RAM or less, except that ULW gets 4 GB while it installs. More is better, especially for games, Blender or a Server with the download apps switched on. The Server's films, shows, music and photos need room of their own.
 
 | | Works? | |
 | --- | --- | --- |
