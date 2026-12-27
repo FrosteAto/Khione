@@ -233,10 +233,15 @@ class Machine:
         self.run("timeout 600 systemctl is-system-running --wait", 660)
 
     def reboot(self):
-        self.run("systemctl --no-block reboot", 10)
+        this_time = "cat /proc/sys/kernel/random/boot_id"
+        before = self.text(this_time)
+        with contextlib.suppress(Failed, OSError):  # it can be gone before it has answered
+            self.run("systemctl --no-block reboot", 10)
         self.agent = None
         time.sleep(10)
         self.settle()
+        if self.text(this_time) == before:
+            raise Failed("it didn't restart")
 
     def stop(self):
         """Shuts down properly, and pulls the plug if that takes over 2 minutes."""
