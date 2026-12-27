@@ -169,6 +169,19 @@ class EveryPage(Case):
             known = shared | set(re.findall(r"(--[a-z0-9-]+) *:", text))
             self.assertEqual(set(re.findall(r"var\((--[a-z0-9-]+)\)", text)) - known, set(), name)
 
+    def test_what_they_ask_for_is_there(self):
+        """Every sensor a page names is one the collectors, the scripts or Set Up Home Assistant give,
+        and every button's service is one there is."""
+        services = {name for script in ("khione_meals.py", "khione_todo.py")
+                    for name in re.findall(r"@service\s+(?:@\w+.*\s+)*def (\w+)", (DASHBOARD / script).read_text())}
+        old = {"sensor.khione_rss_arch_linux"}  # what Home Assistant called it before the name lost its space
+        for name in PANELS:
+            text = (DASHBOARD / f"panels/{name}.js").read_text()
+            for asked in set(re.findall(r"[\"'`]((?:binary_sensor|sensor|weather|sun|zone)\.\w+)", text)) - old:
+                found = asked in self.states or asked.endswith("_") and any(state.startswith(asked) for state in self.states)
+                self.assertTrue(found, f"{name}: {asked}")
+            self.assertLessEqual(set(re.findall(r'"pyscript",\s*"(\w+)"', text)), services, name)
+
     def test_there_are_no_others(self):
         self.assertEqual({path.stem for path in (DASHBOARD / "panels").iterdir()} - {"_tokens"}, set(PANELS))
         shown = {row["url_path"].removeprefix("khione-"): row for row in settings()["panel_custom"]}

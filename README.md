@@ -25,7 +25,7 @@ Role       Gaming + dev + creative
 DE         KDE Plasma
 Terminal   kitty
 Est. Size  ~16.7 GB
-Packages   92 (pacman)
+Packages   90 (pacman)
 ```
 Khione Desktop is a full daily-driver environment with programming, productivity, gaming, and creative tools already installed.
 
@@ -33,7 +33,7 @@ Where it all began. After one too many rounds of distro-hopping and reinstalling
 
 **Gaming**
 
-Steam, Wine, and Proton pre-installed, AMD drivers ready to go. Nowadays, what more do you need?
+Steam, Wine, and Proton pre-installed, with the drivers for your AMD or Intel graphics already set up (NVIDIA cards get the open-source one). Nowadays, what more do you need?
 
 **Development**
 
@@ -69,7 +69,7 @@ Role       Self-hosted services
 DE         KDE Plasma
 Terminal   kitty
 Est. Size  ~6.2 GB
-Packages   57 (pacman)
+Packages   56 (pacman)
 ```
 
 Khione Server is, as the name implies, a server-focused edition. It is a lean profile tuned for long-running services, including Jellyfin and enough local tooling to debug directly on the machine. Using Arch Linux as a server is somewhat unconventional, but if you know what you're doing, it works just fine.
@@ -280,14 +280,14 @@ Role       Always-on kiosk
 DE         KDE Plasma
 Terminal   kitty
 Est. Size  ~5.6 GB
-Packages   38 (pacman)
+Packages   37 (pacman)
 ```
 
 Node is... minimal. Its entire job is to show the Server's dashboard on a dedicated screen - and it shares the same ufw firewall baseline as the other editions. It's theme is pretty cute though.
 
 **First boot**
 
-Boots into a plain KDE Plasma session. One manual, one-time step: open Firefox and point it at the Server's dashboard (`http://<server-ip>:8123`), then set it as the homepage or pin the tab so it's there on every login.
+Boots into a plain KDE Plasma session. One manual, one-time step: open **Set Dashboard Page** and give it the Server's address (`http://khione-svr.local:8123`). From then on the dashboard opens by itself every time you sign in.
 
 **Always On**
 
@@ -320,7 +320,7 @@ ULW means Ultra-Lightweight. It uses Xfce instead of KDE Plasma, and otherwise c
 
 **Featherweight**
 
-Xfce, picom, and a bare 47-package base add up to a system that idles at under 1GB of RAM - plenty of headroom, or great for older systems.
+Xfce, picom, and a short package list add up to a system that idles at under 1GB of RAM - plenty of headroom, or great for older systems.
 
 **Still the Khione Treatment**
 
