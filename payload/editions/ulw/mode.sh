@@ -21,7 +21,10 @@ AUR_PACKAGES=( aide )
 
 FLATPAK_PACKAGES=()
 
-SERVICES_ENABLE=( NetworkManager.service greetd.service ufw.service )
+SERVICES_ENABLE=(
+  NetworkManager.service greetd.service ufw.service
+  avahi-daemon.service   # finds the Server by name
+)
 SERVICES_MASK=()
 
 FIREWALL_RULES=()

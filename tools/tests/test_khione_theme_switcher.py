@@ -17,6 +17,7 @@ THEMES = ("desktop", "server", "node")
 # konsave -a puts the profile's own kwinrc in place; the Desktop one was saved with Force Blur on.
 # It doesn't unpack a profile it already has.
 KONSAVE = """#!/bin/bash
+[ "$1" != --version ] || exit 0
 have="$HOME/.config/konsave/profiles"
 if [ "$1" = -a ]; then echo "$2" > "$HOME/.config/kwinrc"; exit; fi
 name="$(basename "$2" .knsv)"
@@ -29,6 +30,12 @@ grep -q desktopSetup "$HOME/.config/kwinrc" && echo true
 """
 KWRITE = """#!/bin/bash
 echo "$*" >> "$HOME/kwrite.log"
+"""
+# Everything the switcher tells a running desktop to do. None of it may reach the one the tests run in.
+LIVE = ("systemctl", "kquitapp6", "plasmashell", "qdbus", "qdbus6", "plasma-apply-colorscheme",
+        "plasma-apply-cursortheme", "kbuildsycoca6")
+NOTE_IT = """#!/bin/bash
+echo "${0##*/} $*" >> "$HOME/live.log"
 """
 
 
@@ -56,13 +63,15 @@ class Switching(unittest.TestCase):
         path.write_text(text)
         return path
 
-    def switch(self, theme):
+    def switch(self, theme, *more, fails=False):
         env = {"HOME": str(self.home), "PATH": f"{self.home}/bin:/usr/bin", "LANG": "C.UTF-8",
                "KHIONE_THEME_CONFIG": str(SWITCHER / "theme-profiles.json"),
-               "KHIONE_THEME_METADATA_HELPER": str(SWITCHER / "theme-metadata-tool.py")}
-        done = subprocess.run(["bash", SWITCHER / "khione-theme-switcher.sh", "--apply-id", theme, "--no-reload"],
-                              env=env, capture_output=True, text=True)
-        self.assertEqual(done.returncode, 0, done.stderr)
+               "KHIONE_THEME_METADATA_HELPER": str(SWITCHER / "theme-metadata-tool.py"),
+               "XDG_RUNTIME_DIR": str(self.home), "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nowhere"}
+        done = subprocess.run(["bash", SWITCHER / "khione-theme-switcher.sh", "--apply-id", theme,
+                               *(more or ["--no-reload"])], env=env, capture_output=True, text=True)
+        self.assertEqual(done.returncode != 0, fails, done.stderr)
+        return done.stderr
 
     def shipped(self, theme, name):
         return (EDITIONS / theme / "dotfiles/config" / name).read_bytes()
@@ -112,6 +121,33 @@ class Switching(unittest.TestCase):
         self.switch("desktop")
         self.assertIn("--file kwinrc --group Plugins --key better_blur_dxEnabled true",
                       (self.home / "kwrite.log").read_text())
+
+    def test_konsave_is_repaired_after_a_python_update(self):
+        broken = self.write(".local/bin/konsave", "#!/nowhere/python3.1\n")
+        broken.chmod(0o755)
+        self.write("bin/pipx", """#!/bin/bash
+echo "$*" >> "$HOME/pipx.log"
+[ -e "$HOME/online" ] && cp "$HOME/bin/konsave" "$HOME/.local/bin/konsave"
+""").chmod(0o755)
+        self.assertIn("Check the internet connection", self.switch("server", "--no-reload", fails=True))
+        self.write("online", "")
+        self.switch("server")
+        self.switch("node")
+        self.assertEqual((self.home / "pipx.log").read_text(), "reinstall konsave\n" * 2, "only while it's broken")
+
+    def test_the_panels_come_back_through_systemd(self):
+        for name in LIVE:
+            self.write(f"bin/{name}", NOTE_IT).chmod(0o755)
+        self.write("bin/pgrep", "#!/bin/bash\nexit 1\n").chmod(0o755)
+        for theme in ("server", "desktop"):
+            self.switch(theme, "--apply-id", theme)
+        did = (self.home / "live.log").read_text().splitlines()
+        panels = [line for line in did if line.startswith(("systemctl", "kquitapp6", "plasmashell"))]
+        self.assertEqual(panels, ["systemctl --user -q is-active plasma-plasmashell.service",
+                                  "systemctl --user reset-failed plasma-plasmashell.service",
+                                  "systemctl --user restart plasma-plasmashell.service"] * 2)
+        last = len(did) - 1 - did[::-1].index(panels[-1])
+        self.assertLess(last, did.index("plasma-apply-colorscheme CatppuccinMocha"), "the new panels get the colours")
 
 
 if __name__ == "__main__":

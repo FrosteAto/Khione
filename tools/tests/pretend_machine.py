@@ -56,7 +56,7 @@ PACKAGES = {
     "greetd": {**service("greetd.service"), "etc/greetd/config.toml": "[terminal]\nvt = 1\n",
                "etc/pam.d/greetd": "#%PAM-1.0\nauth include system-local-login\naccount include system-local-login\n"
                                    "session include system-local-login\n"},
-    "plasma": program("kwriteconfig6", "kreadconfig6", "kbuildsycoca6"),
+    "plasma": {**program("kwriteconfig6", "kreadconfig6", "kbuildsycoca6"), **service("bluetooth.service")},
     "kitty": {**program("kitty"), "usr/share/applications/kitty.desktop": KITTY,
               "usr/share/applications/kitty-open.desktop": KITTY.replace("Exec=kitty\nI", "Exec=kitty +open %U\nI")},
     "xfce4": {"usr/share/xfce4/helpers/kitty.desktop": "[Desktop Entry]\nVersion=1.0\nType=X-XFCE-Helper\n"
@@ -72,6 +72,7 @@ PACKAGES = {
              "etc/aide.conf": "NORMAL = sha512\nDATAONLY = p+sha512\n/usr      NORMAL\n/boot     NORMAL\n!/var/log\n"},
     "openssh": {**program("sshd", "ssh-keygen"), **service("sshd.service"), "etc/ssh/sshd_config.d/.keep": ""},
     "avahi": service("avahi-daemon.service"),
+    "cups": service("cups.service", "cups.socket"),
     "samba": service("smb.service", "nmb.service", "samba.service"),
     "cockpit": {**service("cockpit.socket"), "usr/share/cockpit/systemd/manifest.json": '{"name": "system"}',
                 "usr/share/cockpit/systemd/index.html": '<head><link href="../../static/branding.css"></head>'},
@@ -120,7 +121,8 @@ ETC = {
     "pacman.conf": "[options]\n\n[extra]\nInclude = /etc/pacman.d/mirrorlist\n\n#[multilib]\n#Include = /etc/pacman.d/mirrorlist\n",
     "makepkg.conf": "",
     "environment": "# A comment\n",
-    "nsswitch.conf": "passwd: files\ngroup: files\n",
+    "nsswitch.conf": "passwd: files\ngroup: files\n"
+                     "hosts: mymachines resolve [!UNAVAIL=return] files myhostname dns\n",
     "sudoers": "root ALL=(ALL:ALL) ALL\n@includedir /etc/sudoers.d\n",
     "pam.d/login": "#%PAM-1.0\n\nauth       requisite    pam_nologin.so\n" + PAM,
     "pam.d/system-auth": "auth required pam_faillock.so preauth\nauth required pam_unix.so\n",
@@ -189,7 +191,7 @@ class Machine:
         for folder in ("host", "dev", "proc", "run", "tmp", "root", "opt/khione", f"home/{USER}", "etc/sudoers.d",
                        "etc/systemd/system", "etc/sysctl.d", "etc/modules-load.d", "etc/udev/rules.d", "etc/makepkg.conf.d",
                        "etc/audit/rules.d", "etc/pacman.d/hooks", "usr/bin", "usr/lib/systemd/system", "usr/local/bin",
-                       "usr/share/applications", "usr/share/polkit-1/actions", "var/lib", "var/log", "var/tmp",
+                       "usr/share/applications", "usr/share/polkit-1/actions", "var/cache/pacman/pkg", "var/lib", "var/log", "var/tmp",
                        "pretend/installed", "pretend/packages", "pretend/users"):
             (self.root / folder).mkdir(parents=True, exist_ok=True)
         for link, target in {"bin": "usr/bin", "sbin": "usr/bin", "usr/sbin": "bin", "lib": "usr/lib", "lib64": "usr/lib",

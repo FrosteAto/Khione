@@ -17,7 +17,11 @@ OFFICIAL_PACKAGES=(
 
 AUR_PACKAGES=( aide )
 
-SERVICES_ENABLE=( NetworkManager.service greetd.service ufw.service )
+SERVICES_ENABLE=(
+  NetworkManager.service greetd.service ufw.service
+  avahi-daemon.service   # finds the Server by name
+  bluetooth.service
+)
 SERVICES_MASK=( sleep.target suspend.target hibernate.target hybrid-sleep.target )
 
 FIREWALL_RULES=()

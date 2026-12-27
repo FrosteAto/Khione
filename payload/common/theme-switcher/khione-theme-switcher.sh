@@ -16,33 +16,22 @@ read_theme_entries() {
   local config_file="$1"
 
   if [ ! -f "$config_file" ]; then
-  echo "Theme config file not found: $config_file" >&2
-  return 1
-  fi
-
-  local python_bin
-  python_bin="$(command -v python3 || command -v python || true)"
-  if [ -z "$python_bin" ]; then
-  echo "python3 or python is required to parse theme metadata JSON." >&2
-  return 1
+    echo "Theme config file not found: $config_file" >&2
+    return 1
   fi
 
   if [ ! -f "$METADATA_HELPER" ]; then
-  echo "Theme metadata helper not found: $METADATA_HELPER" >&2
-  return 1
+    echo "Theme metadata helper not found: $METADATA_HELPER" >&2
+    return 1
   fi
 
-  "$python_bin" "$METADATA_HELPER" switcher-rows "$config_file"
+  python3 "$METADATA_HELPER" switcher-rows "$config_file"
 }
 
 patch_wallpaper_config() {
   local wallpaper_path="$1"
 
   [ -f "$wallpaper_path" ] || return 1
-
-  local python_bin
-  python_bin="$(command -v python3 || command -v python || true)"
-  [ -n "$python_bin" ] || return 1
 
   # Directly patch the on-disk appletsrc so that every containment's wallpaper
   # Image entry points to the new file before plasmashell restarts and reads it.
@@ -54,7 +43,7 @@ patch_wallpaper_config() {
     return 1
   fi
 
-  if ! "$python_bin" - "$appletsrc" "$wallpaper_path" <<'PY'
+  if ! python3 - "$appletsrc" "$wallpaper_path" <<'PY'
 import sys, re
 from pathlib import Path
 
@@ -214,30 +203,21 @@ refresh_plasma_theme() {
     "$qdbus_bin" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
   fi
 
-  if command -v kquitapp6 >/dev/null 2>&1 && command -v plasmashell >/dev/null 2>&1; then
-    kquitapp6 plasmashell >/dev/null 2>&1 || true
-    sleep 2
-
-    # Kara v1.0+ is a compiled C++ QML plugin. Its paths must be in the environment
-    # when plasmashell starts — they are not inherited from the installed session
-    # if we restart plasmashell manually. Export them in the current process so
-    # the nohup child inherits them automatically.
-    local kara_qml="$HOME/.local/lib/qml/org/dhruv8sh/kara"
-    if [ -d "$kara_qml" ]; then
-      local kara_env="$HOME/.config/plasma-workspace/env/kara.sh"
-      if [ -f "$kara_env" ]; then
-        set +u
-        # shellcheck source=/dev/null
-        source "$kara_env" || true
-        set -u
-      else
-        export QML2_IMPORT_PATH="$HOME/.local/lib/qml${QML2_IMPORT_PATH:+:$QML2_IMPORT_PATH}"
-        export QT_PLUGIN_PATH="$HOME/.local/lib/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
-        export XDG_DATA_DIRS="$HOME/.local/share${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
-      fi
+  # Through systemd, which gives the panels the session's settings (Kara's among them) and brings
+  # them back if they crash. A copy started by hand isn't systemd's, so it's asked to go first.
+  if command -v plasmashell >/dev/null 2>&1; then
+    if ! systemctl --user -q is-active plasma-plasmashell.service; then
+      kquitapp6 plasmashell >/dev/null 2>&1 || true
+      local _
+      for _ in {1..20}; do
+        pgrep -u "$UID" -x plasmashell >/dev/null || break
+        sleep 0.25
+      done
     fi
-
-    nohup plasmashell --replace >/dev/null 2>&1 &
+    # systemd refuses a fourth start within a minute, and trying themes one after the other is normal.
+    systemctl --user reset-failed plasma-plasmashell.service 2>/dev/null || true
+    systemctl --user restart plasma-plasmashell.service ||
+      echo "Couldn't restart the panels. Sign out and back in to see the whole theme." >&2
   fi
 }
 
@@ -386,16 +366,22 @@ apply_theme_dotfiles() {
   printf '%s\n' "${managed_entries[@]}" > "$state_file"
 }
 
+# konsave lives in its own folder, made for one version of Python. After Arch moves to the next one
+# it can't start until that folder is made again, which needs the internet.
 find_konsave_bin() {
-  if [ -x "$HOME/.local/bin/konsave" ]; then
-    printf '%s\n' "$HOME/.local/bin/konsave"
-    return 0
+  local konsave="$HOME/.local/bin/konsave"
+  [ -x "$konsave" ] || konsave="$(command -v konsave)" || {
+    echo "konsave isn't installed. Put it back with: pipx install konsave" >&2
+    return 1
+  }
+  if ! "$konsave" --version >/dev/null 2>&1; then
+    echo ":: Repairing konsave after a Python update…" >&2
+    if ! pipx reinstall konsave >&2 || ! "$konsave" --version >/dev/null 2>&1; then
+      echo "konsave can't start and couldn't be repaired. Check the internet connection and try again." >&2
+      return 1
+    fi
   fi
-  if command -v konsave >/dev/null 2>&1; then
-    command -v konsave
-    return 0
-  fi
-  return 1
+  printf '%s\n' "$konsave"
 }
 
 main() {
@@ -447,10 +433,7 @@ main() {
   fi
 
   local konsave_bin
-  if ! konsave_bin="$(find_konsave_bin)"; then
-    echo "konsave was not found. Install it first (pipx install konsave)." >&2
-    exit 1
-  fi
+  konsave_bin="$(find_konsave_bin)" || exit 1
 
   local -a entry_rows=()
   mapfile -t entry_rows < <(read_theme_entries "$CONFIG_FILE")

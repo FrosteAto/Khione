@@ -63,7 +63,7 @@ def themes(m):
         wallpaper = m.lines(f"grep '^Image=' {HOME}/.config/plasma-org.kde.plasma.desktop-appletsrc")
         if not any(theme["wallpaper"] in line for line in wallpaper):
             raise Wrong(f"{theme['name']} has another wallpaper: {', '.join(wallpaper)}")
-        if m.run(f"pgrep -u {USER} -x plasmashell")[0]:
+        if m.as_user("systemctl --user is-active plasma-plasmashell.service")[0]:
             raise Wrong(f"The panels were gone after putting on {theme['name']}")
     return f"{len(profiles)} themes"
 

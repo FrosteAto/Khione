@@ -50,6 +50,8 @@ elif args[0] in ("-a", "--apply"):
         copy(PROFILES / args[1] / "save" / section, where(entry["location"]))
 elif args[0] in ("-r", "--remove"):
     shutil.rmtree(PROFILES / args[1])
+elif args[0] == "--version":
+    print("Konsave: 2.3.0")
 elif args[0] in ("-l", "--list"):
     print("ID    NAME", *(f"1     {path.name}" for path in sorted(PROFILES.glob("*"))), sep="\n")
 else:

@@ -42,7 +42,6 @@ enable_multilib() {
   if ! grep -q "^\[multilib\]" /etc/pacman.conf; then
     echo "Enabling [multilib]..."
     sudo sed -i '/#\[multilib\]/,/#Include = \/etc\/pacman.d\/mirrorlist/ s/^#//' /etc/pacman.conf
-    sudo pacman -Syu --noconfirm
   fi
 }
 
@@ -276,6 +275,15 @@ mask_services() {
   [ ${#svcs[@]} -eq 0 ] && return 0
   echo "Masking services..."
   sudo systemctl mask "${svcs[@]}"
+}
+
+# Arch installs what looks up names like khione-svr.local, but doesn't have programs ask it.
+# Only for IPv4 addresses: the Server lets the home network in over IPv4, so a browser given
+# an IPv6 one would sit waiting for it.
+configure_local_names() {
+  echo "Turning on .local names..."
+  sudo sed -i -E '/^hosts:/{/mdns/!s/\b(resolve|dns)\b/mdns4_minimal [NOTFOUND=return] \1/}' \
+    "${KHIONE_NSSWITCH:-/etc/nsswitch.conf}"
 }
 
 # ufw.service loads the rules at startup only if ufw.conf says ENABLED=yes, and
@@ -1400,15 +1408,9 @@ install_kitty_translucency_fix() {
   sudo -u "$arch_user" chmod 644 "$lib/kitty-alpha.c"
   sudo -u "$arch_user" chmod 755 "$lib/kitty"
 
-  if command -v gcc >/dev/null 2>&1; then
-    # Prints one harmless -Wnonnull-compare warning.
-    sudo -u "$arch_user" gcc -shared -fPIC -O2 -Wall \
-      -o "$lib/kitty-alpha.so" "$lib/kitty-alpha.c" -ldl
-  else
-    echo "gcc not found, using the prebuilt kitty-alpha.so (x86_64, glibc >= 2.34)"
-    sudo -u "$arch_user" cp "$src_dir/kitty-alpha.so" "$lib/kitty-alpha.so"
-    sudo -u "$arch_user" chmod 755 "$lib/kitty-alpha.so"
-  fi
+  # Prints one harmless -Wnonnull-compare warning.
+  sudo -u "$arch_user" gcc -shared -fPIC -O2 -Wall \
+    -o "$lib/kitty-alpha.so" "$lib/kitty-alpha.c" -ldl
 
   # .desktop files can't expand ~ or $HOME, so the absolute path to the
   # wrapper has to be baked in here rather than shipped as a static file.
@@ -1428,8 +1430,8 @@ install_kitty_translucency_fix() {
 
 install_kara_pager_from_source() {
   local arch_user="$1"
-  local kara_git_url="${2:-https://github.com/dhruv8sh/kara.git}"
-  local kara_git_ref="${3:-v1.0.0}"
+  local kara_git_url="$2"
+  local kara_git_ref="$3"
   local source_dir="/home/$arch_user/.local/src/kara"
   local plasmoid_dir="/home/$arch_user/.local/share/plasma/plasmoids/org.dhruv8sh.kara"
 
@@ -1622,15 +1624,8 @@ install_theme_switcher_required() {
     exit 1
   fi
 
-  local python_bin
-  python_bin="$(command -v python3 || command -v python || true)"
-  if [ -z "$python_bin" ]; then
-    echo "python3 or python is required to validate theme metadata."
-    exit 1
-  fi
-
   local -a metadata_rows=()
-  mapfile -t metadata_rows < <("$python_bin" "$metadata_helper_source" installer-rows "$metadata_source_file")
+  mapfile -t metadata_rows < <(python3 "$metadata_helper_source" installer-rows "$metadata_source_file")
 
   if [ "${#metadata_rows[@]}" -eq 0 ]; then
     echo "No valid profiles found in theme metadata: $metadata_source_file"
@@ -1667,11 +1662,10 @@ install_theme_switcher_required() {
   local desktop_file="$app_dir/khione-theme-switcher.desktop"
   sudo -u "$arch_user" mkdir -p "$user_bin" "$user_profiles_dir" "$user_wallpapers_dir" "$user_dotfiles_dir" "$app_dir"
 
-  # konsave is the core dependency of the theme switcher — install it now via pipx
-  # so the switcher can call it at install time and at runtime.
-  echo "Installing konsave via pipx..."
-  sudo pacman -S --needed --noconfirm python-pipx
-  sudo -u "$arch_user" env HOME="$user_home" pipx install --force konsave
+  # The theme switcher does its work with konsave, and puts it back in order itself when a new
+  # version of Python breaks it.
+  echo "Installing konsave..."
+  sudo -u "$arch_user" env HOME="$user_home" pipx install --force konsave==2.3.0
 
   sudo -u "$arch_user" cp "$switcher_source" "$switcher_script"
   sudo -u "$arch_user" cp "$metadata_helper_source" "$metadata_helper_script"
@@ -1812,17 +1806,11 @@ apply_theme_via_switcher_required() {
 
   # Resolve the absolute wallpaper path for this theme so we can install a
   # first-login autostart that applies it via Plasma's live scripting API.
-  local python_bin wallpaper_rel wallpaper_abs
-  python_bin="$(command -v python3 || command -v python || true)"
-  if [ -n "$python_bin" ] && [ -f "$user_metadata_file" ] && [ -f "$metadata_helper_script" ]; then
-    wallpaper_rel="$("$python_bin" "$metadata_helper_script" installer-rows "$user_metadata_file" \
-                      | awk -F$'\x1f' -v tid="$theme_id" '$1==tid{print $3}')"
-    if [ -n "$wallpaper_rel" ]; then
-      wallpaper_abs="$user_wallpapers_dir/$wallpaper_rel"
-      if [ -f "$wallpaper_abs" ]; then
-        install_wallpaper_autostart "$arch_user" "$wallpaper_abs"
-      fi
-    fi
+  local wallpaper
+  wallpaper="$(python3 "$metadata_helper_script" installer-rows "$user_metadata_file" |
+    awk -F$'\x1f' -v tid="$theme_id" '$1==tid{print $3}')"
+  if [ -f "$user_wallpapers_dir/${wallpaper:-none}" ]; then
+    install_wallpaper_autostart "$arch_user" "$user_wallpapers_dir/$wallpaper"
   fi
 }
 
@@ -1842,7 +1830,7 @@ install_yabridge() {
 
   echo "Building yabridge $version (about 5 minutes)..."
   build_dir="$(sudo -u "$arch_user" mktemp -d)"
-  sudo -u "$arch_user" tee "$build_dir/PKGBUILD" <"$recipe" >/dev/null
+  sudo install -m644 -o "$arch_user" "$recipe" "$build_dir/PKGBUILD"
   if (cd "$build_dir" && sudo -u "$arch_user" env HOME="/home/$arch_user" \
         PATH="/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/sbin" makepkg -sr --noconfirm); then
     pkg_file="$(find "$build_dir" -maxdepth 1 -name 'yabridge-*.pkg.tar.*' ! -name '*.sig' | head -n 1)"
@@ -2055,11 +2043,10 @@ configure_betterdiscord() {
   # package always being pinned to CHANNEL=stable (see betterdiscordctl's
   # own table entry above).
   local channel_dir="$user_home/.config/BetterDiscord/data/stable"
-  local theme_url="https://raw.githubusercontent.com/catppuccin/discord/main/themes/mocha.theme.css"
 
-  # Catppuccin Mocha theme (the distro default): best-effort, network
-  # dependent, like every download in this installer. Drops the file into BD's
-  # Themes folder so it's visible/toggleable in BD's Themes list (BD lists
+  # Catppuccin Mocha theme (the distro default). The file only names the
+  # theme's address: it changes along with Discord, so BD fetches it each
+  # time. Goes into BD's Themes folder so it's visible/toggleable there (BD lists
   # it by its @name header), AND separately into BD's Custom CSS slot with
   # that builtin force-enabled in settings.json, so it actually applies
   # without the user needing to find and flip it on themselves.
@@ -2073,24 +2060,24 @@ configure_betterdiscord() {
   # safe; if a future BD version changes this schema, this just silently
   # stops auto-enabling rather than breaking anything.
   sudo -u "$arch_user" mkdir -p "$themes_dir" "$channel_dir"
-  if sudo -u "$arch_user" curl -fsSL -o "$themes_dir/mocha.theme.css" "$theme_url"; then
-    sudo -u "$arch_user" cp "$themes_dir/mocha.theme.css" "$channel_dir/custom.css"
-    if ! sudo -u "$arch_user" python3 -I -c "
+  sudo -u "$arch_user" cp "$guard_dir/mocha.theme.css" "$themes_dir/mocha.theme.css"
+  sudo -u "$arch_user" cp "$guard_dir/mocha.theme.css" "$channel_dir/custom.css"
+  if ! sudo -u "$arch_user" python3 -I - "$channel_dir/settings.json" <<'EOF'
 import json
-path = '$channel_dir/settings.json'
+import sys
+
+path = sys.argv[1]
 try:
     with open(path) as f:
         data = json.load(f)
 except (FileNotFoundError, json.JSONDecodeError):
     data = {}
-data.setdefault('customcss', {})['customcss'] = True
-with open(path, 'w') as f:
+data.setdefault("customcss", {})["customcss"] = True
+with open(path, "w") as f:
     json.dump(data, f, indent=4)
-"; then
-      echo "Warning: could not enable BetterDiscord's Custom CSS setting, skipping."
-    fi
-  else
-    echo "Warning: Catppuccin Mocha BetterDiscord theme download failed, skipping (network issue?)."
+EOF
+  then
+    echo "WARNING: couldn't turn on Discord's theme. In Discord: Settings > Themes > Catppuccin Mocha."
   fi
 }
 

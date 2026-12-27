@@ -846,40 +846,19 @@ print(json.dumps(d, indent=2))
 }
 
 # ---------------------------------------------------------------------
-# AppArmor. DISABLED -- confirmed live this breaks boot entirely on this
-# host (plain GRUB + linux-lts, Secure Boot off). Research's documented
-# risk pattern was specifically systemd-boot+UKI+Secure Boot, which this
-# host doesn't use, so the kernel param was applied as "safe" -- it
-# wasn't. The box dropped off the network after the next real reboot,
-# reproducibly (a second reboot didn't fix it, since it's a config
-# problem, not a transient one), and recovery needed physical/console
-# access to edit the GRUB boot entry and strip apparmor=1
-# security=apparmor for a one-time boot. The exact root cause on this
-# kernel wasn't chased down -- aa-status showed the apparmor kernel
-# module as loaded beforehand, so it's not simply "unsupported kernel",
-# but whatever it is, it's real and reproducible on this exact setup.
-# Not worth re-attempting without a non-production box to actually debug
-# it on, same reasoning as the Plex sandboxing bisection, but with a
-# much worse failure mode (whole-box network loss vs. one service
-# crashing) -- so left off rather than re-bisected.
-configure_apparmor() {
-  echo "AppArmor is deliberately disabled -- see the comment above this"
-  echo "function. Confirmed live: it broke boot entirely on this host."
-  return 0
-}
-
-# There used to be a configure_bootloader_password() here (GRUB superuser
-# password, via password_pbkdf2). Removed 2026-11-28, confirmed live: GRUB's
-# superuser mechanism restricts the WHOLE menu once a password is set, not
-# just editing entries/recovery mode as this function's own comment assumed
-# -- every normal boot ends up asking for it too, unless every auto-
-# generated menuentry is flagged --unrestricted, which means hand-patching
-# the grub package's own /etc/grub.d/10_linux (overwritten on the next grub
-# update, silently undoing the fix). With no full-disk encryption on any
-# edition, physical/console access already bypasses a GRUB password trivially
-# (live-USB chroot), so the security value was always marginal -- not worth
-# the choice between permanent every-boot friction or an ongoing patch
-# against a package-owned file.
+# Left out on purpose:
+#
+# AppArmor. Its kernel parameters (apparmor=1 security=apparmor) kept the
+# first Khione Server off the network at every start, on plain GRUB with
+# linux-lts and no Secure Boot, until they were taken out at the console.
+# Why was never found, and a server nobody can reach is worse than one
+# without it. Anyone trying again: in a virtual machine first.
+#
+# A GRUB password. It locks the whole menu, so every normal start asks for
+# it too, unless grub's own /etc/grub.d/10_linux is patched again after
+# each of its updates. Without disk encryption, whoever is at the computer
+# gets in with a USB stick anyway.
+# ---------------------------------------------------------------------
 
 # ---------------------------------------------------------------------
 # Post-boot tasks: a shared landing spot for anything that needs things

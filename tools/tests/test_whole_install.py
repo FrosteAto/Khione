@@ -71,7 +71,7 @@ class Installed:
 
     def test_it_finishes_without_trouble(self):
         self.assertIn("Installation complete.", self.output)
-        self.assertEqual(self.calls[-1][1].split()[0], "reboot")
+        self.assertIn("Restart the computer to start Khione.", self.output)
         expected = ("authorized_keys is empty",) if self.edition == "server" else ()
         trouble = [line for line in self.output.splitlines() if TROUBLE.search(line) and not any(e in line for e in expected)]
         self.assertEqual(trouble, [])
@@ -163,7 +163,9 @@ class Installed:
         self.assertEqual(loose, {})
 
     def test_the_installers_own_leftovers_are_gone(self):
-        self.assertEqual([path for path in self.files if path.startswith(("etc/sudoers.d/", "tmp/", "var/tmp/"))], [])
+        self.assertEqual([path for path in self.files if path.startswith(
+            ("etc/sudoers.d/", "tmp/", "var/tmp/", "var/cache/pacman/pkg/", f"home/{pretend.USER}/.cache/yay/"))], [])
+        self.assertFalse(self.machine.path("pretend/installed/only-to-build").exists())
 
     def test_signing_in_checks_the_password_and_the_account(self):
         # What a sign-in file leaves out goes to pam.d/other, which refuses everyone.
@@ -180,6 +182,11 @@ class Installed:
         self.assertEqual([rule for rule in rules if not rule.startswith(("allow from ", "default "))],
                          ["limit 22/tcp", "allow 1900/udp", "allow 5353/udp", "allow 51820/udp"] if self.edition == "server" else [])
 
+    def test_the_server_can_be_found_by_name(self):
+        hosts = re.search("(?m)^hosts:.*", self.machine.path("etc/nsswitch.conf").read_text())[0]
+        self.assertEqual(hosts, "hosts: mymachines mdns4_minimal [NOTFOUND=return] resolve [!UNAVAIL=return] "
+                                "files myhostname dns")
+
     def test_graphics_and_multilib(self):
         conf = self.machine.path("etc/pacman.conf").read_text()
         self.assertIn("\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n", conf)
@@ -187,7 +194,8 @@ class Installed:
 
 def settled(files):
     """Without what's different every time."""
-    return {path: what for path, what in files.items() if not path.startswith(("var/log/khione", "var/lib/aide", "etc/.git"))
+    changing = ("var/log/khione", "var/lib/aide", "var/cache/pacman/pkg/", f"{HOME}/.cache/yay/", "etc/.git")
+    return {path: what for path, what in files.items() if not path.startswith(changing)
             and not re.match(r"etc/(passwd|shadow|group|gshadow)-$|etc/ld\.so", path)}
 
 
@@ -206,6 +214,9 @@ class Again:
         done = cls.machine.install()
         cls.output = done.stdout + done.stderr
         cls.after = cls.machine.files()
+
+    def test_it_restarts_the_computer(self):
+        self.assertTrue(self.machine.path("pretend/calls").read_text().endswith("\treboot \n"))
 
     def test_it_changes_nothing(self):
         before, after = settled(self.before), settled(self.after)

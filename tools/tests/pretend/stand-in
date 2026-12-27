@@ -27,7 +27,7 @@ install_package() {
     id "$user" &>/dev/null || useradd -r "$user" 2>/dev/null
     chown "$user:$user" $folders
   fi
-  touch "/pretend/installed/$1"
+  touch "/pretend/installed/$1" "/var/cache/pacman/pkg/$1-1.0-1-x86_64.pkg.tar.zst"
 }
 
 case "$name" in
@@ -52,7 +52,12 @@ case "$name" in
       # yay itself asks sudo for pacman, which only works with the installer's temporary rule.
       grep -qs "^$user ALL=(ALL) NOPASSWD: /usr/bin/pacman$" /etc/sudoers.d/* || fail "a password is required"
       "${drop[@]}" "$@" || exit
-      for package in "${@:3}"; do [[ "$package" == -* ]] || install_package "$package"; done
+      for package in "${@:3}"; do
+        [[ "$package" != -* ]] || continue
+        "${drop[@]}" mkdir -p "/home/$user/.cache/yay/$package"
+        install_package "$package"
+      done
+      install_package only-to-build
       exit 0
     fi
     exec "${drop[@]}" "$@"
@@ -78,6 +83,11 @@ case "$name" in
           [[ -e "/pretend/installed/$package" ]] || { echo "error: package '$package' was not found" >&2; exit 1; }
           if [[ "$action" == -Q ]]; then echo "$package 1.0-1"; else echo "$package"; fi
         done
+        ;;
+      -Qdtq) [[ ! -e /pretend/installed/only-to-build ]] || echo only-to-build ;;
+      -Rns)
+        as_root
+        for package in "${packages[@]}"; do rm "/pretend/installed/$package" || exit; done
         ;;
       -Si) printf 'Name            : %s\nVersion         : 0.1-1\n' "${packages[0]}" ;;
       *) fail "the tests don't know $action" ;;

@@ -138,30 +138,18 @@ write_sudoers_rule() {
 
 write_sudoers_rule
 
+# What an edition leaves out of its mode.sh.
+FLATPAK_PACKAGES=()
+FIREWALL_RULES_LAN=()
+FAIL2BAN_JAILS=( sshd )
+FIM_EXTRA_WATCH=()
+AUDITD_EXTRA_WATCH=()
+AUR_UPDATE_CHECKS=()
+DOCKER_LAN_PORTS=()
+
 # shellcheck source=/dev/null
 source "$MODE_FILE"
 
-if ! declare -p FLATPAK_PACKAGES >/dev/null 2>&1; then
-  FLATPAK_PACKAGES=()
-fi
-if ! declare -p FIREWALL_RULES_LAN >/dev/null 2>&1; then
-  FIREWALL_RULES_LAN=()
-fi
-if ! declare -p FAIL2BAN_JAILS >/dev/null 2>&1; then
-  FAIL2BAN_JAILS=(sshd)
-fi
-if ! declare -p FIM_EXTRA_WATCH >/dev/null 2>&1; then
-  FIM_EXTRA_WATCH=()
-fi
-if ! declare -p AUDITD_EXTRA_WATCH >/dev/null 2>&1; then
-  AUDITD_EXTRA_WATCH=()
-fi
-if ! declare -p AUR_UPDATE_CHECKS >/dev/null 2>&1; then
-  AUR_UPDATE_CHECKS=()
-fi
-if ! declare -p DOCKER_LAN_PORTS >/dev/null 2>&1; then
-  DOCKER_LAN_PORTS=()
-fi
 SETUP_SECURITY_HARDENING="${SETUP_SECURITY_HARDENING:-false}"
 FIM_SCOPE="${FIM_SCOPE:-full}"
 GPU_DRIVERS_32BIT="${GPU_DRIVERS_32BIT:-false}"
@@ -218,8 +206,8 @@ log "Theme profiles source: $THEME_PROFILES_DIR"
 log "Theme wallpapers source: $THEME_WALLPAPERS_DIR"
 
 section "System setup"
-system_update
 enable_multilib
+system_update
 ensure_git
 
 section "Installing official packages"
@@ -261,6 +249,7 @@ if [[ "$SETUP_OFFSITE_BACKUP" == "true" ]]; then
   configure_backup_restic "${BACKUP_DIR_REL:+$REPO_ROOT/$BACKUP_DIR_REL}"
 fi
 configure_vpn "${VPN_DIR_REL:+$REPO_ROOT/$VPN_DIR_REL}" "$VPN_SUBNET"
+configure_local_names
 enable_services SERVICES_ENABLE
 mask_services SERVICES_MASK
 configure_firewall FIREWALL_RULES FIREWALL_RULES_LAN "$VPN_SUBNET"
@@ -278,7 +267,6 @@ if [[ "$SETUP_SECURITY_HARDENING" == "true" ]]; then
   configure_file_integrity_monitoring "$FIM_SCOPE" FIM_EXTRA_WATCH
   configure_auditd AUDITD_EXTRA_WATCH
   configure_auto_updates
-  configure_apparmor
   configure_post_boot_tasks
 fi
 for pkg in "${AUR_UPDATE_CHECKS[@]}"; do
@@ -355,6 +343,10 @@ if [[ "$SETUP_SECURITY_HARDENING" == "true" ]]; then
 fi
 
 log "Installation complete."
-log "Rebooting in 3 seconds..."
-sleep 3
-reboot || true
+if in_chroot; then
+  log "Restart the computer to start Khione."
+else
+  log "Restarting in 3 seconds..."
+  sleep 3
+  reboot
+fi

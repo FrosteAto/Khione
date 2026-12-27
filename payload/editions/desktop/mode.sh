@@ -37,7 +37,7 @@ AUR_PACKAGES=(
   kwin-scripts-krohnkite  # not the -git one: its site times out on a full copy of the source
   bitwig-studio
   lsp-plugins hayase-desktop-bin input-wacom-dkms-git
-  konsave millennium
+  millennium
   # tone3000-plugin disabled: slow install
   aide
 )
@@ -46,7 +46,12 @@ FLATPAK_PACKAGES=(
   com.usebottles.bottles
 )
 
-SERVICES_ENABLE=( ufw.service greetd.service NetworkManager.service )
+SERVICES_ENABLE=(
+  NetworkManager.service greetd.service ufw.service
+  avahi-daemon.service   # finds the Server by name, and printers
+  cups.socket            # printing starts when something prints
+  bluetooth.service
+)
 SERVICES_MASK=()
 
 FIREWALL_RULES=()
