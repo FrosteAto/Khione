@@ -5,6 +5,7 @@ opened in a real browser with what the real collectors and scripts make of a bus
 
 See browser.py and pretend_server.py.
 """
+import copy
 import json
 import re
 import sys
@@ -286,6 +287,21 @@ class Home(Case):
         self.assertEqual((self.text("pat-containers"), self.js("return at('pat-containers-stat').title.split('\\n').slice(1)")),
                          ("failed", ["arr: toomanyrequests", "immich: server"]))
         self.assertRegex(self.text("temp-mini-rows"), "^86°CCPU 41°CNVME 38°CDISKS$")
+
+    def test_an_array_with_a_drive_missing(self):
+        states = copy.deepcopy(self.states)
+        disk = states["sensor.khione_disks"]["attributes"]["disks"][0]
+        says = "return [...at('disk-rail-rows').firstElementChild.querySelectorAll('.smart-pill, .disk-array')].map((e) => e.textContent)"
+        for array, expected in (
+                ({"drives": 4, "missing": 0, "rebuilt": None}, ["SMART OK"]),
+                ({"drives": 4, "missing": 1, "rebuilt": None},
+                 ["3 of 4 drives", "A drive is missing. Replace it before another one fails."]),
+                ({"drives": 6, "missing": 2, "rebuilt": None},
+                 ["4 of 6 drives", "2 drives are missing. Replace them before another one fails."]),
+                ({"drives": 4, "missing": 1, "rebuilt": 0}, ["3 of 4 drives", "Rebuilding onto a new drive: 0% done."])):
+            disk["array"] = array
+            self.show("home", states)
+            self.assertEqual(self.js(says), expected)
 
     def test_it_keeps_time(self):
         self.show("home", now=9)

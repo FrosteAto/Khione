@@ -86,6 +86,38 @@ class Collectors(Case):
             "smartctl -H /dev/sda": ["SMART overall-health self-assessment test result: FAILED!\nDrive failure expected\n", 8]})["disks"]
         self.assertEqual(rows[0]["smart"], {"healthy": False, "disk_count": 2, "healthy_count": 1})
 
+    def array(self, kernel, says=BUSY):
+        """What the dashboard gets about a disk that's an array, when the kernel's files on it say this."""
+        server = self.server({
+            **says, "findmnt -no SOURCE *": "/dev/md0\n",
+            "lsblk -P -o NAME,TYPE -s /dev/md0": 'NAME="md0" TYPE="raid10"\nNAME="sdb1" TYPE="part"\nNAME="sdb" TYPE="disk"\n'})
+        for name, text in kernel.items():
+            file = server.root / "sys/block/md0/md" / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(text + "\n")
+        server.run("khione-disks")
+        return server.snapshot("disks")["disks"][0]["array"]
+
+    def test_an_array(self):
+        whole = {"raid_disks": "4", "degraded": "0", "sync_action": "idle", "sync_completed": "none"}
+        self.assertEqual(self.array(whole), {"drives": 4, "missing": 0, "rebuilt": None})
+        # Its monthly check of itself isn't a rebuild.
+        self.assertEqual(self.array({**whole, "sync_action": "check", "sync_completed": "10 / 100"})["rebuilt"], None)
+
+    def test_an_array_with_a_drive_missing(self):
+        gone = {"raid_disks": "4", "degraded": "1", "sync_action": "idle", "sync_completed": "none"}
+        self.assertEqual(self.array(gone), {"drives": 4, "missing": 1, "rebuilt": None})
+        rebuilding = {**gone, "sync_action": "recover", "sync_completed": "4300 / 10000"}
+        self.assertEqual(self.array(rebuilding), {"drives": 4, "missing": 1, "rebuilt": 43})
+        self.assertEqual(self.array({**rebuilding, "sync_completed": "delayed"})["rebuilt"], 0)
+        # Drives that don't report their health don't hide it.
+        self.assertEqual(self.array(gone, QUIET)["missing"], 1)
+
+    def test_an_array_that_cant_miss_a_drive(self):
+        """RAID 0 has no spare copy, so the kernel doesn't count: it just stops."""
+        self.assertIsNone(self.array({"raid_disks": "2"}))
+        self.assertIsNone(self.data("disks", BUSY)["disks"][0]["array"])  # not an array at all
+
     def test_disks_that_dont_say(self):
         """USB cases and virtual disks: not being able to ask isn't bad news."""
         for row in self.data("disks", QUIET)["disks"]:

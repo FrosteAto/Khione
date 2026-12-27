@@ -34,16 +34,15 @@ def smart_health(disk):
 _LSBLK_PAIR = re.compile(r'NAME="([^"]*)".*TYPE="([^"]*)"')
 
 
-def smart_status_for_mount(mountpoint):
-    """healthy=None means "couldn't determine" (no smartctl, virtual
-    device, permission issue) -- distinct from a real failure."""
+def devices_under(mountpoint):
+    """[(name, type)] of what a mountpoint is on: its partition, array and disks."""
     try:
         src = subprocess.run(
             ["findmnt", "-no", "SOURCE", mountpoint],
             capture_output=True, text=True, timeout=3,
         ).stdout.strip()
         if not src:
-            return None
+            return []
         # lsblk -s walks DOWN the dependency chain (partition -> its
         # physical disk, or a RAID device -> every member disk) --
         # confirmed live this resolves a 4-disk RAID10 mountpoint to all
@@ -56,24 +55,47 @@ def smart_status_for_mount(mountpoint):
             ["lsblk", "-P", "-o", "NAME,TYPE", "-s", src],
             capture_output=True, text=True, timeout=3,
         ).stdout
-        disks = []
-        for line in out.splitlines():
-            m = _LSBLK_PAIR.match(line)
-            if m and m.group(2) == "disk":
-                disks.append(m.group(1))
-        if not disks:
-            return None
-        results = [smart_health(d) for d in disks]
-        results = [r for r in results if r is not None]
-        if not results:
-            return None
-        return {
-            "healthy": all(results),
-            "disk_count": len(disks),
-            "healthy_count": sum(1 for r in results if r),
-        }
+        return [m.groups() for m in map(_LSBLK_PAIR.match, out.splitlines()) if m]
     except Exception:
+        return []
+
+
+def smart_status(devices):
+    """None means "couldn't determine" (no smartctl, virtual device,
+    permission issue) -- distinct from a real failure."""
+    disks = [name for name, kind in devices if kind == "disk"]
+    results = [r for r in map(smart_health, disks) if r is not None]
+    if not results:
         return None
+    return {
+        "healthy": all(results),
+        "disk_count": len(disks),
+        "healthy_count": sum(1 for r in results if r),
+    }
+
+
+def array_status(devices):
+    """A drive that has dropped out of an array isn't under it any more, so the
+    health of the rest says nothing about it. The kernel does. None for a disk
+    that isn't an array, and for RAID 0, which can't go on without a drive."""
+    for name, kind in devices:
+        if not kind.startswith("raid"):
+            continue
+
+        def kernel(what):
+            with open(f"/sys/block/{name}/md/{what}") as f:
+                return f.read().strip()
+
+        try:
+            missing = int(kernel("degraded"))
+            rebuilt = None
+            if missing and kernel("sync_action") == "recover":
+                done = re.match(r"(\d+) / (\d+)", kernel("sync_completed"))
+                rebuilt = int(done[1]) * 100 // int(done[2]) if done else 0
+            return {"drives": int(kernel("raid_disks")), "missing": missing, "rebuilt": rebuilt}
+        except (OSError, ValueError):
+            return None
+    return None
 
 
 disks = []
@@ -89,12 +111,14 @@ with open("/proc/mounts") as f:
             usage = shutil.disk_usage(mountpoint)
         except OSError:
             continue
+        under = devices_under(mountpoint)
         disks.append({
             "path": mountpoint,
             "used_gb": usage.used / 1e9,
             "total_gb": usage.total / 1e9,
             "percent": round(usage.used / usage.total * 100),
-            "smart": smart_status_for_mount(mountpoint),
+            "smart": smart_status(under),
+            "array": array_status(under),
         })
 
 disks.sort(key=lambda d: d["path"])

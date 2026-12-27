@@ -28,7 +28,7 @@ COLLECTORS = DASHBOARD / "collectors"
 BASIC = ("awk basename bash cat chmod cut date dirname echo find grep head mkdir mktemp mv python3 rm sed sleep sort sqlite3 "
          "tail tee touch tr uname wc xargs").split()
 # What the scripts read and write, which here is all under the server's own folder.
-PLACES = re.compile(r"(?<![\w./])(?=/(var/lib|var/log|etc|sys/class|usr/local/bin|proc/mounts)\b)")
+PLACES = re.compile(r"(?<![\w./])(?=/(var/lib|var/log|etc|sys/class|sys/block|usr/local/bin|proc/mounts)\b)")
 
 # Each made-up program looks its arguments up in a list of what to say; a list may also
 # give how to finish. Asked something else, it says so in `unknown`, which fails the test.

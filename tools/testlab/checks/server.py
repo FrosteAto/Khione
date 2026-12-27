@@ -289,6 +289,45 @@ def samba(m):
         raise Wrong("It opens without a password")
 
 
+@check("A drive missing from an array shows on the dashboard", "features", only=ONLY)
+def array(m):
+    """Four files stand in for the drives."""
+    device = m.text("""
+      set -e
+      for n in 1 2 3 4; do truncate -s 100M /var/tmp/khione-drive$n; losetup /dev/loop4$n /var/tmp/khione-drive$n; done
+      mdadm --create /dev/md/khione --run --quiet --assume-clean --level=10 --raid-devices=4 /dev/loop4[1-4] >&2
+      mkfs.ext4 -q /dev/md/khione
+      mkdir -p /mnt/khione-array
+      mount /dev/md/khione /mnt/khione-array
+      basename "$(realpath /dev/md/khione)\"""")
+
+    def says():
+        m.ok("/usr/local/bin/khione-disks")
+        disks = json.loads(m.text("cat /var/lib/hass/snapshots/disks.json"))["disks"]
+        return next(disk for disk in disks if disk["path"] == "/mnt/khione-array").get("array")
+
+    def expect(what, **expected):
+        found = says()
+        if found != {"drives": 4, "rebuilt": None, **expected}:
+            raise Wrong(f"{what}: {found}")
+
+    try:
+        expect("With all four", missing=0)
+        m.ok("mdadm --quiet /dev/md/khione --fail /dev/loop42 --remove /dev/loop42")
+        expect("With one pulled out", missing=1)
+        # Slowly at first, to see it on its way.
+        m.ok(f"cd /sys/block/{device}/md && echo 1000 >sync_speed_min && echo 1000 >sync_speed_max && "
+             "mdadm --quiet /dev/md/khione --add /dev/loop42")
+        until(30, lambda: (says()["rebuilt"] or 0) > 0, "The rebuild doesn't show.")
+        m.ok(f"echo 500000 >/sys/block/{device}/md/sync_speed_max")
+        until(60, lambda: says()["missing"] == 0, "It stays a drive short after the rebuild.")
+        expect("Rebuilt", missing=0)
+    finally:
+        m.run("""umount /mnt/khione-array; rmdir /mnt/khione-array; mdadm --quiet --stop /dev/md/khione
+                 losetup -d /dev/loop4[1-4]; rm -f /var/tmp/khione-drive[1-4]; systemctl reset-failed mdmonitor.service""")
+    return "gone, rebuilding and whole again"
+
+
 @check("Jellyfin has Khione's look, and plays a film it has to convert", "features", only=ONLY)
 def jellyfin(m):
     base = "http://localhost:8096"

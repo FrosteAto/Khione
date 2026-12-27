@@ -290,6 +290,7 @@ main{ flex:1 1 auto; display:grid; grid-template-columns: 1.65fr 1fr; gap: 1.4re
 .disk-rail-row:last-child{ margin-bottom:0; }
 .disk-rail-top{ display:flex; justify-content:space-between; align-items:baseline; font-size:.8rem; margin-bottom:.25rem; gap:.5rem; flex-wrap:wrap; }
 .disk-rail-top .path{ font-weight:700; flex-shrink:0; }
+.disk-array{ margin:.3rem 0 0; font-size:.76rem; font-weight:700; color: var(--yellow-ink); }
 .disk-rail-top .nums{ display:flex; align-items:center; gap:7px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* Dynamic count (lm-sensors/drivetemp can report any number of named
@@ -1319,12 +1320,24 @@ class KhioneHomePanel extends HTMLElement {
             } else if (smart && smart.healthy === false) {
               smartHtml = '<span class="smart-pill fail">' + smart.healthy_count + "/" + smart.disk_count + ' SMART OK</span>';
             }
+            // A drive that dropped out isn't among those SMART was asked about.
+            const array = d && d.array;
+            let arrayHtml = "";
+            if (array && array.missing > 0) {
+              const left = array.drives - array.missing;
+              const one = array.missing === 1;
+              smartHtml = '<span class="smart-pill fail">' + left + " of " + array.drives + " drives</span>";
+              arrayHtml = '<p class="disk-array">' + (array.rebuilt != null
+                ? "Rebuilding onto a new drive: " + array.rebuilt + "% done."
+                : (one ? "A drive is" : array.missing + " drives are") + " missing. Replace " + (one ? "it" : "them") + " before another one fails.") + "</p>";
+            }
             const warm = pct >= 90 ? " warm" : "";
             return (
               '<div class="disk-rail-row">' +
               '<div class="disk-rail-top"><span class="path">' + escapeHtml((d && d.path) || "—") + "</span>" +
               '<span class="nums">' + fmtGB(d && d.used_gb, useTb) + " / " + fmtGB(d && d.total_gb, useTb) + " · " + pctText + "%" + smartHtml + "</span></div>" +
               '<div class="rail-bar' + warm + '"><span style="width:' + pct + '%"></span></div>' +
+              arrayHtml +
               "</div>"
             );
           })
