@@ -1,34 +1,24 @@
 #!/bin/bash
+# Who the firewall turned away, and how many, for the Security page.
 set -euo pipefail
 
-out=/var/lib/hass/snapshots/netnoise.json
-state=/var/lib/hass/snapshots/.netnoise_last_run
-refused_state=/var/lib/hass/snapshots/.netnoise_refused
-mkdir -p "$(dirname "$out")"
+shown=/var/lib/hass/snapshots/netnoise.json
+state=/var/lib/khione-netnoise   # its own notes: where it got to, and its count
+mkdir -p "$state"
 
 now_epoch=$(date +%s)
-since_epoch="$(cat "$state" 2>/dev/null || echo $((now_epoch - 60)))"
+since_epoch="$(cat "$state/last-run" 2>/dev/null || echo $((now_epoch - 60)))"
 
-# CrowdSec's own decisions, for cross-referencing a blocked IP against a
-# named scenario (e.g. "crowdsecurity/ssh-bf") when one exists -- a plain
-# ufw deny has no scenario of its own; CrowdSec is the only thing here
-# that classifies WHY an IP got blocked, so its classification always
-# wins over the port-based guess below when both are available.
+# CrowdSec knows why it blocked somebody (e.g. "crowdsecurity/ssh-bf"). The
+# firewall doesn't, so for the rest there's only a guess to make from the port.
 cs_json="[]"
 if command -v cscli &>/dev/null; then
   cs_json="$(cscli decisions list -o json 2>/dev/null || echo '[]')"
 fi
 
-# `-g`/`--grep` filters server-side so only matching journal entries are
-# read at all; `-o json` gives one JSON object per line (NDJSON), the
-# only journalctl output mode that keeps the real timestamp attached to
-# its message without a separate text-column-splitting step.
 new_events_json="$(journalctl -k -g 'UFW BLOCK' --since="@$since_epoch" -o json --no-pager 2>/dev/null || echo '')"
 
-# Both blobs go to a temp file rather than argv -- Linux caps a single
-# argv element at MAX_ARG_STRLEN (128KB); a burst of blocked connections
-# or CrowdSec decisions in one window can exceed that and crash this
-# script with E2BIG under `set -e`.
+# In files, as a busy minute's worth is more than Linux takes as an argument (128 KB).
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
 printf '%s' "$new_events_json" > "$tmpdir/events.ndjson"
@@ -45,10 +35,10 @@ counted() {
 }
 { counted iptables; counted ip6tables; } > "$tmpdir/counters"
 
-python3 - "$tmpdir/events.ndjson" "$tmpdir/cs.json" "$out" "$tmpdir/counters" "$refused_state" <<'PYEOF' > "$out.tmp"
+python3 - "$tmpdir/events.ndjson" "$tmpdir/cs.json" "$shown" "$tmpdir/counters" "$state/refused.json" <<'PYEOF' | khione-publish netnoise
 import json, os, re, sys, time
 
-events_path, cs_path, out_path, counters_path, refused_path = sys.argv[1:6]
+events_path, cs_path, shown_path, counters_path, refused_path = sys.argv[1:]
 with open(events_path) as f:
     new_events_json = f.read()
 with open(cs_path) as f:
@@ -62,12 +52,6 @@ except ValueError:
     cs_decisions = []
 scenario_by_ip = {}
 for d in cs_decisions:
-    # cscli's real top-level alert object has no "value" field -- it's
-    # nested under source.ip/source.value or decisions[0].value.
-    # Confirmed live by adding+removing a real test decision against
-    # this exact collector's output (see Task 1's own crowdsec_decision_log
-    # fix, which hit the identical bug): a flat d.get("value") always
-    # returns None against real cscli output.
     source = d.get("source") or {}
     decisions_list = d.get("decisions") or []
     first_decision = decisions_list[0] if decisions_list else {}
@@ -75,16 +59,8 @@ for d in cs_decisions:
     if ip:
         scenario_by_ip[ip] = d.get("scenario")
 
-# Plain-English guesses, clearly labeled as such via guess_confidence --
-# never presented as fact. CrowdSec's own scenario name wins when present
-# (it's a real classification, not a guess); otherwise falls back to a
-# port-based heuristic. RFC1918/loopback sources are usually the LAN's
-# own broadcast traffic (SSDP/mDNS/IGMP from the router), not external
-# scanning -- confirmed live against this server's real log, where a
-# recent sample of UFW BLOCK lines was dominated by SRC=192.168.1.1 (the
-# router) on port 1900/UDP (SSDP). A separate full-history check on the
-# same server also found genuine external source IPs in the retained
-# journal, so real external events do reach this collector too.
+# In plain words, and `guess_confidence` says which are only guesses. What comes
+# from the home network is nearly always the router telling everybody it's there.
 SCENARIO_GUESS = {
     "crowdsecurity/ssh-bf": "SSH brute-force attempt",
     "crowdsecurity/http-probing": "web server probing",
@@ -96,9 +72,6 @@ PORT_GUESS = {
 }
 
 def is_private(ip):
-    # shortcut: matches the fe80:: prefix only, not the full fe80::/10 link-local
-    # range (fec0::-febf:: are deprecated/unused in practice) -- widen if a real
-    # fecx/febx source ever shows up.
     return bool(ip) and bool(re.match(r"^(10\.|127\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.|fe80:)", ip, re.IGNORECASE))
 
 events = []
@@ -142,14 +115,11 @@ for line in new_events_json.splitlines():
         "guess_confidence": confidence,
     })
 
-# Rolling buffer: merge onto whatever's already on disk rather than
-# overwriting with only this run's events, so a quiet minute doesn't
-# erase real events from a minute ago. Dedup on (time, src_ip, dst_port)
-# -- the inclusive `--since` second can re-read the same journal line
-# across two runs.
+# Added to what the page has already. The second the last run ended in is read
+# again, so some of these may be there.
 existing_events = []
 try:
-    with open(out_path) as f:
+    with open(shown_path) as f:
         existing = json.load(f)
     if isinstance(existing, dict) and isinstance(existing.get("events"), list):
         existing_events = existing["events"]
@@ -167,13 +137,8 @@ for e in existing_events + events:
 
 merged.sort(key=lambda e: e["time"] or 0, reverse=True)
 
-# Local broadcast noise (router SSDP/mDNS) can fire far more often than
-# real external probes. A single flat cap on the merged list lets that
-# local noise evict external events from the buffer entirely, so the
-# dashboard's "hide local" filter ends up with far fewer than 100 external
-# events even though plenty exist further back in the journal. Capping
-# each category independently guarantees up to 100 of each survive,
-# regardless of how lopsided the local/external ratio gets.
+# A hundred of each: the home network's would push the others out, and the page
+# can hide them.
 non_local = [e for e in merged if not is_private(e.get("src_ip"))][:100]
 local = [e for e in merged if is_private(e.get("src_ip"))][:100]
 kept = sorted(non_local + local, key=lambda e: e["time"] or 0, reverse=True)
@@ -205,10 +170,6 @@ os.replace(refused_path + ".tmp", refused_path)
 print(json.dumps({"events": kept, "refused": {
     "day": sum(refused["hours"].values()), "total": refused["total"], "since": refused["since"]}}))
 PYEOF
-mv "$out.tmp" "$out"
 
-# State file is written LAST, only once the merge+write above has fully
-# succeeded -- a crash before this point (e.g. E2BIG, a python error)
-# leaves it unadvanced, so the next run safely re-covers the same
-# window (the dedup above makes re-covering overlapping windows safe).
-echo "$now_epoch" > "$state"
+# Last, so that if anything above fails the next run reads the same minutes again.
+echo "$now_epoch" > "$state/last-run"

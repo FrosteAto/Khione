@@ -1,16 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
-# Security hardening pass added 2026-11-16 after a Plex Media Server RCE
-# chain ("Plex2Shell", CVE-2026-96652/96654/96655/96656, plus a related
-# token-leaking path traversal CVE-2026-96651) let two independent,
-# self-healing cryptomining campaigns run undetected for ~3 weeks on the
-# server edition. Every function here maps to a specific gap that incident
-# exposed, researched against current (2026) practice rather than guessed.
-# Package installation stays in mode.sh's OFFICIAL_PACKAGES/AUR_PACKAGES --
-# these functions only configure/enable, assuming install_official_packages/
-# install_aur_packages already ran (matching install.sh's existing phase
-# order: install everything, then configure_*).
+# Added after two cryptocurrency miners got onto a Khione Server through Plex
+# in November 2026, and ran for three weeks before anybody noticed. Each
+# function closes something that let them in, or would have shown them.
+# They only set up what mode.sh's package lists have already installed.
 
 # ---------------------------------------------------------------------
 # SSH hardening
@@ -64,19 +58,13 @@ configure_pam_faillock() {
   if ! grep -q "^deny" /etc/security/faillock.conf 2>/dev/null; then
     sudo tee -a /etc/security/faillock.conf >/dev/null <<'EOF'
 
-# khione: lock out local/console logins after repeated failures -- SSH is
-# already key-only + fail2ban/CrowdSec, but physical/console auth had no
-# equivalent brute-force throttle at all before this.
+# khione: signing in at the computer itself, which fail2ban doesn't see
 deny = 5
 unlock_time = 900
 even_deny_root
 EOF
   fi
-  # Arch's system-auth/password-auth setup varies by whether pambase is in
-  # use; faillock.conf alone is inert unless pam_faillock is actually
-  # wired into the auth stack. pambase (Arch's default) includes it via
-  # /etc/pam.d/system-auth as of pambase 20230328 -- confirm it's present
-  # rather than silently configuring a file nothing reads.
+  # Arch's own sign-in setup asks faillock. Somebody's changed one may not.
   if ! grep -rq "pam_faillock.so" /etc/pam.d/system-auth 2>/dev/null; then
     echo "WARNING: pam_faillock.so not found in /etc/pam.d/system-auth --"
     echo "faillock.conf's settings won't take effect. This usually means"
@@ -122,13 +110,8 @@ configure_fail2ban() {
   fi
   echo "Configuring fail2ban jails: ${jails[*]}..."
 
-  # "cockpit" isn't a jail fail2ban ships a definition for at all (no
-  # filter, no default backend/journalmatch) -- unlike sshd, which
-  # inherits sensible defaults from fail2ban's own jail.conf. This
-  # filter was built and verified against this server's real journal
-  # (not guessed): cockpit auth goes through PAM, and both failure
-  # shapes actually seen live are covered -- unknown user, and wrong
-  # password for a real user (which adds a trailing " user=<name>").
+  # fail2ban knows sshd, but has nothing for Cockpit. These are the lines the
+  # journal gets for a wrong password there, and for a user there isn't.
   for j in "${jails[@]}"; do
     if [[ "$j" == "cockpit" ]]; then
       sudo tee /etc/fail2ban/filter.d/cockpit.conf >/dev/null <<'EOF'
@@ -153,15 +136,9 @@ EOF
 }
 
 # ---------------------------------------------------------------------
-# CrowdSec + the nftables firewall bouncer. Runs natively (not Docker) --
-# the firewall bouncer needs direct iptables/nftables access, which a
-# container doesn't have cleanly. Coexists with fail2ban rather than
-# replacing it: CrowdSec has no Samba/Cockpit collection at all, so
-# fail2ban stays the only thing covering those. `cscli capi register`
-# only connects to CrowdSec's Central API to pull the free community
-# blocklist -- confirmed (CrowdSec's own docs) this is separate from
-# `cscli console enroll`, the hosted-dashboard step that defaults to
-# *sharing* your own alerts, which is why only that one stays manual.
+# CrowdSec, and the part of it that has the firewall act on what it decides.
+# Not in a container, as that couldn't get at the firewall. It has nothing for
+# Samba or Cockpit, which is why there's fail2ban as well.
 # ---------------------------------------------------------------------
 configure_crowdsec() {
   if ! command -v cscli &>/dev/null; then
@@ -201,14 +178,8 @@ EOF
     systemctl_live restart crowdsec-firewall-bouncer.service
   fi
 
-  # Community blocklist. shortcut: `cscli capi register` alone enables
-  # signal SHARING by default too (confirmed live -- `cscli capi status`
-  # showed "Sharing signals is enabled" right after registering, with
-  # no console enroll involved at all; this contradicts what research
-  # had concluded, which turned out to only be true for console.yaml's
-  # per-category flags, not the top-level online_client.sharing switch).
-  # Explicitly disabling both layers below is what actually gets
-  # consume-only -- registering and stopping there does not.
+  # The shared blocklist. Signing up for it also starts sending CrowdSec what
+  # this server sees, so both of its settings for that are turned off below.
   if [[ ! -s /etc/crowdsec/online_api_credentials.yaml ]]; then
     # Its site being down is no reason to stop. CrowdSec starts without a login, but not without the file.
     sudo cscli capi register || {
@@ -229,17 +200,10 @@ EOF
 }
 
 # ---------------------------------------------------------------------
-# AIDE file-integrity monitoring. scope="full" (server): monitors
-# everything except genuinely high-churn, non-security paths. scope=
-# "system-only" (desktop/ulw): also excludes /home, Steam, and Flatpak
-# trees, which would otherwise flood the daily report with legitimate
-# churn and train the user to ignore it -- that's a real effectiveness
-# problem, not just friction, so the exclusion earns its place here.
-# extra_watch_array (optional, server only): paths to make sure are
-# NOT excluded even if they'd otherwise fall under a broad exclusion --
-# e.g. Jellyfin's plugins dir, the counterpart of the Plex Codecs/Plug-ins
-# dirs that were the planting ground for the incident that started this.
-# Pass an empty array name if none.
+# AIDE: a daily list of the system files that have changed. scope="full" is the
+# Server. "system-only", for the others, leaves out home folders, Steam and
+# Flatpak, whose daily changes would bury the ones that matter. The folders in
+# the second argument's list are always watched.
 # ---------------------------------------------------------------------
 configure_file_integrity_monitoring() {
   local scope="$1"
@@ -270,10 +234,7 @@ configure_file_integrity_monitoring() {
       fi
       local p
       for p in "${extra_watch[@]}"; do
-        # aide.conf uses backslash as its escape char for literal spaces
-        # in a path -- confirmed live: an unescaped space in a watched
-        # path (Plex's old "Plex Media Server" dir) broke the parser
-        # ("unexpected character: '/'").
+        # A space in a path has to be escaped.
         echo "${p// /\\ } NORMAL"
       done
     } | sudo tee -a /etc/aide.conf >/dev/null
@@ -283,9 +244,7 @@ configure_file_integrity_monitoring() {
   # in the comparison every file on it counts as changed after every start.
   sudo sed -i 's|^/boot\s\+NORMAL$|/boot DATAONLY|' /etc/aide.conf
 
-  # The AUR aide package ships its own aidecheck.service/.timer (daily
-  # 05:00, logs to /var/log/aide.log + `journalctl -abu aidecheck`) --
-  # reusing it instead of rolling a duplicate unit.
+  # The package brings the daily check itself: `journalctl -u aidecheck`.
   sudo systemctl enable aidecheck.timer
 }
 
@@ -301,137 +260,51 @@ take_file_integrity_baseline() {
 }
 
 # ---------------------------------------------------------------------
-# auditd: watch exec() from world-writable temp dirs -- exactly the
-# pattern both cryptominer campaigns in the incident used. extra_watch
-# (optional): additional paths to watch writes to, e.g. Jellyfin's plugins
-# dir -- the incident's payload was planted in its Plex counterpart, the
-# Codecs dir.
+# auditd: notes any program started out of a folder that anybody can write in,
+# which is where the miners were, and every change to the folders in the list.
+# The last rule, "-e 2", locks them: until the next restart not even root can
+# change them.
 # ---------------------------------------------------------------------
 configure_auditd() {
   local -n extra_watch="$1"
+  local folder
   if ! command -v auditctl &>/dev/null; then
     echo "audit not installed, skipping."
     return 0
   fi
   echo "Configuring auditd rules..."
   {
-    echo "# khione: catch the pattern this project's Nov 2026 incident used --"
-    echo "# payloads executed straight out of world-writable temp directories."
-    echo "-w /tmp -p x -k khione_exec_from_tmp"
-    echo "-w /var/tmp -p x -k khione_exec_from_tmp"
-    echo "-w /dev/shm -p x -k khione_exec_from_tmp"
+    echo "# khione: programs started from where anybody can put one"
+    for folder in /tmp /var/tmp /dev/shm; do
+      echo "-w $folder -p x -k khione_exec_from_tmp"
+    done
+    for folder in "${extra_watch[@]}"; do
+      echo "-w $folder -p wa -k khione_watch_extra"
+    done
   } | sudo tee /etc/audit/rules.d/99-khione.rules >/dev/null
-
+  echo "-e 2" | sudo tee /etc/audit/rules.d/999-khione-finalize.rules >/dev/null
   sudo systemctl enable auditd.service
-  # shortcut: auditd's own unit refuses manual restart by design (its
-  # audit-trail philosophy discourages casual restarts), confirmed live
-  # -- `systemctl restart auditd.service` errors with "may be requested
-  # by dependency only". augenrules --load applies rule changes without
-  # restarting the daemon, but it also errors on "Rule exists" if a rule
-  # it's about to add is already live, so clear the live table first for
-  # a clean, truly idempotent reload regardless of what ran before.
+
+  if in_chroot; then
+    return 0   # the kernel here is the installer's
+  fi
+  if grep -q "^enabled 2" < <(sudo auditctl -s 2>/dev/null); then
+    echo "The audit rules are locked until the next restart, and change then."
+    return 0
+  fi
+  # auditctl stops at a rule that's there already, and takes a moment to forget them.
   sudo auditctl -D &>/dev/null || true
   sleep 1
-  # shortcut: augenrules --load exits 1 ("Rule exists") on a visible but
-  # inconsistent fraction of runs straight after -D -- confirmed live,
-  # looks like the kernel hasn't finished processing the delete by the
-  # time this fires (auditctl/augenrules are separate processes talking
-  # over netlink, nothing here guarantees ordering). The sleep above
-  # narrows the window; tolerating the exit code and checking real state
-  # afterward closes it, since "already loaded" is the correct outcome
-  # either way, not a failure to surface.
-  sudo augenrules --load || true
-  if ! grep -q "khione_exec_from_tmp" < <(sudo auditctl -l); then
-    echo "WARNING: auditd rules did not load -- check with: sudo auditctl -l"
-  fi
-
-  # extra_watch paths go through a separate script + oneshot service,
-  # not the rules.d file above: confirmed live that auditctl's rules-FILE
-  # parser is plain whitespace-tokenized with no quoting support at all
-  # (neither bare nor double-quoted survives it), so a path containing a
-  # space -- e.g. the "Plex Media Server" directories this was first hit
-  # with -- silently
-  # corrupts the whole rule load. Passing the same path as a real argv
-  # argument to auditctl directly (shell-quoted, not file-parsed) works
-  # correctly; this script+service just makes that persist across boots.
-  if ((${#extra_watch[@]})); then
-    sudo install -Dm755 /dev/stdin /usr/local/bin/khione-audit-extra-watch <<'EOF'
-#!/bin/bash
-set -euo pipefail
-EOF
-    local p
-    for p in "${extra_watch[@]}"; do
-      # "|| true": re-running this (e.g. a reconfigure) hits "Rule
-      # exists" on anything already loaded -- harmless, not a real error.
-      printf 'auditctl -w %q -p wa -k khione_watch_extra || true\n' "$p" | sudo tee -a /usr/local/bin/khione-audit-extra-watch >/dev/null
-    done
-    sudo tee /etc/systemd/system/khione-audit-extra-watch.service >/dev/null <<'EOF'
-[Unit]
-Description=Apply khione's space-path auditd watches (can't go through rules.d)
-After=auditd.service
-Requires=auditd.service
-# Must finish arming these BEFORE audit-rules.service loads the "-e 2"
-# immutable finalize rule below -- once that's live, a plain `auditctl
-# -w` call like this one fails with "Operation not permitted" until the
-# next reboot, same as any other live rule change.
-Before=audit-rules.service
-
-[Service]
-Type=oneshot
-RemainAfterExit=true
-ExecStart=/usr/local/bin/khione-audit-extra-watch
-
-[Install]
-WantedBy=multi-user.target
-EOF
-    systemctl_live daemon-reload
-    sudo systemctl enable khione-audit-extra-watch.service
-    sudo /usr/local/bin/khione-audit-extra-watch
-  fi
-
-  # Immutable audit config -- "-e 2" as the LAST rule loaded makes the
-  # running ruleset tamper-proof until the next reboot (confirmed live:
-  # once active, even `auditctl -D` as root fails with "Operation not
-  # permitted"). This is the standard CIS Benchmark recommendation
-  # ("ensure the audit configuration is immutable"); confirmed live that
-  # audit-rules.service genuinely runs augenrules --load automatically
-  # on every boot (pulled in by auditd.service's Wants=, despite showing
-  # "disabled" in `systemctl list-unit-files` -- that only reflects it
-  # having no WantedBy symlink of its own), so this file alone is enough
-  # for it to survive reboots with no extra enablement.
-  # "999-" sorts after "99-khione.rules" alphabetically, so this loads
-  # last, which is what makes it the final word for that boot.
-  echo "-e 2" | sudo tee /etc/audit/rules.d/999-khione-finalize.rules >/dev/null
-  # shortcut: once immutable, re-running this function (e.g. re-running
-  # the installer later to tweak something unrelated) can no longer
-  # reload rules live -- checked first so that case gets a clear message
-  # instead of a confusing failure from the commands above.
-  if grep -q "^enabled 2" < <(sudo auditctl -s 2>/dev/null); then
-    echo "Audit ruleset is already immutable (that takes a reboot to"
-    echo "change) -- rules.d files are current and will apply fresh on"
-    echo "the next boot."
-  else
-    sudo augenrules --load || true
-    if grep -q "^enabled 2" < <(sudo auditctl -s 2>/dev/null); then
-      echo "Audit ruleset is now immutable until the next reboot."
-    else
-      echo "WARNING: expected the audit ruleset to be immutable now --"
-      echo "check with: sudo auditctl -s"
-    fi
+  sudo augenrules --load >/dev/null || true
+  if ! grep -q "^enabled 2" < <(sudo auditctl -s 2>/dev/null); then
+    echo "WARNING: the audit rules didn't load. See: sudo augenrules --load"
   fi
 }
 
 # ---------------------------------------------------------------------
-# Updates: daily official-repo pacman timer, gated by informant so a
-# transaction aborts (rather than silently applying) when there's unread
-# Arch News relevant to it -- Arch's own wiki names this exact combo.
-# (arch-manwarn would narrow that gate to keyword-matched news instead of
-# blocking on every post, which matters more for an unattended timer --
-# dropped for now, its AUR build fails on this system: an openssl-sys/
-# Rust-crate version mismatch upstream, confirmed live, not fixable from
-# here.) AUR packages are never auto-applied here (unreviewed source,
-# shouldn't update unattended) -- see configure_aur_update_check for
-# their notify-only counterpart.
+# Updates from Arch, daily, unless there's Arch news nobody has read: informant
+# stops the update until somebody has. Nothing from the AUR goes in by itself,
+# since nobody has checked it: see configure_aur_updates.
 # ---------------------------------------------------------------------
 configure_auto_updates() {
   echo "Setting up the daily news-gated auto-update timer..."
@@ -479,10 +352,7 @@ Persistent=true
 WantedBy=timers.target
 EOF
 
-  # arch-audit: CVE-specific signal, distinct from "updates exist" --
-  # names which currently-INSTALLED packages have a known vulnerability,
-  # regardless of whether a fix has shipped yet (the main auto-update
-  # timer above only ever sees the "fix shipped" case).
+  # Known holes in what's installed, whether or not there's an update for them yet.
   if command -v arch-audit &>/dev/null; then
     sudo install -Dm755 /dev/stdin /usr/local/bin/khione-arch-audit-check <<'EOF'
 #!/bin/bash
@@ -520,251 +390,30 @@ EOF
 }
 
 # ---------------------------------------------------------------------
-# Action-bridge script for the Security dashboard's "Apply AUR updates"
-# button. Generated (not a static collectors/ file) for the same
-# reason configure_aur_update_check's per-package script is: yay/
-# makepkg refuse to run as root, and this script's own .service unit
-# runs as root by default, so $user has to be baked in at install time.
-#
-# Rebuilt 2026-11-27 after the original version was removed (see git
-# history: "remove the AUR-update auto-apply button and its sudo
-# hole") for granting $user permanent passwordless sudo on raw pacman
-# -- that meant any code execution as $user became instant, unprompted
-# root, exactly the foothold the Plex2Shell incident this hardening
-# pass responds to. This version grants $user NO new privileges at
-# all: the script is already root (its .service has no User=), so it
-# drops to $user only to download and build, then installs the result
-# itself as root. What a build needs that isn't here, it installs itself
-# too, from Arch's own packages only, and takes away again afterwards --
-# not with makepkg --syncdeps, which would need $user to have sudo.
-#
-# Arch's own updates go in first: what a build needs has to match what
-# is installed, and Arch doesn't support updating only some of it.
+# The AUR packages that matter most to keep current, as they face the network.
+# khione-aur-check looks daily whether there are newer ones, and says so.
+# khione-action-update-aur, the Security page's button, puts them in. Both read
+# this: who builds, as makepkg won't run as root, and which ones to watch.
 # ---------------------------------------------------------------------
-configure_aur_update_action() {
+configure_aur_updates() {
   local user="$1"
-  if ! command -v yay &>/dev/null; then
-    echo "yay not installed, skipping the AUR-update action script."
+  shift
+  if (( $# == 0 )); then
+    echo "No AUR packages to watch for this mode, skipping."
     return 0
   fi
-  echo "Setting up the AUR-update action script..."
-  sudo install -Dm755 /dev/stdin /usr/local/bin/khione-action-update-aur <<EOF
-#!/bin/bash
-set -uo pipefail
-source /usr/local/bin/khione-action-common.sh
-
-trigger=/var/lib/hass/triggers/update-aur.trigger
-out=/var/lib/hass/snapshots/khione_actions.json
-consume_trigger "\$trigger" || exit 0
-
-started="\$(date +%s)"
-logfile="\$(mktemp)"
-any_failed=false
-
-brought=()
-
-# A line of pacman's own record of an installed package.
-record() {
-  local name ver
-  read -r name ver < <(pacman -Q "\$1" 2>/dev/null) || return 0
-  sed -n "/^%\$2%\\\$/{n;p;q}" "/var/lib/pacman/local/\$name-\$ver/desc" 2>/dev/null
-}
-
-# The AUR names its git repos after the pkgbase, not the package: split
-# packages share one, e.g. crowdsec-firewall-bouncer-nftables is built from
-# crowdsec-firewall-bouncer.git alongside its -iptables sibling (cloning
-# by package name gets an empty repo). So this builds a pkgbase, and
-# installs only the packages it produced that are already installed here --
-# never a sibling, which may conflict.
-update_base() {
-  local base="\$1" dir="\$2" before f name needs=() missing=() files=() names=()
-  failed() {
-    echo "\$base: \$1"
-    tail -n 10 "\$dir/log"
-    return 1
-  }
-  sudo -u $user git clone -q --depth=1 "https://aur.archlinux.org/\$base.git" "\$dir/src" > "\$dir/log" 2>&1 ||
-    { failed "download FAILED"; return; }
-
-  mapfile -t needs < <(sudo -u $user cat "\$dir/src/.SRCINFO" | build_needs)
-  if ((\${#needs[@]})); then
-    mapfile -t missing < <(pacman -T -- "\${needs[@]}")
-  fi
-  if ((\${#missing[@]})); then
-    before="\$(pacman -Qq)"
-    pacman -S --asdeps --needed --noconfirm -- "\${missing[@]}" > "\$dir/log" 2>&1 ||
-      { failed "what it takes to build it couldn't be added"; return; }
-    mapfile -t -O "\${#brought[@]}" brought < <(pacman -Qq | grep -vxFf <(echo "\$before"))
-  fi
-
-  sudo -u $user bash -c 'cd "\$1" && makepkg --noconfirm' _ "\$dir/src" > "\$dir/log" 2>&1 ||
-    { failed "build FAILED"; return; }
-  for f in "\$dir"/src/*.pkg.tar.zst; do
-    [[ -e "\$f" ]] || continue
-    name="\$(pacman -Qqp "\$f" 2>/dev/null)" || continue
-    if pacman -Qq "\$name" &>/dev/null; then
-      files+=("\$f")
-      names+=("\$name")
-    fi
-  done
-  if ((\${#files[@]} == 0)); then
-    echo "\$base: build produced no package that is installed here"
-    return 1
-  fi
-  pacman -U --noconfirm "\${files[@]}" > "\$dir/log" 2>&1 ||
-    { failed "built OK but install FAILED"; return; }
-  echo "\$base: updated \${names[*]}"
-}
-
-# A package that came from Arch, which has since dropped it, looks like one
-# from the AUR if somebody has put one of the same name there. Swapping it
-# for theirs isn't an update. pacman knows: it checked where Arch's came
-# from, and has nothing to check for one built here.
-bases=()
-dropped=()
-while read -r pkg _; do
-  [[ -n "\$pkg" ]] || continue
-  if [[ "\$(record "\$pkg" VALIDATION)" =~ ^(none)?\$ ]]; then
-    base="\$(record "\$pkg" BASE)"
-    bases+=("\${base:-\$pkg}")
-  else
-    dropped+=("\$pkg")
-  fi
-done < <(sudo -u $user yay -Qua 2>/dev/null)
-
-if ((\${#dropped[@]})); then
-  echo "Left alone: \${dropped[*]}. Arch made these and has stopped, and the AUR's are somebody else's. If you don't use them, they can be removed." >> "\$logfile"
-fi
-if ((\${#bases[@]} == 0)); then
-  echo "The AUR has nothing to update." >> "\$logfile"
-elif ! said="\$(official_updates)"; then
-  any_failed=true
-  { echo "\$said"; echo "Arch's own updates go first, and they didn't go in, so nothing from the AUR was updated."; } >> "\$logfile"
-else
-  mapfile -t bases < <(printf '%s\\n' "\${bases[@]}" | sort -u)
-  for base in "\${bases[@]}"; do
-    workdir="\$(mktemp -d)"
-    chown $user:$user "\$workdir"
-    update_base "\$base" "\$workdir" >> "\$logfile" || any_failed=true
-    rm -rf "\$workdir"
-  done
-fi
-
-# -u leaves what the new versions turned out to use.
-if ((\${#brought[@]})); then
-  pacman -Rnu --noconfirm -- "\${brought[@]}" &>/dev/null
-fi
-
-# So the page counts what's waiting now, not what was this morning.
-for check in /usr/local/bin/khione-aur-check-* /usr/local/bin/khione-patching; do
-  if [[ -x "\$check" ]]; then "\$check"; fi
-done
-
-finished="\$(date +%s)"
-log="\$(cat "\$logfile")"
-rm -f "\$logfile"
-if [[ "\$any_failed" == true ]]; then success=false; else success=true; fi
-
-mkdir -p "\$(dirname "\$out")"
-python3 - "update_aur" "\$started" "\$finished" "\$success" "\$log" <<'PYEOF' > "\$out.tmp"
-import json, sys
-action, started, finished, success, output = sys.argv[1:6]
-print(json.dumps({
-    "action": action,
-    "started_at": int(started),
-    "finished_at": int(finished),
-    "success": success == "true",
-    "output_tail": output[-2000:],
-}))
-PYEOF
-mv "\$out.tmp" "\$out"
+  echo "Noting which AUR packages to watch..."
+  sudo install -d -m755 /etc/khione
+  sudo tee /etc/khione/aur.conf >/dev/null <<EOF
+# Read by khione-aur-check and khione-action-update-aur.
+AUR_USER=$user
+AUR_UPDATE_CHECKS=( $* )
 EOF
-
-  sudo tee /etc/systemd/system/khione-action-update-aur.path >/dev/null <<'EOF'
-[Unit]
-Description=Watch for the AUR-update action trigger from the Security dashboard
-
-[Path]
-PathExists=/var/lib/hass/triggers/update-aur.trigger
-
-[Install]
-WantedBy=multi-user.target
-EOF
-  sudo tee /etc/systemd/system/khione-action-update-aur.service >/dev/null <<'EOF'
-[Unit]
-Description=Run the AUR-update action triggered from the Security dashboard
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/khione-action-update-aur
-EOF
-  systemctl_live daemon-reload
-}
-
-# ---------------------------------------------------------------------
-# Notify-only AUR update check -- generic, reusable per-package. The
-# official-repo auto-update timer above never touches AUR packages
-# (CrowdSec and its bouncer on Server now; when this was written it was
-# plex-media-server, the literal entry point for the incident), so without
-# this, "stay current" silently stops applying to exactly the internet-
-# facing software that matters most.
-# ---------------------------------------------------------------------
-configure_aur_update_check() {
-  local user="$1" package="$2" label="${3:-$2}"
-  if ! command -v yay &>/dev/null; then
-    echo "yay not installed, skipping AUR update check for $package."
-    return 0
-  fi
-  echo "Setting up a notify-only AUR update check for $label..."
-  local script="/usr/local/bin/khione-aur-check-$package"
-  sudo install -Dm755 /dev/stdin "$script" <<EOF
-#!/bin/bash
-set -euo pipefail
-update="\$(sudo -u $user yay -Qua 2>/dev/null | grep "^$package " || true)"
-if [[ -n "\$update" ]]; then
-  echo "$label AUR update available (never auto-applied): \$update" | systemd-cat -t khione-aur-check -p warning
-fi
-# Persisted for the dashboard (journal entries above aren't readable
-# from there) -- written every run so "no update" also overwrites a
-# stale "update available" from the last check.
-out="/var/lib/hass/snapshots/aur-$package.json"
-mkdir -p "\$(dirname "\$out")"
-if [[ -n "\$update" ]]; then
-  detail="\$(echo "\$update" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g')"
-  printf '{"package": "$package", "update_available": true, "detail": "%s"}' "\$detail" > "\$out.tmp"
-else
-  printf '{"package": "$package", "update_available": false, "detail": null}' > "\$out.tmp"
-fi
-mv "\$out.tmp" "\$out"
-EOF
-  local svc="khione-aur-check-$package"
-  sudo tee "/etc/systemd/system/$svc.service" >/dev/null <<EOF
-[Unit]
-Description=Notify-only AUR update check for $label
-
-[Service]
-Type=oneshot
-ExecStart=$script
-EOF
-  sudo tee "/etc/systemd/system/$svc.timer" >/dev/null <<EOF
-[Unit]
-Description=Daily AUR update check for $label
-
-[Timer]
-OnCalendar=daily
-RandomizedDelaySec=20m
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-EOF
-  systemctl_live daemon-reload
-  sudo systemctl enable "$svc.timer"
 }
 
 # ---------------------------------------------------------------------
 # Jellyfin systemd sandboxing, applied as a drop-in so package upgrades
-# never reset it. Same baseline as the sandbox Plex had here, adapted:
+# never reset it.
 # - ReadWritePaths lists all four of Jellyfin's dirs. /etc/jellyfin is its
 #   config dir (JELLYFIN_CONFIG_DIR in /etc/jellyfin/jellyfin.env) and it
 #   writes there -- ProtectSystem=strict without it stops it starting.
@@ -778,8 +427,8 @@ EOF
 #   own old copy. When the font cache is out of date (after a fonts update,
 #   say), FreeType loads the system's one into Jellyfin too, the two get
 #   mixed, and Jellyfin crashes while drawing a library's picture.
-# If Jellyfin fails to start with this, bisect it the way Plex's sandbox
-# was: drop one directive at a time, restart, check, until it runs.
+# If Jellyfin won't start with this, take out one line at a time until it does.
+# ---------------------------------------------------------------------
 harden_jellyfin_service() {
   if ! systemctl list-unit-files jellyfin.service &>/dev/null; then
     echo "jellyfin.service not installed, skipping its sandboxing."
@@ -815,11 +464,10 @@ EOF
 }
 
 # ---------------------------------------------------------------------
-# Docker daemon hardening, scoped to what's safe without hardware testing.
-# Rootless Docker / userns-remap would add real containment for the
-# Home Assistant container, but this host has a real Zigbee USB dongle
-# passed through to it -- per research, that needs a dedicated hardware
-# test window, not a blind change here, so it's deliberately left out.
+# Docker: containers can't gain rights or reach each other unless they share a
+# network, and their logs stay small. Not rootless, nor with users of its own:
+# Home Assistant's Zigbee stick is passed through to its container, and that
+# would need trying with a real one.
 # ---------------------------------------------------------------------
 configure_docker_daemon_hardening() {
   if ! command -v docker &>/dev/null; then
@@ -861,43 +509,15 @@ print(json.dumps(d, indent=2))
 # ---------------------------------------------------------------------
 
 # ---------------------------------------------------------------------
-# Post-boot tasks: a shared landing spot for anything that needs things
-# the chroot install never has, most commonly a live NetworkManager
-# D-Bus connection. Runs every boot via khione-post-boot-tasks.service;
-# each task below is responsible for its own idempotency so repeat runs
-# stay a safe no-op. Add future work that can't run inside the chroot
-# install as another task_* function + a call to it at the bottom of
-# the generated script -- no new unit needed.
+# What can't be done inside the installer, as it needs NetworkManager running.
+# khione-post-boot-tasks.service does it at every start: it's quick if there's
+# nothing to do, and a laptop may start on another network.
 #
-# Today's only task: DNS threat blocking via Quad9 (9.9.9.9) -- a
-# nonprofit, security-focused public resolver that blocks known-
-# malicious domains using IBM X-Force threat intel, updated
-# continuously on their end, nothing to sync or maintain here. This is
-# the layer that would have actually caught the mining pools from this
-# project's Nov 2026 incident (gulf.moneroocean.stream,
-# pool.hashvault.pro) -- they're named domains, not bare IPs. Real
-# limit: malware connecting straight to a raw IP skips DNS entirely and
-# isn't touched by this. Overrides the active connection's DNS via
-# NetworkManager (every edition in this repo enables
-# NetworkManager.service, confirmed by grep across all mode.sh files)
-# rather than editing /etc/resolv.conf directly, which NetworkManager
-# would just overwrite on the next reconnect/reboot. Finds the real
-# uplink connection by device type so it never touches loopback or
-# Docker's bridge.
-#
-# Deferred to this service rather than run from install.sh directly:
-# nmcli needs a LIVE NetworkManager reachable over D-Bus, not just the
-# enabled-but-not-running state every other chroot-safe step in this
-# file relies on. Confirmed live: this was a hard install blocker on
-# EVERY edition -- "Error: Could not create NMClient object: Could not
-# connect: No such file or directory" from the old
-# `conn="$(nmcli ...)"` line, then `set -e` killed the whole installer
-# on that failed command substitution before the old empty-$conn guard
-# ever ran. Re-running on every boot (not just once) is deliberate: it
-# self-heals if anything ever resets these settings, and covers a laptop
-# that starts up on another network. It waits for network-online, since
-# before that there's no active connection to find, and only reconnects
-# when the DNS isn't set yet, so later boots don't drop the network.
+# For now that's having names looked up by Quad9 (9.9.9.9), a non-profit that
+# doesn't answer for addresses known to be malicious. It would have stopped the
+# miners, which looked theirs up. It's set on the network connection, since
+# NetworkManager writes /etc/resolv.conf itself, and only if it isn't set yet,
+# as that drops the network for a moment.
 # ---------------------------------------------------------------------
 configure_post_boot_tasks() {
   echo "Setting up khione's post-boot tasks (DNS threat blocking)..."

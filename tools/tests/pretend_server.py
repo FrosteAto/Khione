@@ -165,6 +165,8 @@ class Server:
             for m, reading in enumerate(readings, 1):
                 (folder / f"temp{m}_input").write_text(f"{reading}\n")
         self.copy(COLLECTORS / "khione-action-common.sh", "usr/local/bin")
+        self.copy(COLLECTORS / "khione-publish", "usr/local/bin").chmod(0o755)
+        (self.root / "bin/khione-publish").symlink_to("../usr/local/bin/khione-publish")
 
     def __enter__(self):
         return self

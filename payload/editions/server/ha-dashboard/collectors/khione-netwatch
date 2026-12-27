@@ -1,37 +1,23 @@
 #!/usr/bin/env python3
-"""Flag outbound connections to ports this server doesn't normally use,
-surfaced on the HA dashboard's Security card.
+"""Connections this server makes to ports it has no usual reason to, for the Security page.
 
-shortcut: TCP only (`ss -t`), heuristic only -- a connection whose LOCAL
-port is one of this box's own listening ports (read live from `ss -tln`)
-is treated as inbound
-(already covered by ufw/fail2ban/CrowdSec) and skipped; everything else
-is "us connecting out," flagged if the remote port isn't one normally
-used for outbound traffic here. Malware that calls out over port 443
-blends in by design and isn't caught by this -- it catches the same
-shape of thing the Nov 2026 incident used (mining pools on arbitrary
-non-standard ports), not a full egress firewall.
+A connection to one of its own listening ports is somebody connecting to it, which the
+firewall, fail2ban and CrowdSec look after. The rest it made itself. That's TCP only, and
+anything calling out over port 443 looks like the web: this finds the likes of a miner on
+some port of its own, and is no firewall.
 """
 import ipaddress
 import json
-import os
 import re
 import subprocess
 
-OUT = "/var/lib/hass/snapshots/netwatch.json"
-
-# Remote ports normal outbound traffic from this box actually uses
-# (web/update traffic -- Jellyfin's metadata lookups are plain HTTPS --
-# and Home Assistant's IPP integration polling the LAN printer).
+# The web, names, the time, and Home Assistant asking a printer how it is (631).
 KNOWN_GOOD_REMOTE_PORTS = {80, 443, 53, 123, 8443, 631}
 
 LOOPBACK_IPS = {"127.0.0.1", "::1", "[::1]", "[::ffff:127.0.0.1]"}
 
 
 def listening_ports():
-    # Read live instead of hand-syncing with mode.sh's firewall rules --
-    # the hand-synced list went stale when Immich (2283) and go2rtc
-    # (18555) were added, so their LAN clients showed up as "outbound".
     try:
         out = subprocess.run(
             ["ss", "-H", "-tln"],
@@ -42,8 +28,7 @@ def listening_ports():
     ports = set()
     for line in out.splitlines():
         parts = line.split()
-        # -l keeps the State column (unlike the single "state" filter
-        # below): state, recv-q, send-q, local, peer.
+        # State, two queues, this end, the other end.
         try:
             ports.add(int(parts[3].rsplit(":", 1)[1]))
         except (IndexError, ValueError):
@@ -62,9 +47,7 @@ def parse_established():
     rows = []
     for line in out.splitlines():
         parts = line.split()
-        # ss -H with a single "state" filter omits the State column
-        # entirely -- confirmed live: recv-q, send-q, local, peer,
-        # process is 5 fields, not the usual 6.
+        # The same without the state, as only one was asked for, and then the program.
         if len(parts) < 4:
             continue
         local, remote = parts[2], parts[3]
@@ -114,11 +97,7 @@ for c in flagged:
     seen.add(key)
     unique_flagged.append(c)
 
-os.makedirs(os.path.dirname(OUT), exist_ok=True)
-tmp = OUT + ".tmp"
-with open(tmp, "w") as f:
-    json.dump({
-        "unusual_outbound": len(unique_flagged),
-        "unusual_detail": unique_flagged[:10],
-    }, f)
-os.replace(tmp, OUT)
+subprocess.run(["khione-publish", "netwatch"], text=True, check=True, input=json.dumps({
+    "unusual_outbound": len(unique_flagged),
+    "unusual_detail": unique_flagged[:10],
+}))

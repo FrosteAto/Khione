@@ -112,6 +112,9 @@ class Collector(unittest.TestCase):
         for name, text in (("docker", DOCKER), ("systemctl", SYSTEMCTL)):
             (self.tmp / "bin" / name).write_text(text)
             (self.tmp / "bin" / name).chmod(0o755)
+        publish = self.tmp / "bin/khione-publish"
+        publish.write_text((SCRIPT.parent / "khione-publish").read_text().replace("/var/lib/hass", str(self.tmp)))
+        publish.chmod(0o755)
         self.etc = self.tmp / "arr"
         self.etc.mkdir()
         (self.etc / "docker-compose.yml").write_text("name: arr\n")
@@ -126,7 +129,6 @@ class Collector(unittest.TestCase):
         snapshot = self.tmp / "snapshots" / "downloads.json"
         with mock.patch.dict(os.environ, {**self.env, **env}), \
                 mock.patch.object(dl, "ARR_DIR", str(self.etc)), \
-                mock.patch.object(dl, "SNAPSHOT", str(snapshot)), \
                 mock.patch.object(dl, "GLUETUN", self.url), \
                 mock.patch.object(dl, "HOME_IP_URL", self.url + "/trace"), \
                 redirect_stdout(StringIO()):

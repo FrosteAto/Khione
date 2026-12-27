@@ -94,6 +94,9 @@ class Update(unittest.TestCase):
         for name, text in (("docker", DOCKER), ("systemctl", SYSTEMCTL)):
             (tmp / "bin" / name).write_text(text)
             (tmp / "bin" / name).chmod(0o755)
+        publish = tmp / "bin/khione-publish"
+        publish.write_text((SCRIPT.parent / "khione-publish").read_text().replace("/var/lib/hass", str(tmp)))
+        publish.chmod(0o755)
         for stack in installed:
             (tmp / "etc" / stack).mkdir(parents=True)
             (tmp / "etc" / stack / "docker-compose.yml").write_text("services: {}\n")
@@ -103,7 +106,7 @@ class Update(unittest.TestCase):
                "LOG": str(tmp / "log"), "ENABLED": " ".join(enabled), "RESTART_FAILS": restart_fails}
         snapshot = tmp / "snapshots" / "container_updates.json"
         with mock.patch.dict(os.environ, env), mock.patch.object(cu, "ETC", str(tmp / "etc")), \
-                mock.patch.object(cu, "SNAPSHOT", str(snapshot)), mock.patch.object(cu, "PULL_PAUSE", 0), \
+                mock.patch.object(cu, "PULL_PAUSE", 0), \
                 redirect_stdout(StringIO()) as out:
             rc = cu.main()
         self.output = out.getvalue()

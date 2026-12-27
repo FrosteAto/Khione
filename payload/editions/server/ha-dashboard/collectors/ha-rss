@@ -4,11 +4,10 @@
 [{"title", "link", "pubDate"}, ...]} as the sensor's "articles"
 json_attribute. home.js reads these sensors directly, not RSS URLs."""
 import json
-import os
+import subprocess
 import urllib.request
 import xml.etree.ElementTree as ET
 
-OUT_DIR = "/var/lib/hass/snapshots"
 MAX_ITEMS = 10
 
 FEEDS = {
@@ -43,16 +42,10 @@ try:
 except OSError:
     pass
 
-os.makedirs(OUT_DIR, exist_ok=True)
 for name, url in FEEDS.items():
-    out = os.path.join(OUT_DIR, f"{name}.json")
     try:
         articles = fetch_articles(url)
     except Exception:
-        # Best-effort per feed: on failure, leave any existing cached file
-        # in place rather than overwriting good data with nothing.
+        # Yesterday's news is better than none.
         continue
-    tmp = out + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump({"articles": articles}, f)
-    os.replace(tmp, out)
+    subprocess.run(["khione-publish", name], input=json.dumps({"articles": articles}), text=True, check=True)

@@ -1,28 +1,11 @@
 #!/bin/bash
-# Deliberately not `set -e`: every branch below must still reach the
-# result-file write at the bottom, whether the update succeeded or not.
+# The Security page's "Apply official updates" button.
+# Deliberately not `set -e`: whatever happens, the page is told.
 set -uo pipefail
-
 source /usr/local/bin/khione-action-common.sh
 
-trigger=/var/lib/hass/triggers/update-official.trigger
-out=/var/lib/hass/snapshots/khione_actions.json
-consume_trigger "$trigger" || exit 0
+consume_trigger /var/lib/hass/triggers/update-official.trigger || exit 0
 
 started="$(date +%s)"
 if output="$(official_updates)"; then success=true; else success=false; fi
-finished="$(date +%s)"
-
-mkdir -p "$(dirname "$out")"
-python3 - "update_official" "$started" "$finished" "$success" "$output" <<'PYEOF' > "$out.tmp"
-import json, sys
-action, started, finished, success, output = sys.argv[1:6]
-print(json.dumps({
-    "action": action,
-    "started_at": int(started),
-    "finished_at": int(finished),
-    "success": success == "true",
-    "output_tail": output[-2000:],
-}))
-PYEOF
-mv "$out.tmp" "$out"
+action_result update_official "$started" "$success" "$output"

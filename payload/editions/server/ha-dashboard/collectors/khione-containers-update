@@ -10,7 +10,7 @@ unless that service is enabled (the download apps stay off until Set Up Download
 For each: note the image every container runs, `docker compose pull`, restart the service
 if any of those images changed, then remove the images that were replaced.
 
-The result goes to the dashboard (Patching card) as SNAPSHOT. To hold Immich on one version,
+The result goes to the dashboard (Patching card). To hold Immich on one version,
 set IMMICH_VERSION=vX.Y.Z in /etc/immich/.env.
 """
 import json
@@ -21,7 +21,6 @@ import time
 
 STACKS = ["arr", "immich"]
 ETC = "/etc"
-SNAPSHOT = "/var/lib/hass/snapshots/container_updates.json"
 PULL_TIMEOUT = 1800
 PULL_TRIES = 3
 PULL_PAUSE = 60
@@ -102,12 +101,7 @@ def main():
         print(f"{e['name']}: {e['result']}{': ' + detail if detail else ''}")
     snapshot = {"ran_at": int(time.time()),
                 "result": overall(entries), "stacks": entries}
-    os.makedirs(os.path.dirname(SNAPSHOT), exist_ok=True)
-    tmp = SNAPSHOT + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(snapshot, f, indent=2)
-    os.chmod(tmp, 0o644)
-    os.replace(tmp, SNAPSHOT)
+    subprocess.run(["khione-publish", "container_updates"], input=json.dumps(snapshot), text=True, check=True)
     return 1 if snapshot["result"] == "failed" else 0
 
 

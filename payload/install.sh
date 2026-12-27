@@ -269,12 +269,7 @@ if [[ "$SETUP_SECURITY_HARDENING" == "true" ]]; then
   configure_auto_updates
   configure_post_boot_tasks
 fi
-for pkg in "${AUR_UPDATE_CHECKS[@]}"; do
-  configure_aur_update_check "$ARCH_USER" "$pkg"
-done
-if [[ "${#AUR_UPDATE_CHECKS[@]}" -gt 0 ]]; then
-  configure_aur_update_action "$ARCH_USER"
-fi
+configure_aur_updates "$ARCH_USER" "${AUR_UPDATE_CHECKS[@]}"
 
 section "Configuring greetd and PAM"
 configure_greetd "$GREETD_SESSION_CMD"

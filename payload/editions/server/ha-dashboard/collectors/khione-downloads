@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Check the download apps and their VPN for the dashboard's Services card.
 
-Run every 5 minutes by khione-downloads.timer. Writes SNAPSHOT:
+Run every 5 minutes by khione-downloads.timer. It gives the page:
 
     {"checked_at": epoch seconds,
      "state": "off" | "ok" | "down" | "vpn",
@@ -24,7 +24,6 @@ import urllib.error
 import urllib.request
 
 ARR_DIR = "/etc/arr"
-SNAPSHOT = "/var/lib/hass/snapshots/downloads.json"
 GLUETUN = "http://127.0.0.1:8000"
 HOME_IP_URL = "https://1.1.1.1/cdn-cgi/trace"
 SERVICES = ["gluetun", "qbittorrent", "prowlarr", "flaresolverr", "sonarr", "radarr", "lidarr",
@@ -121,12 +120,7 @@ def check():
 
 def main():
     snapshot = check()
-    os.makedirs(os.path.dirname(SNAPSHOT), exist_ok=True)
-    tmp = SNAPSHOT + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(snapshot, f, indent=2)
-    os.chmod(tmp, 0o644)
-    os.replace(tmp, SNAPSHOT)
+    subprocess.run(["khione-publish", "downloads"], input=json.dumps(snapshot), text=True, check=True)
     print(snapshot["state"] + (": " + ", ".join(snapshot["down"]) if snapshot["down"] else ""))
     return 0
 

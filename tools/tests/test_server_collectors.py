@@ -1,13 +1,12 @@
 """Tests for what feeds the Server's dashboard: the programs in
-payload/editions/server/ha-dashboard/collectors, the update check and update button
-payload/common/lib/security.sh writes, and configuration-snippet.yaml, which reads it all.
+payload/editions/server/ha-dashboard/collectors, and configuration-snippet.yaml, which
+reads what they make.
 
     python3 -I tools/tests/test_server_collectors.py -v
 
 They run as they are, on a machine whose fail2ban, AIDE and so on say what
 pretend_server.py has them say.
 """
-import functools
 import http.server
 import json
 import os
@@ -24,21 +23,17 @@ from pretend_server import (BUSY, COLLECTORS, LATELY, QUIET, REPO, SOON, Server,
                             sensors, settings, systemd_time)
 
 SECURITY = REPO / "payload/common/lib/security.sh"
+BACKUP = REPO / "payload/editions/server/backup/khione-backup-run"
 sys.dont_write_bytecode = True
 
 
-@functools.cache
-def written_by_the_installer(call):
-    """What a function in security.sh installs: {name: text}."""
-    out = subprocess.run(["bash", "-euo", "pipefail", "-c", f'''
-        put() {{ printf '%s\\0' "$(basename "$1")"; cat; printf '\\0'; }}
-        sudo() {{ case "$1" in install) put "${{@: -1}}" ;; tee) put "$2" >&3 ;; esac; }}
-        yay() {{ :; }}; systemctl_live() {{ :; }}
-        source "$1"
-        exec 3>&1
-        {call} 3>&1 | cat''', "bash", str(SECURITY)], capture_output=True, text=True, check=True).stdout
-    parts = out.split("\0")
-    return {name.splitlines()[-1]: text for name, text in zip(parts[::2], parts[1::2]) if name.strip()}
+def watch(server, *packages):
+    """The installer notes which AUR packages to watch, and who builds them."""
+    subprocess.run(["bash", "-euo", "pipefail", "-c", """
+        sudo() { case "$1" in tee) cat > "$conf" ;; esac; }
+        conf="$1"; source "$2"
+        configure_aur_updates sam "${@:3}" """, "bash", str(server.root / "etc/khione/aur.conf"), str(SECURITY), *packages],
+        capture_output=True, text=True, check=True)
 
 
 class Case(unittest.TestCase):
@@ -192,8 +187,7 @@ class Collectors(Case):
         server = self.server(BUSY)
         news = [{"title": f"News {n}", "link": f"https://archlinux.org/{n}/", "pubDate": "x"} for n in range(5)]
         server.snapshot("rss_archlinux", {"articles": news})
-        server.snapshot("aur-crowdsec", {"package": "crowdsec", "update_available": True, "detail": "x"})
-        server.snapshot("aur-other", {"package": "other", "update_available": False, "detail": None})
+        server.snapshot("aur", {"updates": ["crowdsec"]})
         server.run("khione-patching")
         self.assertEqual(server.snapshot("patching"), {
             "last_sync": LATELY, "next_run": SOON, "news_unread": 2, "aur_updates": 1, "aur_update_packages": ["crowdsec"],
@@ -202,6 +196,48 @@ class Collectors(Case):
     def test_patching_on_a_new_server(self):
         self.assertEqual(self.data("patching", QUIET), {
             "last_sync": None, "next_run": SOON, "news_unread": 0, "news_unread_items": [], "aur_updates": 0, "aur_update_packages": []})
+
+
+class Publishing(Case):
+    """What everything here hands its numbers to."""
+
+    def published(self, name, text):
+        server = getattr(self, "at", None) or self.server({})
+        self.at = server
+        return subprocess.run([server.root / "usr/local/bin/khione-publish", name], input=text, capture_output=True, text=True)
+
+    def test_it_replaces_what_was_there(self):
+        for text in ('{"a": 1}', '{"a": 2}'):
+            self.assertEqual(self.published("disks", text).returncode, 0)
+        self.assertEqual(self.at.snapshot("disks"), {"a": 2})
+        files = list((self.at.root / "var/lib/hass/snapshots").iterdir())
+        self.assertEqual([(path.name, path.stat().st_mode & 0o777) for path in files], [("disks.json", 0o644)])
+
+    def test_what_isnt_json_is_turned_away(self):
+        self.published("disks", '{"a": 1}')
+        for text in ("", "Traceback", '{"a": '):
+            out = self.published("disks", text)
+            self.assertEqual(out.returncode, 1)
+            self.assertIn("nothing new for disks", out.stderr)
+        self.assertEqual(self.at.snapshot("disks"), {"a": 1})
+        self.assertEqual(self.published("../../../etc/passwd", "{}").returncode, 1)
+
+    def test_a_link_isnt_followed(self):
+        """Home Assistant's container can write in that folder, and this is root."""
+        self.published("disks", "{}")
+        folder = self.at.root / "var/lib/hass/snapshots"
+        elsewhere = self.at.root / "etc/passwd"
+        elsewhere.write_text("root")
+        for name in ("disks.json", "disks.json.tmp"):
+            (folder / name).unlink(missing_ok=True)
+            (folder / name).symlink_to(elsewhere)
+        self.assertEqual(self.published("disks", '{"a": 1}').returncode, 0)
+        self.assertEqual((elsewhere.read_text(), self.at.snapshot("disks")), ("root", {"a": 1}))
+        self.assertFalse((folder / "disks.json").is_symlink())
+
+    def test_nothing_goes_round_it(self):
+        for path in (*COLLECTORS.iterdir(), BACKUP):
+            self.assertNotRegex(path.read_text(), r"""(out|OUT|SNAPSHOT|\.json)["} +]*\.tmp""", path.name)
 
 
 class Noise(Case):
@@ -265,7 +301,7 @@ class Noise(Case):
         server = self.server(BUSY)
         self.refused(server, 0)
         self.refused(server, 100)
-        state = server.root / "var/lib/hass/snapshots/.netnoise_refused"
+        state = server.root / "var/lib/khione-netnoise/refused.json"
         kept = json.loads(state.read_text())
         (hour, count), = kept["hours"].items()
         kept["hours"] = {str(int(hour) - 23): 5, str(int(hour) - 30): 7, hour: count}
@@ -276,7 +312,7 @@ class Noise(Case):
     def test_a_broken_count_starts_again(self):
         server = self.server(BUSY)
         self.refused(server, 50)
-        (server.root / "var/lib/hass/snapshots/.netnoise_refused").write_text('{"hours": {"1')
+        (server.root / "var/lib/khione-netnoise/refused.json").write_text('{"hours": {"1')
         self.assertEqual(self.refused(server, 60), (0, 0))
         self.assertEqual(self.refused(server, 61), (1, 1))
 
@@ -337,6 +373,50 @@ class News(Case):
         server.run("ha-rss", instead=self.instead)
         for name in ("rss_bbc", "rss_archlinux"):
             self.assertEqual(server.snapshot(name), {"articles": ["old"]})
+
+
+class Backup(Case):
+    SAYS = {"systemd-cat *": "", "install *": "", "pacman -Qqe": "vim\n", "pacman -Qqm": "yay\n", "testparm *": "[global]\n",
+            "restic *": '{"message_type": "status"}\n{"snapshot_id": "abc", "files_new": 2, "files_changed": 1, "data_added": 3400000}\n'}
+
+    def back_up(self, set_up=True, token=None, curl_ends=0, **says):
+        server = self.server({**self.SAYS, **says})
+        conf = server.root / "etc/khione-backup"
+        conf.mkdir()
+        if set_up:
+            (conf / "repo.env").write_text("RESTIC_REPOSITORY=sftp:somewhere\n")
+            (conf / "restic-password").write_text("x\n")
+        if token:
+            (conf / "ha-token").write_text(token + "\n")
+        (server.root / "bin/curl").write_text(f"""#!/bin/bash
+            echo "curl $*" >> {server.root}/calls
+            while (($#)); do [[ "$1" == @* ]] && cat "${{1#@}}" >> {server.root}/header; shift; done
+            exit {curl_ends}""")
+        (server.root / "bin/curl").chmod(0o755)
+        self.ended = server.run(BACKUP, check=False).returncode
+        return server
+
+    def test_it_says_how_it_went(self):
+        got = self.back_up().snapshot("backup")
+        self.assertEqual((self.ended, got["success"], got["snapshot_id"], got["data_added_mb"]), (0, True, "abc", 3.4))
+        got = self.back_up(**{"restic *": ["", 1]}).snapshot("backup")
+        self.assertEqual((self.ended, got["configured"], got["success"]), (1, True, False))
+
+    def test_before_its_set_up(self):
+        got = self.back_up(set_up=False).snapshot("backup")
+        self.assertEqual((self.ended, got["configured"], got["success"]), (1, False, False))
+
+    def test_home_assistants_key_isnt_for_everybody_to_see(self):
+        """Anybody signed in can read what a program was started with."""
+        server = self.back_up(token="s3cret")
+        self.assertEqual((server.root / "header").read_text(), "Authorization: Bearer s3cret\n")
+        self.assertNotIn("s3cret", "\n".join(server.calls()))
+        self.assertEqual(self.ended, 0)
+
+    def test_the_rest_is_backed_up_when_home_assistant_says_no(self):
+        server = self.back_up(token="old", curl_ends=22)
+        self.assertEqual(self.ended, 0)
+        self.assertTrue(any(call.startswith("curl -sSf ") for call in server.calls()), "without -f, a no counts as a yes")
 
 
 class Buttons(Case):
@@ -404,19 +484,19 @@ class Buttons(Case):
             server.run("khione-action-shutdown")
             self.assertEqual(server.calls(), [])
 
-    def test_the_aur_buttons_units_are_the_same_in_both_places(self):
-        made = written_by_the_installer("configure_aur_update_action sam")
-        for unit in ("khione-action-update-aur.path", "khione-action-update-aur.service"):
-            self.assertEqual(made[unit], (COLLECTORS / unit).read_text(), unit)
-
     def test_the_aur_check(self):
-        script = written_by_the_installer("configure_aur_update_check sam crowdsec CrowdSec")["khione-aur-check-crowdsec"]
-        for says, expected in (("crowdsec 1.7.3-1 -> 1.7.4-1\ncrowdsec-other 1 -> 2\n", True), ("crowdsec-other 1 -> 2\n", False)):
-            server = self.server({"sudo -u sam yay -Qua": says, "systemd-cat *": ""})
-            server.run(script)
-            data = server.snapshot("aur-crowdsec")
-            self.assertEqual((data["package"], data["update_available"]), ("crowdsec", expected))
-            self.assertEqual(data["detail"], says.splitlines()[0] if expected else None)
+        for says, updates, warned in (
+                ("crowdsec 1.7.3-1 -> 1.7.4-1\ncrowdsec-other 1 -> 2\n", ["crowdsec"], "<4>The AUR has a newer crowdsec: 1.7.3-1 -> 1.7.4-1\n"),
+                ("crowdsec-other 1 -> 2\n", [], ""), (["", 1], [], "")):
+            server = self.server({"sudo -u sam yay -Qua": says, "yay": ""})
+            watch(server, "crowdsec", "crowdsec-firewall-bouncer-nftables")
+            self.assertEqual(server.run("khione-aur-check").stdout, warned)
+            self.assertEqual(server.snapshot("aur"), {"updates": updates})
+
+    def test_an_edition_that_watches_nothing(self):
+        server = self.server({})
+        watch(server)
+        self.assertFalse((server.root / "etc/khione/aur.conf").exists())
 
 
 # A computer with packages on it, Arch's shop and the AUR, for the button that updates from the AUR.
@@ -493,7 +573,8 @@ class UpdateFromTheAur(Case):
                "\toptdepends = pretty: colours\n\npkgname = bouncer-nftables\n\tdepends = nftables\n\npkgname = bouncer-iptables\n\tdepends = iptables\n")
 
     def pressed(self, age=0, **world):
-        server = self.server({"chown sam:sam *": ""})
+        server = self.server({"chown sam: *": ""})
+        watch(server, "bouncer-nftables")
         (server.root / "world").write_text(AUR_WORLD)
         (server.root / "world").chmod(0o755)
         for program in ("sudo", "systemctl", "yay", "git", "makepkg", "pacman"):
@@ -509,11 +590,11 @@ class UpdateFromTheAur(Case):
             record = server.root / f"var/lib/pacman/local/{package}-1-1/desc"
             record.parent.mkdir(parents=True)
             record.write_text(f"%NAME%\n{package}\n\n%BASE%\n{base}\n\n%VALIDATION%\n{checked}\n\n")
-        for program in ("khione-aur-check-bouncer-nftables", "khione-patching"):
-            (server.root / "usr/local/bin" / program).write_text(f"#!/bin/bash\necho {program} >> {server.root}/calls\n")
-            (server.root / "usr/local/bin" / program).chmod(0o755)
+        for program in ("khione-aur-check", "khione-patching"):
+            (server.root / "bin" / program).write_text(f"#!/bin/bash\necho {program} >> {server.root}/calls\n")
+            (server.root / "bin" / program).chmod(0o755)
         trigger = server.press("update-aur", age)
-        out = server.run(written_by_the_installer("configure_aur_update_action sam")["khione-action-update-aur"], check=False)
+        out = server.run("khione-action-update-aur", check=False)
         self.assertEqual((out.returncode, out.stderr, trigger.exists()), (0, "", False))
         self.assertEqual(sorted(path.name for path in server.root.glob("tmp.*")), [], "it left something behind")
         return server
@@ -534,7 +615,7 @@ class UpdateFromTheAur(Case):
         calls = server.calls()
         self.assertLess(calls.index("systemctl start --wait khione-auto-update.service"),
                         next(n for n, call in enumerate(calls) if call.startswith("git clone")), "Arch's own go first")
-        self.assertEqual(calls[-2:], ["khione-aur-check-bouncer-nftables", "khione-patching"], "the page would still say there's an update")
+        self.assertEqual(calls[-2:], ["khione-aur-check", "khione-patching"], "the page would still say there's an update")
 
     def test_what_it_takes_to_build_comes_and_goes(self):
         server = self.pressed()
@@ -601,11 +682,11 @@ class HomeAssistant(Case):
         # The rest are written by programs with tests of their own, so: do they mention it?
         for name, script in {"downloads": "ha-dashboard/collectors/khione-downloads", "backup": "backup/khione-backup-run",
                              "container_updates": "ha-dashboard/collectors/khione-containers-update",
-                             "khione_actions": "ha-dashboard/collectors/khione-action-aide-accept"}.items():
+                             "khione_actions": "ha-dashboard/collectors/khione-action-common.sh"}.items():
             text = (REPO / "payload/editions/server" / script).read_text()
             sensor = rows["sensor." + ("" if name.startswith("khione_") else "khione_") + name]
             self.assertIn(f"/config/snapshots/{name}.json", sensor["command"])
-            self.assertIn(f"/{name}.json", text)
+            self.assertRegex(text, rf"""khione-publish(", ")? ?{name}\b""")
             for key in sensor["json_attributes"]:
                 self.assertIn(f'"{key}"', text, f"{script} doesn't write {key}")
 
@@ -631,8 +712,7 @@ class HomeAssistant(Case):
         for service, command in settings()["shell_command"].items():
             trigger = command.removeprefix("touch /config/triggers/")
             self.assertIn(trigger, waiting, service)
-            self.assertIn(f"/{trigger}", (written_by_the_installer("configure_aur_update_action sam")["khione-action-update-aur"]
-                                          if "aur" in trigger else (COLLECTORS / waiting[trigger].removesuffix(".path")).read_text()))
+            self.assertIn(f"/{trigger}", (COLLECTORS / waiting[trigger].removesuffix(".path")).read_text())
 
     def test_what_to_wear(self):
         for condition, temperature, wind, words, icon in (

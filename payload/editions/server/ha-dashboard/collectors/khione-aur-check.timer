@@ -1,0 +1,10 @@
+[Unit]
+Description=Look for newer AUR packages daily
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=20m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -6,15 +6,11 @@ set -uo pipefail
 
 CONF_DIR=/etc/khione-backup
 PKGLIST_DIR=/var/lib/khione-backup
-OUT=/var/lib/hass/snapshots/backup.json
 started="$(date +%s)"
-
-mkdir -p "$(dirname "$OUT")"
 
 if [[ ! -f "$CONF_DIR/repo.env" || ! -f "$CONF_DIR/restic-password" ]]; then
   echo "khione-backup-run: not configured -- run 'Set Up Off-Site Backup' first." | systemd-cat -t khione-backup -p warning
-  printf '{"configured": false, "success": false, "last_run_started": %s}' "$started" >"$OUT.tmp"
-  mv "$OUT.tmp" "$OUT"
+  printf '{"configured": false, "success": false, "last_run_started": %s}' "$started" | khione-publish backup
   exit 1
 fi
 # The service asks this first, so a server with no backup set up skips it instead of failing.
@@ -34,7 +30,8 @@ SSH_ARGS="-i $CONF_DIR/id_ed25519 -o UserKnownHostsFile=$CONF_DIR/known_hosts -o
 # source list below just includes that directory. The live Postgres data
 # directory itself is deliberately never a source (see SOURCES below).
 if [[ -f "$CONF_DIR/ha-token" ]]; then
-  curl -s -m 300 -H "Authorization: Bearer $(cat "$CONF_DIR/ha-token")" \
+  # The token is handed over in a file: anybody signed in can read a program's arguments.
+  curl -sSf -m 300 -H @<(printf 'Authorization: Bearer %s\n' "$(cat "$CONF_DIR/ha-token")") \
     -H "Content-Type: application/json" -X POST -d '{}' \
     http://localhost:8123/api/services/backup/create \
     >/dev/null \
@@ -82,11 +79,8 @@ for db in /var/lib/jellyfin/data/*.db; do
 done
 
 # --- Dynamic Samba share path discovery ---
-# From testparm, not `net conf listshares`: that only knows shares added
-# through the registry (Cockpit), and misses any written into smb.conf.
-# shortcut: assumes every share's `path` is a plain directory smbd can
-# read as root (true for every share this project creates); a share
-# backed by a non-filesystem vfs module isn't handled.
+# From testparm: `net conf listshares` only knows the ones made in Cockpit, and
+# misses any written into smb.conf.
 samba_paths=()
 while IFS= read -r share; do
   [[ -n "$share" ]] || continue
@@ -139,7 +133,7 @@ except Exception:
 finished="$(date +%s)"
 tail_err="$(tail -c 2000 "$CONF_DIR/.last-error" 2>/dev/null || true)"
 
-python3 - "$started" "$finished" "$success" "$summary" "$total_snapshots" "$tail_err" <<'PYEOF' >"$OUT.tmp"
+python3 - "$started" "$finished" "$success" "$summary" "$total_snapshots" "$tail_err" <<'PYEOF' | khione-publish backup
 import json, sys
 
 started, finished, success, summary_json, total, tail = sys.argv[1:7]
@@ -165,6 +159,5 @@ print(json.dumps({
     "output_tail": tail[-2000:],
 }))
 PYEOF
-mv "$OUT.tmp" "$OUT"
 
 [[ "$success" == "true" ]] && exit 0 || exit 1

@@ -316,17 +316,8 @@ configure_firewall() {
   done
 
   if ((${#lan_rules[@]})); then
-    # Scoped to the directly-connected subnet rather than left open to
-    # whatever reaches the port -- Plex was reachable from the whole
-    # internet when this project's Nov 2026 incident happened; Cockpit,
-    # Home Assistant, and Samba have no business being reachable beyond
-    # the LAN either, and none of them need to be.
-    # shortcut: confirmed live that picking the first scope-link route
-    # unconditionally grabs Docker's own bridge subnet (172.17.0.0/16 on
-    # docker0) instead of the real LAN whenever Docker's already running
-    # -- docker0's route sorted first. Anchoring on the default route's
-    # OWN interface instead reliably finds the real LAN, since a bridge
-    # like docker0 never carries the default route.
+    # Only for the network it's on. That's the one its way out goes through: just
+    # taking the first would find Docker's, which is listed before it.
     local iface subnet="" src
     local -a sources
     iface="$(ip -4 route show default 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="dev") print $(i+1)}' | head -1)" || true
@@ -429,16 +420,8 @@ configure_home_assistant() {
     return 1
   fi
   echo "Installing Home Assistant container unit..."
-  # All HA state (account, devices, automations, history DB) lives here;
-  # the container itself is disposable. 700, not 755: the HA container
-  # runs as root internally (confirmed live, no -u on docker run), so
-  # root-only access doesn't affect it at all, but 755 let ANY local
-  # account read secrets.yaml, configuration.yaml, and the full state DB
-  # -- confirmed live, back when the server ran Plex, that its `plex`
-  # user (then the one account exposed to the internet) could read all
-  # of it. A directory's
-  # own mode gates traversal into everything beneath it, so this one line
-  # covers every subdirectory created below regardless of their own mode.
+  # Everything Home Assistant keeps is in here, passwords and all. Its container
+  # runs as root, so nobody else needs to be able to look.
   sudo install -d -m700 /var/lib/hass
   sudo install -Dm644 "$unit_source" /etc/systemd/system/home-assistant.service
   # Stable /dev/zigbee symlink for the ZHA dongle passthrough (see the
@@ -510,13 +493,9 @@ configure_home_assistant_dashboard() {
 
   sudo install -Dm644 "$dashboard_dir/khione-theme.yaml" /var/lib/hass/themes/khione.yaml
 
-  # Each version of the panels gets its own folder, named after a hash of
-  # the panel files, and configuration.yaml points at that folder. HA serves
-  # /local/ with a 31-day Cache-Control, and its service worker re-serves
-  # its own cached copy on top, so reusing one URL kept browsers on the old
-  # panels for weeks after an update (confirmed live: the dashboard still
-  # showed Plex after a hard refresh). A new URL per version gets past both
-  # caches, and the panels' relative imports (./_tokens.js) stay inside it.
+  # Each version of the panels gets its own folder, named after what's in it.
+  # Browsers keep them for a month, and Home Assistant's own cache does too, so
+  # at one address an update wouldn't be seen for weeks.
   local panels_root=/var/lib/hass/www/panels
   local panels_version panel_file panel_name
   panels_version="$(cd "$dashboard_dir/panels" && sha256sum -- *.js | sha256sum | cut -c1-12)"
@@ -725,38 +704,19 @@ configure_cockpit_theme() {
 }
 
 # ---------------------------------------------------------------------
-# Immich (self-hosted photo/video backup), via docker compose -- the
-# official images run multiple interdependent containers (server, ML,
-# valkey, postgres), unlike Home Assistant's single `docker run`, so
-# this manages it with `docker compose` instead of hand-rolling that.
+# Immich (photos), as the containers Immich itself puts together.
 #
-# /var/lib/immich is 700 root:root, not 755: confirmed live (same
-# finding as /var/lib/hass this project hit before) that every Immich
-# container image runs as root internally with no -u override, so
-# root-only access doesn't affect them at all, while 755 would let
-# any other local account (e.g. a service account for an
-# internet-facing app) read the photo library and Postgres data.
+# /var/lib/immich is for root only: its containers run as root, and nobody else
+# here should be able to look through the photos or the database.
 #
-# DB_PASSWORD is generated once into .env and never touched again --
-# Postgres bakes it into its data dir on first init, so regenerating it
-# on a later re-run of this installer would lock the existing database
-# out of its own data. IMMICH_VERSION is deliberately left unset so the
-# compose file's own `${IMMICH_VERSION:-release}` fallback applies,
-# tracking the latest stable image rather than pinning a version, as
-# home-assistant.service's `:stable` tag does. Unlike HA, Immich updates
-# itself: khione-containers-update pulls new images nightly and restarts
-# immich.service when one changed.
+# DB_PASSWORD is made once and never again. Postgres takes it when it first
+# starts, so a new one would lock Immich out of its own data. IMMICH_VERSION
+# isn't set, so it's always the newest release: khione-containers-update gets it
+# nightly. Set it in /etc/immich/.env to stay on one.
 #
-# Needs a working Docker bridge network (immich-server <-> redis <->
-# postgres all talk over it) -- unlike every other container in this
-# project, which uses --network=host specifically to avoid needing one.
-# Confirmed live: a kernel upgrade whose module directory had already
-# been pruned by this project's own daily update timer, with no reboot
-# yet, broke bridge networking entirely (the `veth` module for the
-# *running* kernel no longer existed on disk) until the next reboot.
-# If Immich ever fails to start with a "failed to create endpoint ...
-# operation not supported" error, suspect a pending-reboot kernel
-# mismatch first: `uname -r` vs `ls /lib/modules/`.
+# If it won't start, with "failed to create endpoint ... operation not
+# supported", a kernel update is waiting for a restart. Its containers need a
+# network between them, and the running kernel's modules for that are gone.
 # ---------------------------------------------------------------------
 configure_immich() {
   local compose_dir="$1"

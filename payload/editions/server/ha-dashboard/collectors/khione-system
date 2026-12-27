@@ -1,8 +1,6 @@
 #!/bin/bash
+# Updates, known holes, uptime and load, for the dashboard.
 set -euo pipefail
-
-out=/var/lib/hass/snapshots/system.json
-mkdir -p "$(dirname "$out")"
 
 # checkupdates (pacman-contrib) exits 2 when there are no updates.
 updates_list="$(checkupdates 2>/dev/null || true)"
@@ -12,15 +10,8 @@ else
   updates=0
 fi
 
-# arch-audit cross-references installed packages against the Arch Security
-# Tracker. --upgradable narrows this to vulnerabilities that already have a
-# fix available -- a vulnerability with no fix yet has no "update now"
-# action, so it's deliberately left out of this count (that's a different
-# kind of warning this dashboard doesn't attempt to show). Critical/High
-# severity, or any code-execution class regardless of severity score, is
-# what the dashboard treats as "big red warning, update now" instead of
-# the routine yellow "updates pending" -- arch-audit may not be installed
-# on every system this collector runs on, hence the command -v guard.
+# Known holes in what's installed that an update would close. The bad ones, and
+# any that let somebody run something here, are the page's big red warning.
 audit_json="[]"
 if command -v arch-audit &>/dev/null; then
   audit_json="$(arch-audit --upgradable --json 2>/dev/null || echo '[]')"
@@ -37,7 +28,7 @@ swap_total_kb=$(awk '/^SwapTotal:/{print $2}' /proc/meminfo)
 swap_free_kb=$(awk '/^SwapFree:/{print $2}' /proc/meminfo)
 swap_used_kb=$((swap_total_kb - swap_free_kb))
 
-python3 - "$updates" "$audit_json" "${days}d ${hours}h ${mins}m" "$(uname -r)" "$load1" "$load5" "$load15" "$swap_used_kb" "$swap_total_kb" <<'PYEOF' > "$out.tmp"
+python3 - "$updates" "$audit_json" "${days}d ${hours}h ${mins}m" "$(uname -r)" "$load1" "$load5" "$load15" "$swap_used_kb" "$swap_total_kb" <<'PYEOF' | khione-publish system
 import json
 import sys
 
@@ -72,4 +63,3 @@ print(json.dumps({
     "swap_total_gb": int(swap_total_kb) * 1024 / 1e9,
 }))
 PYEOF
-mv "$out.tmp" "$out"

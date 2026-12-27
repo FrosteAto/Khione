@@ -1,0 +1,125 @@
+#!/bin/bash
+# The Security page's "Apply AUR updates" button.
+#
+# makepkg won't run as root, and the user can't install anything without a
+# password. So this, which is root, only becomes the user to download and build,
+# and installs what came of it itself. The user is given no new rights: a way for
+# them to run pacman without a password would make anything that got in as them
+# root. That's also why it isn't makepkg --syncdeps that adds what a build needs.
+# This does, from Arch's own packages only, and takes it away again afterwards.
+#
+# Arch's own updates go in first: what a build needs has to match what is
+# installed, and Arch doesn't support updating only some of it.
+#
+# Deliberately not `set -e`: whatever happens, the page is told.
+set -uo pipefail
+source /usr/local/bin/khione-action-common.sh
+source /etc/khione/aur.conf   # AUR_USER, AUR_UPDATE_CHECKS
+
+consume_trigger /var/lib/hass/triggers/update-aur.trigger || exit 0
+
+started="$(date +%s)"
+report="$(mktemp)"   # for the page
+log="$(mktemp)"      # what the last command said; not where the build could swap it for something else
+trap 'rm -f "$report" "$log"' EXIT
+any_failed=false
+brought=()   # what was only added for a build
+
+# A line of pacman's own record of an installed package.
+record() {
+  local name ver
+  read -r name ver < <(pacman -Q "$1" 2>/dev/null) || return 0
+  sed -n "/^%$2%\$/{n;p;q}" "/var/lib/pacman/local/$name-$ver/desc" 2>/dev/null
+}
+
+# The AUR names its git repos after the pkgbase, not the package: split
+# packages share one, e.g. crowdsec-firewall-bouncer-nftables is built from
+# crowdsec-firewall-bouncer.git alongside its -iptables sibling (cloning
+# by package name gets an empty repo). So this builds a pkgbase, and
+# installs only the packages it produced that are already installed here --
+# never a sibling, which may conflict.
+update_base() {
+  local base="$1" dir="$2" before file name needs=() missing=() files=() names=()
+  failed() {
+    echo "$base: $1"
+    tail -n 10 "$log"
+    return 1
+  }
+  sudo -u "$AUR_USER" git clone -q --depth=1 "https://aur.archlinux.org/$base.git" "$dir/src" > "$log" 2>&1 ||
+    { failed "download FAILED"; return; }
+
+  mapfile -t needs < <(sudo -u "$AUR_USER" cat "$dir/src/.SRCINFO" | build_needs)
+  if ((${#needs[@]})); then
+    mapfile -t missing < <(pacman -T -- "${needs[@]}")
+  fi
+  if ((${#missing[@]})); then
+    before="$(pacman -Qq)"
+    pacman -S --asdeps --needed --noconfirm -- "${missing[@]}" > "$log" 2>&1 ||
+      { failed "what it takes to build it couldn't be added"; return; }
+    mapfile -t -O "${#brought[@]}" brought < <(pacman -Qq | grep -vxFf <(echo "$before"))
+  fi
+
+  sudo -u "$AUR_USER" bash -c 'cd "$1" && makepkg --noconfirm' _ "$dir/src" > "$log" 2>&1 ||
+    { failed "build FAILED"; return; }
+  for file in "$dir"/src/*.pkg.tar.zst; do
+    [[ -e "$file" ]] || continue
+    name="$(pacman -Qqp "$file" 2>/dev/null)" || continue
+    if pacman -Qq "$name" &>/dev/null; then
+      files+=("$file")
+      names+=("$name")
+    fi
+  done
+  if ((${#files[@]} == 0)); then
+    echo "$base: build produced no package that is installed here"
+    return 1
+  fi
+  pacman -U --noconfirm "${files[@]}" > "$log" 2>&1 ||
+    { failed "built OK but install FAILED"; return; }
+  echo "$base: updated ${names[*]}"
+}
+
+# A package that came from Arch, which has since dropped it, looks like one
+# from the AUR if somebody has put one of the same name there. Swapping it
+# for theirs isn't an update. pacman knows: it checked where Arch's came
+# from, and has nothing to check for one built here.
+bases=()
+dropped=()
+while read -r pkg _; do
+  [[ -n "$pkg" ]] || continue
+  if [[ "$(record "$pkg" VALIDATION)" =~ ^(none)?$ ]]; then
+    base="$(record "$pkg" BASE)"
+    bases+=("${base:-$pkg}")
+  else
+    dropped+=("$pkg")
+  fi
+done < <(sudo -u "$AUR_USER" yay -Qua 2>/dev/null)
+
+if ((${#dropped[@]})); then
+  echo "Left alone: ${dropped[*]}. Arch made these and has stopped, and the AUR's are somebody else's. If you don't use them, they can be removed." >> "$report"
+fi
+if ((${#bases[@]} == 0)); then
+  echo "The AUR has nothing to update." >> "$report"
+elif ! said="$(official_updates)"; then
+  any_failed=true
+  { echo "$said"; echo "Arch's own updates go first, and they didn't go in, so nothing from the AUR was updated."; } >> "$report"
+else
+  mapfile -t bases < <(printf '%s\n' "${bases[@]}" | sort -u)
+  for base in "${bases[@]}"; do
+    workdir="$(mktemp -d)"
+    chown "$AUR_USER:" "$workdir"
+    update_base "$base" "$workdir" >> "$report" || any_failed=true
+    rm -rf "$workdir"
+  done
+fi
+
+# -u leaves what the new versions turned out to use.
+if ((${#brought[@]})); then
+  pacman -Rnu --noconfirm -- "${brought[@]}" &>/dev/null
+fi
+
+# So the page counts what's waiting now, not what was this morning.
+khione-aur-check
+khione-patching
+
+if [[ "$any_failed" == true ]]; then success=false; else success=true; fi
+action_result update_aur "$started" "$success" "$(cat "$report")"

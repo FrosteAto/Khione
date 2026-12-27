@@ -1,12 +1,8 @@
 #!/bin/bash
+# The Security page's "Emergency shutdown" button. It asks first, and is told nothing
+# afterwards: there won't be anything left to tell it.
 set -uo pipefail
-
 source /usr/local/bin/khione-action-common.sh
 
-trigger=/var/lib/hass/triggers/shutdown.trigger
-consume_trigger "$trigger" || exit 0
-
-# No result file: the host is going down, there is no "after" to report
-# into. The frontend's own confirm dialog is the only feedback loop for
-# this one.
+consume_trigger /var/lib/hass/triggers/shutdown.trigger || exit 0
 systemctl poweroff

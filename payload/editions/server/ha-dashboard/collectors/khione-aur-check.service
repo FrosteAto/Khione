@@ -1,0 +1,8 @@
+[Unit]
+Description=See whether the AUR has newer versions of what this server watches
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/khione-aur-check

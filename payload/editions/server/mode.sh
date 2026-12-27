@@ -55,6 +55,7 @@ SERVICES_ENABLE=(
   khione-security.timer khione-security.service
   khione-netwatch.timer khione-netwatch.service
   khione-patching.timer khione-patching.service
+  khione-aur-check.timer   # says when the AUR has a newer CrowdSec
   khione-netnoise.timer khione-netnoise.service
   khione-downloads.timer khione-downloads.service
   khione-arr-sites.timer   # gives the download apps the sites Prowlarr can't hand them
@@ -88,10 +89,8 @@ SERVICES_MASK=( sleep.target suspend.target hibernate.target hybrid-sleep.target
 # known device's key.
 FIREWALL_RULES=( 22/tcp 1900/udp 5353/udp 51820/udp )
 
-# Scoped to the LAN subnet (and VPN_SUBNET below) instead of the whole
-# internet -- Plex was reachable from anywhere when this project's Nov 2026
-# incident happened, and none of these services has a reason to be
-# internet-facing. From outside the house, reach them through WireGuard.
+# Only for the home network (and VPN_SUBNET below). None of these has any business
+# on the internet: from outside the house, reach them through WireGuard.
 FIREWALL_RULES_LAN=(
   80/tcp          # Khione start page
   8096/tcp        # Jellyfin web UI + API
@@ -115,21 +114,12 @@ VPN_SUBNET="10.73.0.0/24"
 VPN_DIR_REL="editions/server/vpn"
 
 SETUP_SECURITY_HARDENING="true"
-# "cockpit" has no fail2ban filter shipped for it anywhere -- the one
-# configure_fail2ban writes for it was built and verified against this
-# server's own real journal (triggered real failed logins, checked the
-# actual PAM log lines, validated the regex with fail2ban-regex), not
-# guessed.
 FAIL2BAN_JAILS=( sshd cockpit )
-# Jellyfin's plugin folder is where third-party code lands on this box --
-# the role Plex's Codecs/Plug-in Support folders played in the Plex2Shell
-# incident. Watched by both AIDE (daily diff) and auditd (write/attribute-
-# change alerts). configure_jellyfin creates it before first boot.
+# Where other people's code goes in on this server, so AIDE and auditd both watch it.
+# configure_jellyfin makes the folder before the first start.
 FIM_EXTRA_WATCH=( "/var/lib/jellyfin/plugins" )
 AUDITD_EXTRA_WATCH=( "/var/lib/jellyfin/plugins" )
-# Jellyfin is official-repo, so the auto-update timer covers it. CrowdSec
-# is the internet-facing AUR software left here. A non-empty list is also
-# what makes install.sh write the dashboard's "Apply AUR updates" script.
+# From the AUR and facing the network, so khione-aur-check says when there's a newer one.
 AUR_UPDATE_CHECKS=( crowdsec crowdsec-firewall-bouncer-nftables )
 
 HOME_ASSISTANT_UNIT_REL="editions/server/home-assistant.service"

@@ -1,0 +1,20 @@
+#!/bin/bash
+# Which of the AUR's packages this server watches have something newer there. It
+# only says so: nobody has checked what's in the AUR, so nothing from it goes in
+# by itself. The Security page has a button for that (khione-action-update-aur).
+set -euo pipefail
+
+source /etc/khione/aur.conf   # AUR_USER, AUR_UPDATE_CHECKS
+command -v yay >/dev/null || exit 0
+
+waiting=()
+while read -r package versions; do
+  for watched in "${AUR_UPDATE_CHECKS[@]}"; do
+    if [[ "$package" == "$watched" ]]; then
+      waiting+=("$package")
+      echo "<4>The AUR has a newer $package: $versions"   # <4>: a warning, in the journal
+    fi
+  done
+done < <(sudo -u "$AUR_USER" yay -Qua 2>/dev/null || true)
+
+python3 -c 'import json, sys; print(json.dumps({"updates": sys.argv[1:]}))' "${waiting[@]}" | khione-publish aur

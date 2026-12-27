@@ -35,3 +35,14 @@ official_updates() {
 build_needs() {
   sed -nE '/^pkgname = /q; s/^\s*(make|check)?depends(_x86_64)? = //p'
 }
+
+# Tells the page how it went: what was done, when it started, true or false,
+# and what there is to say about it.
+action_result() {
+  python3 - "$@" <<'PYEOF' | khione-publish khione_actions
+import json, sys, time
+action, started, success, output = sys.argv[1:]
+print(json.dumps({"action": action, "started_at": int(started), "finished_at": int(time.time()),
+                  "success": success == "true", "output_tail": output[-2000:]}))
+PYEOF
+}

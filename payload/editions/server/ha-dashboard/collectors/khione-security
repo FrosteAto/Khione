@@ -1,16 +1,9 @@
 #!/bin/bash
+# What guards this server and what it has seen, for the Security page.
 set -euo pipefail
 
-out=/var/lib/hass/snapshots/security.json
-mkdir -p "$(dirname "$out")"
-
-# fail2ban: sum of "Currently banned" across every configured jail --
-# confirmed live against this server's real output format
-# ("Jail list:\tcockpit, sshd", "Currently banned:\t0"). Also builds the
-# full list of currently-banned IPs per jail (ban_entries) for the
-# Security page's detail view, and tracks whether the service is even
-# running -- banned_ips alone can't distinguish "healthy and quiet" from
-# "the service is down", both of which read as 0.
+# fail2ban: who is banned now, by which jail, and whether it's running at all.
+# No bans looks the same either way.
 f2b_banned=0
 fail2ban_active=false
 ban_entries=()
@@ -37,11 +30,8 @@ if command -v fail2ban-client &>/dev/null; then
   fi
 fi
 
-# CrowdSec: active decisions actually being enforced right now (not the
-# size of the downloaded community blocklist, which is much larger and
-# isn't itself a sign anything happened on this box). Keeps the raw JSON
-# too, for the Security page's full decision log, and tracks service
-# health the same way as fail2ban above.
+# CrowdSec: what it has decided about addresses it saw here. The list it gets
+# from everybody else is far longer, and says nothing about this server.
 crowdsec_active=false
 cs_json="[]"
 if command -v cscli &>/dev/null; then
@@ -49,13 +39,8 @@ if command -v cscli &>/dev/null; then
   cs_json="$(cscli decisions list -o json 2>/dev/null || echo '[]')"
 fi
 
-# AIDE: result of its last daily run. AIDE's exit code is a bitmask of
-# what kind of change it found (added/removed/modified) -- any nonzero
-# value means SOMETHING changed on disk, which fail2ban/CrowdSec (both
-# purely network-facing) can't see at all. When something did change,
-# also pulls that run's actual diff lines from its journal output (the
-# AUR aide package logs to both /var/log/aide.log and the journal) for
-# the Security page's detail view.
+# AIDE: how its last daily check ended (anything but 0 means files changed) and
+# what it said had.
 aide_status="unknown"
 aide_last_run=""
 aide_diff_raw=""
@@ -77,12 +62,9 @@ if systemctl list-unit-files aidecheck.service &>/dev/null; then
   [[ -n "$aide_last_run" ]] && aide_last_run="$(date -d "$aide_last_run" +%s 2>/dev/null || true)"
 fi
 
-# auditd: actually running, and is the ruleset tamper-proofed (immutable
-# until reboot -- auditctl -s's "enabled" field: 1 = mutable, 2 =
-# immutable, confirmed live)? When active, also pulls a short tail of
-# recent events against the extra watch paths (the khione_watch_extra
-# key every such rule is tagged with, see configure_auditd) for the
-# Security page's detail view.
+# auditd: whether it's running, whether its rules are locked until the next
+# restart ("enabled 2"), and the last it saw of the files configure_auditd has
+# it watch.
 auditd_active=false
 auditd_immutable=false
 auditd_recent_raw=""
@@ -96,33 +78,23 @@ if command -v auditctl &>/dev/null; then
   fi
 fi
 
-# ufw: count of active numbered rules (both v4 and v6 lines) -- a quick
-# "is the firewall actually doing anything" sanity figure, not meant to
-# match FIREWALL_RULES exactly (ufw also doubles every rule for IPv6).
+# ufw: how many rules it has, counting IPv6's too. None would mean it's off.
 ufw_rules=0
 if command -v ufw &>/dev/null; then
   ufw_rules="$(ufw status numbered 2>/dev/null | grep -c '^\[' || true)"
 fi
 
-# Active logged-in sessions (console/SSH with a real tty) -- `who`, not
-# `w`, since it's simpler and this only needs a count.
+# Who is signed in, at a screen or over SSH.
 active_sessions="$(who 2>/dev/null | wc -l)"
 
-# Converted to epoch seconds here, not left as systemd's own timestamp
-# text -- confirmed live that format ("Tue 2026-11-17 00:38:34 GMT")
-# isn't something JS Date.parse reads correctly, and that `date -d ""`
-# on an empty/not-yet-triggered value silently defaults to "now" rather
-# than failing, so the empty check has to happen BEFORE the conversion.
+# In seconds too. `date` takes nothing at all to mean today, so that's looked at first.
 aide_next_run=""
 if systemctl list-unit-files aidecheck.timer &>/dev/null; then
   raw_next="$(systemctl show aidecheck.timer -p NextElapseUSecRealtime --value 2>/dev/null || true)"
   [[ -n "$raw_next" ]] && aide_next_run="$(date -d "$raw_next" +%s 2>/dev/null || true)"
 fi
 
-# Most recent ban fail2ban has ever recorded, regardless of whether it's
-# still active -- confirmed live fail2ban keeps this in its own sqlite
-# db (bans table: jail, ip, timeofban) even after a ban expires, so
-# "currently 0 banned" doesn't have to mean "nothing to report."
+# The last ban there was, over or not.
 last_ban_jail=""
 last_ban_time=""
 if [[ -r /var/lib/fail2ban/fail2ban.sqlite3 ]] && command -v sqlite3 &>/dev/null; then
@@ -134,17 +106,13 @@ if [[ -r /var/lib/fail2ban/fail2ban.sqlite3 ]] && command -v sqlite3 &>/dev/null
   fi
 fi
 
-# Quad9 DNS is one-time installer config, not something HA has a sensor
-# for -- confirmed live rather than assumed, in case it was ever
-# hand-reverted after install.
+# Quad9, which the installer sets up, in case somebody has changed it since.
 quad9_active=false
 if grep -q "nameserver 9\.9\.9\.9" /etc/resolv.conf 2>/dev/null; then
   quad9_active=true
 fi
 
-# cs_json and the ban list can be large (a burst of CrowdSec decisions) --
-# Linux caps a single argv element at MAX_ARG_STRLEN (128KB), so they go
-# through temp files instead of argv to avoid an E2BIG crash under `set -e`.
+# In files, as a busy day's worth is more than Linux takes as an argument (128 KB).
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
 printf '%s' "$cs_json" > "$tmpdir/cs.json"
@@ -152,7 +120,7 @@ printf '%s\n' "${ban_entries[@]}" > "$tmpdir/bans"
 
 python3 - "$f2b_banned" "$aide_status" "$aide_last_run" "$auditd_active" "$auditd_immutable" \
   "$ufw_rules" "$active_sessions" "$aide_next_run" "$last_ban_jail" "$last_ban_time" "$quad9_active" \
-  "$fail2ban_active" "$crowdsec_active" "$tmpdir/bans" "$tmpdir/cs.json" "$aide_diff_raw" "$auditd_recent_raw" <<'PYEOF' > "$out.tmp"
+  "$fail2ban_active" "$crowdsec_active" "$tmpdir/bans" "$tmpdir/cs.json" "$aide_diff_raw" "$auditd_recent_raw" <<'PYEOF' | khione-publish security
 import json, sys
 (f2b_banned, aide_status, aide_last_run, auditd_active, auditd_immutable,
  ufw_rules, active_sessions, aide_next_run, last_ban_jail, last_ban_time, quad9_active,
@@ -207,4 +175,3 @@ print(json.dumps({
     "auditd_recent": auditd_recent,
 }))
 PYEOF
-mv "$out.tmp" "$out"

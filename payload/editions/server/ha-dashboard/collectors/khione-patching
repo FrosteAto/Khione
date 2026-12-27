@@ -1,87 +1,50 @@
 #!/bin/bash
+# When Arch's updates last went in and go in next, its unread news, and what the
+# AUR has newer versions of, for the Security page.
 set -euo pipefail
 
-out=/var/lib/hass/snapshots/patching.json
-mkdir -p "$(dirname "$out")"
-
-# Converted to epoch seconds, not left as systemd's own timestamp text --
-# see khione-security for why (Date.parse can't read that format, and
-# `date -d ""` on an empty/never-triggered value silently defaults to
-# "now" instead of failing, so empty has to be checked first).
+# As seconds: browsers can't read systemd's own way of writing a time. It says
+# nothing for one that hasn't happened, and `date` would make that today.
+epoch() {
+  local when
+  when="$(systemctl show khione-auto-update.timer -p "$1" --value 2>/dev/null || true)"
+  if [[ -n "$when" ]]; then date -d "$when" +%s 2>/dev/null || true; fi
+}
 last_sync=""
 next_run=""
 if systemctl list-unit-files khione-auto-update.timer &>/dev/null; then
-  raw_last="$(systemctl show khione-auto-update.timer -p LastTriggerUSec --value 2>/dev/null || true)"
-  raw_next="$(systemctl show khione-auto-update.timer -p NextElapseUSecRealtime --value 2>/dev/null || true)"
-  [[ -n "$raw_last" ]] && last_sync="$(date -d "$raw_last" +%s 2>/dev/null || true)"
-  [[ -n "$raw_next" ]] && next_run="$(date -d "$raw_next" +%s 2>/dev/null || true)"
+  last_sync="$(epoch LastTriggerUSec)"
+  next_run="$(epoch NextElapseUSecRealtime)"
 fi
 
-# `informant list --unread` only lists -- confirmed live against
-# informant's own help text that only `check` and `read` mark items as
-# read, so this is safe to poll on a timer without ever silently
-# clearing news the admin hasn't actually seen yet (unlike `check`,
-# which marks a SINGLE unread item as read as a side effect of running
-# it at all).
-# shortcut: informant's own output has ANSI color codes prefixing every
-# line ("\e[1m0: Title..."), confirmed live -- a plain `grep -c
-# '^[0-9]+:'` never matches at all (always 0) until those are stripped
-# first. informant ignores NO_COLOR.
+# `list` leaves the news unread (`check` doesn't). Each item starts with its
+# number, after a colour that informant puts there whatever it's told.
 news_unread=0
 if command -v informant &>/dev/null; then
   news_unread="$(informant list --unread 2>/dev/null | sed -E 's/\x1b\[[0-9;]*m//g' | grep -c '^[0-9]\+:' || true)"
 fi
 
-# The actual unread titles, for the dashboard -- not parsed from
-# informant's own output. Confirmed live: informant's human-readable
-# layout is column-width-fixed for an interactive terminal and splices
-# the date into the middle of any title too long to fit, so a title
-# pulled from it often comes out mangled (date text embedded mid-word).
-# ha-rss already fetches this same archlinux.org feed into
-# rss_archlinux.json with clean, correctly-parsed titles/links, and both
-# it and informant list newest-first and mark items read in
-# chronological order -- so the N unread items are just the N most
-# recent entries ha-rss already has.
-news_unread_items_json='[]'
-if [[ -f /var/lib/hass/snapshots/rss_archlinux.json && "$news_unread" -gt 0 ]]; then
-  news_unread_items_json="$(python3 -c "
-import json
-try:
-    arts = json.load(open('/var/lib/hass/snapshots/rss_archlinux.json')).get('articles', [])
-except (OSError, ValueError):
-    arts = []
-print(json.dumps([{'title': a.get('title'), 'link': a.get('link')} for a in arts[:$news_unread]]))
-" 2>/dev/null || echo '[]')"
-fi
-
-# Written by configure_aur_update_check's generated per-package script
-# (security.sh), one aur-$package.json per entry in AUR_UPDATE_CHECKS --
-# globbed rather than hardcoded to one package, so this stays correct however
-# many AUR packages that list grows to.
-aur_update_packages_json="$(python3 -c "
-import json, glob
-pkgs = []
-for f in sorted(glob.glob('/var/lib/hass/snapshots/aur-*.json')):
-    try:
-        d = json.load(open(f))
-    except (OSError, ValueError):
-        continue
-    if d.get('update_available'):
-        pkgs.append(d.get('package') or f)
-print(json.dumps(pkgs))
-" 2>/dev/null || echo '[]')"
-
-python3 - "$last_sync" "$next_run" "$news_unread" "$news_unread_items_json" "$aur_update_packages_json" <<'PYEOF' > "$out.tmp"
+python3 - "$last_sync" "$next_run" "$news_unread" <<'PYEOF' | khione-publish patching
 import json, sys
-last_sync, next_run, news_unread, news_unread_items_json, aur_update_packages_json = sys.argv[1:6]
-aur_update_packages = json.loads(aur_update_packages_json)
+
+def collected(name):
+    try:
+        with open(f"/var/lib/hass/snapshots/{name}.json") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+last_sync, next_run, news_unread = sys.argv[1:]
+# The titles come from the news ha-rss fetched: informant cuts long ones up to
+# fit a terminal. Both have the newest first.
+news = collected("rss_archlinux").get("articles", [])[:int(news_unread)]
+aur = collected("aur").get("updates", [])
 print(json.dumps({
     "last_sync": int(last_sync) if last_sync else None,
     "next_run": int(next_run) if next_run else None,
     "news_unread": int(news_unread),
-    "news_unread_items": json.loads(news_unread_items_json),
-    "aur_updates": len(aur_update_packages),
-    "aur_update_packages": aur_update_packages,
+    "news_unread_items": [{"title": item.get("title"), "link": item.get("link")} for item in news],
+    "aur_updates": len(aur),
+    "aur_update_packages": aur,
 }))
 PYEOF
-mv "$out.tmp" "$out"

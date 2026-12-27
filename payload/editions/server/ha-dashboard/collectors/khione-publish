@@ -1,0 +1,40 @@
+#!/usr/bin/python3 -I
+"""Gives the dashboard something to show: khione-publish NAME < JSON
+
+It goes in SNAPSHOTS as NAME.json, all at once, so Home Assistant never reads half of it.
+Anything that isn't JSON is turned away, and what was there stays.
+
+This runs as root, and Home Assistant's container can write in that folder too. So the file
+is made under a name nobody can know beforehand, and then takes the old one's place: a link
+put there to send it somewhere else is replaced, not followed.
+"""
+import json
+import os
+import sys
+import tempfile
+
+SNAPSHOTS = "/var/lib/hass/snapshots"
+
+
+def main():
+    if len(sys.argv) != 2 or "/" in sys.argv[1]:
+        sys.exit(__doc__)
+    name = sys.argv[1]
+    try:
+        data = json.load(sys.stdin)
+    except ValueError as e:
+        sys.exit(f"khione-publish: nothing new for {name}, that wasn't JSON: {e}")
+    os.makedirs(SNAPSHOTS, exist_ok=True)
+    handle, new = tempfile.mkstemp(prefix=f".{name}.", dir=SNAPSHOTS)
+    try:
+        with open(handle, "w") as f:
+            json.dump(data, f)
+        os.chmod(new, 0o644)
+        os.replace(new, f"{SNAPSHOTS}/{name}.json")
+    except BaseException:
+        os.unlink(new)
+        raise
+
+
+if __name__ == "__main__":
+    main()
