@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Switching themes changes the look and leaves the apps' own settings alone.
 
 Runs the real switcher on the real dotfiles in a throwaway home, with stand-ins for konsave and KDE's tools.

@@ -41,8 +41,8 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, "/usr/local/lib/khione")
-import khione_setup as ks  # noqa: E402
-from khione_setup import Stop, ask, ask_folder, ask_one, ask_secret, ask_yes, say  # noqa: E402
+import khione_setup as ks
+from khione_setup import Stop, ask, ask_folder, ask_one, ask_secret, ask_yes, say
 
 ABOUT = {
     "title": "Set Up Downloads",
@@ -1120,8 +1120,7 @@ def set_up_seerr(jf_user, jf_password, apps, roots, notes):
 def made_by_us(path):
     """Whether path is one this command changes: /etc/arr, and arr.service's drop-in and enable link."""
     dropin_dir = os.path.dirname(DROPIN)
-    return (path == ARR_DIR or path.startswith(ARR_DIR + "/") or path == dropin_dir
-            or path.startswith(dropin_dir + "/") or path == WANTS_LINK)
+    return path in (ARR_DIR, dropin_dir, WANTS_LINK) or path.startswith((ARR_DIR + "/", dropin_dir + "/"))
 
 
 def addresses(apps):

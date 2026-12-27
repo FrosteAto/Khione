@@ -28,7 +28,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "tools/tests"))
-import pretend_machine  # noqa: E402
+import pretend_machine
 
 EDITIONS = pretend_machine.EDITIONS
 MIRROR = "https://geo.mirror.pkgbuild.com/{0}/os/x86_64/{0}.{1}"

@@ -45,7 +45,7 @@ except OSError:
 for name, url in FEEDS.items():
     try:
         articles = fetch_articles(url)
-    except Exception:
-        # Yesterday's news is better than none.
+    except Exception as e:  # noqa: BLE001 -- anything can come back from somebody else's site
+        print(f"{name}: keeping what was there, as this came back: {e}")
         continue
     subprocess.run(["khione-publish", name], input=json.dumps({"articles": articles}), text=True, check=True)

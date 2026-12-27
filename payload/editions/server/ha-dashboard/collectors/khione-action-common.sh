@@ -1,4 +1,4 @@
-#!/bin/bash
+# shellcheck shell=bash
 # Sourced by the Security dashboard's action-bridge scripts (khione-action-*),
 # not run directly.
 set -uo pipefail

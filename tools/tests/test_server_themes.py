@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Khione Mocha in Cockpit and Immich."""
 import gzip
 import importlib.machinery

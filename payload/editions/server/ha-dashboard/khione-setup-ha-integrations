@@ -17,8 +17,8 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, "/usr/local/lib/khione")
-import khione_setup as ks  # noqa: E402
-from khione_setup import Stop, say  # noqa: E402
+import khione_setup as ks
+from khione_setup import Stop, say
 
 HOME_ASSISTANT = os.environ.get("KHIONE_HASS_URL", "http://localhost:8123")
 ALREADY = ("already_configured", "single_instance_allowed")

@@ -14,7 +14,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pretend_server import DASHBOARD, Pyscript, settings  # noqa: E402
+from pretend_server import DASHBOARD, Pyscript, settings
 
 sys.dont_write_bytecode = True
 RECIPE = {"id": "", "name": "Beans on toast", "meal_type": "lunch", "kcal_min": 400, "kcal_max": 450, "protein_min": 20,

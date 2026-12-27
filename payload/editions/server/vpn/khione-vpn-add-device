@@ -14,8 +14,8 @@ import subprocess
 import sys
 
 sys.path.insert(0, "/usr/local/lib/khione")
-import khione_setup as ks  # noqa: E402
-from khione_setup import Stop, ask, ask_secret, say  # noqa: E402
+import khione_setup as ks
+from khione_setup import Stop, ask, ask_secret, say
 
 WIREGUARD = os.environ.get("KHIONE_WIREGUARD_DIR", "/etc/wireguard")
 CONF = os.path.join(WIREGUARD, "wg0.conf")

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """The DNS step waits for the network, sets Quad9 once, and doesn't drop the connection again on later boots."""
 import subprocess
 import tempfile

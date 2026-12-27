@@ -9,10 +9,10 @@ import subprocess
 import sys
 
 sys.path.insert(0, "/usr/local/lib/khione")
-from khione_ui import application, card, column, heading, holding, icon, paragraph, row, scrolling  # noqa: E402
-from PySide6.QtCore import QProcess, QSize, Qt  # noqa: E402
-from PySide6.QtGui import QIcon, QImageReader, QPixmap  # noqa: E402
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QPushButton, QWidget  # noqa: E402
+from khione_ui import application, card, column, heading, holding, icon, paragraph, row, scrolling
+from PySide6.QtCore import QProcess, QSize, Qt
+from PySide6.QtGui import QIcon, QImageReader, QPixmap
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QPushButton, QWidget
 
 HOME = os.path.expanduser("~")
 SWITCHER = f"{HOME}/.local/bin/khione-theme-switcher"

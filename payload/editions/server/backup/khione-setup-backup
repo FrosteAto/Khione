@@ -14,8 +14,8 @@ import subprocess
 import sys
 
 sys.path.insert(0, "/usr/local/lib/khione")
-import khione_setup as ks  # noqa: E402
-from khione_setup import Stop, say  # noqa: E402
+import khione_setup as ks
+from khione_setup import Stop, say
 
 CONF_DIR = os.environ.get("KHIONE_BACKUP_DIR", "/etc/khione-backup")
 KEY = os.path.join(CONF_DIR, "id_ed25519")

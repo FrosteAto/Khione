@@ -13,10 +13,10 @@ from .installs import missing
 from .machine import Machine
 
 sys.path.insert(0, str(REPO / "payload/common/ui"))
-from khione_ui import application, card, column, heading, holding, icon, mute, paragraph, row, scrolling  # noqa: E402
-from PySide6.QtCore import QObject, QRectF, QSize, Qt, QTimer, QUrl, Signal  # noqa: E402
-from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPainter, QPainterPath, QPalette  # noqa: E402
-from PySide6.QtWidgets import (  # noqa: E402
+from khione_ui import application, card, column, heading, holding, icon, mute, paragraph, row, scrolling
+from PySide6.QtCore import QObject, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPainter, QPainterPath, QPalette
+from PySide6.QtWidgets import (
     QAbstractButton, QDialog, QGridLayout, QLabel, QMenu, QMessageBox, QProgressBar, QPushButton, QSizePolicy, QToolButton,
     QWidget,
 )

@@ -19,7 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pretend_server import (BUSY, COLLECTORS, LATELY, QUIET, REPO, SOON, Server, ban, blocked, entity, firewall, jail,  # noqa: E402
+from pretend_server import (BUSY, COLLECTORS, LATELY, QUIET, REPO, SOON, Server, ban, blocked, entity, firewall, jail,
                             sensors, settings, systemd_time)
 
 SECURITY = REPO / "payload/common/lib/security.sh"

@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).parent))
-from browser import MISSING, UNREADABLE, WRONG, Browser  # noqa: E402
+from browser import MISSING, UNREADABLE, WRONG, Browser
 
 HOME = Path(__file__).resolve().parents[2] / "payload/editions/server/home"
 FONTS = HOME.parent / "jellyfin-theme/fonts"

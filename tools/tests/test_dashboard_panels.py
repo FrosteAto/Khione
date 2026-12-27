@@ -18,8 +18,8 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from browser import MISSING, UNREADABLE, WRONG, Browser  # noqa: E402
-from pretend_server import BUSY, DASHBOARD, LATELY, Pyscript, Server, firewall, sensors, settings  # noqa: E402
+from browser import MISSING, UNREADABLE, WRONG, Browser
+from pretend_server import BUSY, DASHBOARD, LATELY, Pyscript, Server, firewall, sensors, settings
 
 sys.dont_write_bytecode = True
 PANELS = ("home", "meals", "plants", "recipes", "security", "todo", "weather")
@@ -540,7 +540,7 @@ class Meals(Case):
 
     def test_other_weeks(self):
         self.show("meals")
-        for button, service in {"week-prev-btn": "prev", "week-today-btn": "today", "week-next-btn": "next"}.items():
+        for button in ("week-prev-btn", "week-today-btn", "week-next-btn"):
             self.click(button)
             self.browser.until("!at(button).disabled", button=button)
         self.assertEqual(self.calls(), [["pyscript", f"khione_meals_preview_{service}", {}] for service in ("prev", "today", "next")])

@@ -179,7 +179,7 @@ class Installed(unittest.TestCase):
 
 class Buttons(Installed):
     def test_every_app_a_button_opens_is_there(self):
-        for edition, _, content in self.each():
+        for _, _, content in self.each():
             ids = [item for group in json.loads((content / "hub.json").read_text())
                    for item in group["tools"] if isinstance(item, str)]
             ids += [button["app"] for step in json.loads((content / "welcome.json").read_text())["steps"]
@@ -188,14 +188,14 @@ class Buttons(Installed):
                 self.assertIsNotNone(launch.entry(app), app)
 
     def test_the_hub_has_every_tool_khione_installs(self):
-        for edition, root, content in self.each():
+        for _, root, content in self.each():
             shown = {tool.get("app") for _, tools in hub.groups(content) for tool in tools}
             ours = {app for app, _ in entries(root) if app.startswith("khione")} - {"khione-hub"}
             self.assertEqual(ours - shown, set())
 
     def test_every_menu_entry_starts_something_installed(self):
-        for edition, root, _ in self.each():
-            for app, entry in entries(root):
+        for _, root, _ in self.each():
+            for _, entry in entries(root):
                 if "Exec" in entry:
                     self.assertTrue(os.access(f"{root}{entry['Exec'].split()[0]}", os.X_OK), entry["Exec"])
 
@@ -297,7 +297,7 @@ class Buttons(Installed):
 
         for result in (("Done.", None), ("That didn't work.", ["kitty"])):
             with mock.patch.object(khione_ui, "application", lambda *_: app), \
-                    mock.patch.object(hub, "do", lambda _: result):
+                    mock.patch.object(hub, "do", return_value=result):
                 QTimer.singleShot(0, press)
                 hub.qt_window("", [("Do it now", [tool])])
         self.assertEqual(seen, [False, ("Back Up Now: done.", True, False),
@@ -312,16 +312,17 @@ class WhatTheButtonsRun(unittest.TestCase):
 
     def test_backing_up_is_skipped_until_its_set_up(self):
         script = (PAYLOAD / "editions/server/backup/khione-backup-run").read_text()
-        for path in ("/etc/khione-backup", "/var/lib/hass", "/var/lib/khione-backup"):
+        for path in ("/etc/khione-backup", "/var/lib/khione-backup"):
             self.assertIn(path, script)
             script = script.replace(path, f"{self.tmp}{path}")
         self.assertIn("ExecCondition=/usr/local/bin/khione-backup-run --is-set-up\n",
                       (PAYLOAD / "editions/server/backup/khione-backup.service").read_text())
 
         def is_set_up():
-            return subprocess.run(["bash", "-c", "systemd-cat() { :; }\n" + script, "run", "--is-set-up"]).returncode
+            around = f"systemd-cat() {{ :; }}\nkhione-publish() {{ cat >{self.tmp}/$1.json; }}\n"
+            return subprocess.run(["bash", "-c", around + script, "run", "--is-set-up"]).returncode
         self.assertEqual(is_set_up(), 1)
-        self.assertIn('"configured": false', (self.tmp / "var/lib/hass/snapshots/backup.json").read_text())
+        self.assertIn('"configured": false', (self.tmp / "backup.json").read_text())
         (self.tmp / "etc/khione-backup").mkdir(parents=True)
         for name in ("repo.env", "restic-password"):
             (self.tmp / "etc/khione-backup" / name).touch()

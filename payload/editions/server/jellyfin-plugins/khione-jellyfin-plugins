@@ -25,8 +25,8 @@ import urllib.error
 import urllib.parse
 
 sys.path.insert(0, "/usr/local/lib/khione")
-import khione_setup as ks  # noqa: E402
-from khione_setup import Stop, ask, ask_many, ask_yes, say  # noqa: E402
+import khione_setup as ks
+from khione_setup import Stop, ask, ask_many, ask_yes, say
 
 ABOUT = {
     "title": "Set Up Jellyfin Plugins",

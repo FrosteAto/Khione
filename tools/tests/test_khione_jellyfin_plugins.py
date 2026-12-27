@@ -29,7 +29,7 @@ REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "payload/editions/server/jellyfin-plugins/khione-jellyfin-plugins"
 # The command imports khione_setup from /usr/local/lib/khione; this makes it find the repo's copy.
 sys.path.insert(0, str(REPO / "payload/editions/server/lib"))
-import khione_setup as ks  # noqa: E402
+import khione_setup as ks
 
 
 def load_script():

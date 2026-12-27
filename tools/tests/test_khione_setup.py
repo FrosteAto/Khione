@@ -19,7 +19,7 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "payload/editions/server/lib"))
-import khione_setup as ks  # noqa: E402
+import khione_setup as ks
 
 REPORT = """AIDE found differences between database and filesystem!!
 

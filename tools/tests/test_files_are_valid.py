@@ -105,7 +105,7 @@ class Programs(unittest.TestCase):
     def test_python_inside_shell_scripts(self):
         found = 0
         for path in SHELL:
-            for start, code in re.findall(r"python3?\b[^\n]*<<\s*'(\w+)'[^\n]*\n(.*?)\n\1\n", path.read_text(), re.S):
+            for _, code in re.findall(r"python3?\b[^\n]*<<\s*'(\w+)'[^\n]*\n(.*?)\n\1\n", path.read_text(), re.S):
                 found += 1
                 with self.subTest(file=short(path)):
                     compile(code, short(path), "exec")

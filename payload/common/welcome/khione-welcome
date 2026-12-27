@@ -14,7 +14,7 @@ import re
 import sys
 
 sys.path.insert(0, "/usr/local/lib/khione")
-from khione_launch import command, run  # noqa: E402
+from khione_launch import command, run
 
 CONTENT = "/usr/local/share/khione/welcome"
 HOME = os.path.expanduser("~")

@@ -13,7 +13,7 @@ import sys
 import threading
 
 sys.path.insert(0, "/usr/local/lib/khione")
-from khione_launch import do, entry, run  # noqa: E402
+from khione_launch import do, entry, run
 
 CONTENT = "/usr/local/share/khione/welcome"
 

@@ -5,9 +5,9 @@ import subprocess
 import sys
 
 sys.path.insert(0, "/usr/local/lib/khione")
-from khione_ui import application, column, heading, paragraph, row  # noqa: E402
-from PySide6.QtGui import QIcon  # noqa: E402
-from PySide6.QtWidgets import QLineEdit, QPushButton, QWidget  # noqa: E402
+from khione_ui import application, column, heading, paragraph, row
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QLineEdit, QPushButton, QWidget
 
 SAVED = os.path.expanduser("~/.config/khione/dashboard-url")
 

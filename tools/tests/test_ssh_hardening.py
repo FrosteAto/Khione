@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """A fresh install keeps its SSH hardening. sshd -t fails without host keys, and nothing has made them yet."""
 import subprocess
 import tempfile

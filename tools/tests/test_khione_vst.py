@@ -463,7 +463,7 @@ class InstalledWithKhione(unittest.TestCase):
             return log.read_text().splitlines()
 
     def yabridge(self, **env):
-        return self.install(f'install_yabridge someone "{AUDIO}/yabridge"', **env)
+        return self.install(f'install_yabridge "$(id -un)" "{AUDIO}/yabridge"', **env)
 
     def test_yabridge_is_built_and_installed(self):
         self.assertEqual(self.yabridge(), ["makepkg -sr --noconfirm in PKGBUILD",

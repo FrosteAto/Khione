@@ -12,6 +12,7 @@
 # installed, and Arch doesn't support updating only some of it.
 #
 # Deliberately not `set -e`: whatever happens, the page is told.
+# shellcheck disable=SC2024  # The user's commands run as them, and what they say is kept by root.
 set -uo pipefail
 source /usr/local/bin/khione-action-common.sh
 source /etc/khione/aur.conf   # AUR_USER, AUR_UPDATE_CHECKS

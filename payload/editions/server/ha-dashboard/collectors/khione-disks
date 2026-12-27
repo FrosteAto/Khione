@@ -20,7 +20,7 @@ def smart_health(disk):
             )
             verdict = _VERDICT.search(r.stdout)
             _smart_cache[disk] = verdict and verdict[1] in ("PASSED", "OK")
-        except Exception:
+        except (OSError, subprocess.SubprocessError):
             _smart_cache[disk] = None
     return _smart_cache[disk]
 
@@ -44,7 +44,7 @@ def devices_under(mountpoint):
             capture_output=True, text=True, timeout=3,
         ).stdout
         return [m.groups() for m in map(_LSBLK_PAIR.match, out.splitlines()) if m]
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return []
 
 

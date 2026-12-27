@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import pretend_machine as pretend  # noqa: E402
+import pretend_machine as pretend
 
 REPO = pretend.REPO
 CANT = pretend.missing()

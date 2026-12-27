@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """The parts of the test lab that work without a virtual machine."""
 import json
 import os
@@ -19,8 +18,8 @@ SCRATCH = tempfile.TemporaryDirectory()
 os.environ["KHIONE_TEST_LAB"] = SCRATCH.name  # never the real machines
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(REPO / "tools"))
-from testlab import DATA, EDITIONS, Failed, checks, commands, installs, jobs, machine, window  # noqa: E402
-from testlab.checks import common, server  # noqa: E402
+from testlab import DATA, EDITIONS, Failed, checks, commands, installs, jobs, machine, window
+from testlab.checks import common, server
 
 checks.load()
 
