@@ -138,14 +138,17 @@ write_sudoers_rule() {
 
 write_sudoers_rule
 
-# What an edition leaves out of its mode.sh.
-FLATPAK_PACKAGES=()
-FIREWALL_RULES_LAN=()
-FAIL2BAN_JAILS=( sshd )
-FIM_EXTRA_WATCH=()
-AUDITD_EXTRA_WATCH=()
-AUR_UPDATE_CHECKS=()
-DOCKER_LAN_PORTS=()
+# What an edition leaves out of its mode.sh. They are handed to functions by name.
+# shellcheck disable=SC2034
+{
+  FLATPAK_PACKAGES=()
+  FIREWALL_RULES_LAN=()
+  FAIL2BAN_JAILS=( sshd )
+  FIM_EXTRA_WATCH=()
+  AUDITD_EXTRA_WATCH=()
+  AUR_UPDATE_CHECKS=()
+  DOCKER_LAN_PORTS=()
+}
 
 # shellcheck source=/dev/null
 source "$MODE_FILE"
@@ -185,12 +188,8 @@ CURSOR_THEME_NAME="${CURSOR_THEME_NAME:-}"
 CURSOR_THEME_SIZE="${CURSOR_THEME_SIZE:-24}"
 KITTY_TRANSLUCENCY_FIX_REL="${KITTY_TRANSLUCENCY_FIX_REL:-}"
 KARA_GIT_URL="${KARA_GIT_URL:-https://github.com/dhruv8sh/kara.git}"
-# v1.0.0 still includes an #include <taskmanager/xwindowtasksmodel.h> that
-# upstream Plasma has since removed, breaking the build against current
-# plasma-workspace. Kara's own main branch dropped it in PR #72 ("Remove
-# X11-only task handling") but hasn't been tagged as a new release yet, so
-# pin the exact commit instead of a tag -- same commit this repo's live dev
-# machine's own ~/kara checkout is already built and running from.
+# Kara's newest release, v1.0.0, doesn't build against today's Plasma. Its main
+# branch does since PR #72, so this is a commit from there.
 KARA_GIT_REF="${KARA_GIT_REF:-64a843c82cfca7e278727aede3801a04dd95556c}"
 SETUP_AUDIO_PRODUCTION="${SETUP_AUDIO_PRODUCTION:-false}"
 SETUP_THEMING_GUARDS="${SETUP_THEMING_GUARDS:-false}"
