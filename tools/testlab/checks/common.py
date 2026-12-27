@@ -55,6 +55,8 @@ def services(m):
     for name, block in zip(wanted, shown.split("\n\n"), strict=True):
         unit = dict(line.split("=", 1) for line in block.splitlines())
         skipped = unit.get("ConditionResult") == "no" and unit.get("ConditionTimestampMonotonic") != "0"
+        if name == "bluetooth.service":  # it's started when an adapter turns up, and these machines have none
+            skipped = m.run("test -d /sys/class/bluetooth")[0] != 0
         if unit["LoadState"] != "loaded" or unit["UnitFileState"] not in ("enabled", "static", "alias", "indirect"):
             problems.append(f"{name} isn't switched on")
         elif unit.get("Type") in ("oneshot", "exec"):  # they do one thing and end
