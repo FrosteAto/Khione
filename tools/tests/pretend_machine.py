@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -153,6 +154,7 @@ exec chroot "$root" /usr/bin/env -i HOME=/root USER=root LOGNAME=root LANG=C.UTF
 NAMESPACE = ["unshare", "--user", "--map-auto", "--map-root-user"]
 _images = {}
 _releases = {}
+_one_at_a_time = threading.RLock()
 
 
 def missing():
@@ -163,6 +165,16 @@ def missing():
     return tried.stderr.strip()
 
 
+def alone(make):
+    """Several computers may be made at once, but what they share is only made once."""
+    def made(*args):
+        with _one_at_a_time:
+            return make(*args)
+    made.__doc__ = make.__doc__
+    return made
+
+
+@alone
 def image(source=REPO):
     """The installer as an installed computer gets it: the ISO keeps no execute permissions, and only
     *.sh files get theirs back. The source is a copy of Khione, like this one or an earlier release."""
@@ -179,6 +191,7 @@ def image(source=REPO):
     return _images[source].name
 
 
+@alone
 def release(version):
     """A copy of Khione as it was released."""
     if version not in _releases:

@@ -96,7 +96,8 @@ class Whose(unittest.TestCase):
             "etc/arr/docker-compose.yml": "theirs", "etc/immich/docker-compose.yml": "theirs",
             "etc/ssh/sshd_config.d/99-khione-hardening.conf": "theirs", "etc/greetd/config.toml": "theirs",
             "etc/fail2ban/jail.d/99-khione.conf": "theirs", "etc/udev/rules.d/99-hass-zigbee.rules": "theirs",
-            "etc/nsswitch.conf": "shared", "etc/pacman.conf": "shared", "etc/arr/.env": "shared",
+            "etc/systemd/system/jellyfin.service.d/99-khione-hardening.conf": "theirs",
+            "etc/pacman.d/hooks/informant.hook": "theirs", "etc/nsswitch.conf": "shared", "etc/pacman.conf": "shared", "etc/arr/.env": "shared",
             "var/lib/hass/configuration.yaml": "shared", "etc/wireguard/wg0.conf": "shared",
             "etc/systemd/system/multi-user.target.wants/khione-home.service": "switch",
             "etc/systemd/system/sleep.target": "ours",
@@ -105,6 +106,16 @@ class Whose(unittest.TestCase):
         }.items():
             with self.subTest(path):
                 self.assertEqual(ku.whose(path), owner)
+
+    def test_only_khiones_own_files_go_when_theyre_no_longer_shipped(self):
+        """Krita looks for the brushes it was once given."""
+        for path, goes in {"usr/local/bin/khione-stalled-music": True, "etc/makepkg.conf.d/khione-go.conf": True,
+                           "~/.config/autostart/khione-first-boot-dialog.desktop": True,
+                           "etc/systemd/system/timers.target.wants/khione-x.timer": True,
+                           "~/.local/share/krita/RGBA_brushes.bundle": False, "~/.config/kitty/kitty.conf": False,
+                           "etc/arr/.env": False}.items():
+            with self.subTest(path):
+                self.assertEqual(ku.removable(path), goes)
 
     def test_a_masked_service_is_a_switch_too(self):
         self.assertEqual(ku.whose("etc/systemd/system/sleep.target", masked=True), "switch")

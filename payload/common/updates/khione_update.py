@@ -121,9 +121,10 @@ def locked():
 # payload/versions/<edition>.json, made by tools/release.py. Paths have no / in front, and start
 # with ~ in the home folder.
 
-# Khione's own: replaced by an update whatever is in them.
+# Khione's own: replaced by an update whatever is in them. What's added to another program's service
+# (a .d folder) isn't: it says itself which lines to take out if they get in the way.
 OURS = re.compile(r"""
-    usr/ | etc/systemd/ | etc/khione/ | etc/cockpit/branding/ | etc/pacman\.d/hooks/ | etc/sysusers\.d/ | etc/tmpfiles\.d/
+    usr/ | etc/systemd/(system|user)/(?![^/]+\.d/) | etc/khione/ | etc/cockpit/branding/ | etc/sysusers\.d/ | etc/tmpfiles\.d/
   | etc/arr/(theme/|[^/]*\.(py|sh)$) | var/lib/hass/(www/panels|themes|pyscript)/
   | ~/\.local/(bin|lib|src)/ | ~/\.local/share/(khione|icons|plasma)/ | ~/\.local/share/applications/(khione-|kitty)
   | ~/\.local/share/xfce4/helpers/ | ~/\.local/share/Steam/ | ~/\.config/systemd/user/ | ~/\.(icons|themes)/
@@ -147,6 +148,12 @@ def whose(path, masked=False):
     return "ours" if OURS.match(path) else "theirs"
 
 
+def removable(path):
+    """Whether an update takes it away once Khione stops shipping it. What it once gave another
+    program to start with stays: that program may have come to rely on it."""
+    return whose(path) in ("ours", "switch") or "khione" in path.rpartition("/")[2] and whose(path) != "shared"
+
+
 def fingerprint(content, user, link=False):
     """What's in a file, as a short code. The person's name in it doesn't count."""
     content = re.sub(rb"(?<![\w-])" + re.escape(user.encode()) + rb"(?![\w-])", b"@USER@", content)
@@ -167,7 +174,7 @@ def fingerprints(path, user):
 
 
 class Lists:
-    """{"versions": [...], "files": {path: {version: [codes] or None}}, "packages": {...}, "firewall": {...}}
+    """{"versions": [...], "files": {path: {version: [codes] or None}}, "packages": {...}, "services": {...}, "firewall": {...}}
 
     An entry holds from the version it's under until the next one. None: no longer there. A code
     of "*" is different on every computer, like a password made during the install."""
