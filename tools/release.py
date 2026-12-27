@@ -6,6 +6,11 @@
     python3 tools/release.py make           test the update to the version in payload/VERSION, pack it
                                             and sign it, into out/release-<version>
 
+To see it work on real installs first, in virtual machines:
+
+    python3 tools/test-lab.py build node 4.0.0    the version that's out, with any edition
+    python3 tools/test-lab.py update node         bring it up to the last commit, and test everything
+
 Nobody gets anything from a push. They do once a release on GitHub has these files, and its tag is
 v<version>. With "pre-release" ticked only computers with channel=early in /etc/khione/updates.conf
 see it, so an update can be tried before everybody has it: untick it and it's out.
@@ -135,17 +140,21 @@ def make(asked):
     version = pack.version()
     folder = REPO / f"out/release-{version}"
     ready(version, folder)
-    if not asked.tested:
-        print("Testing the update from every version that can be, on every edition. This takes some minutes...", flush=True)
-        for test in ("test_khione_update*.py", "test_whole_update.py"):
-            subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", REPO / "tools/tests", "-p", test], check=True,
-                           env=os.environ | {"KHIONE_TESTS": "all", "TMPDIR": os.environ.get("TMPDIR", "/var/tmp")}, cwd=REPO)
     if asked.spare:
         print("Paste the spare key from your password manager:")
         secret = pasted()
-    else:
+    elif SECRET.exists():
         secret = SECRET.read_text()
-    password = getpass.getpass("The key's password: ")
+    else:
+        raise pack.Wrong(f"The key isn't on this computer: {SECRET}. With the spare: python3 tools/release.py make --spare")
+    while not pack.public_half(secret, password := getpass.getpass("The key's password: ")):
+        print("That isn't its password.")
+    if not asked.tested:
+        print("Testing the update from every version that can be, on every edition. This takes some minutes...", flush=True)
+        for test in ("test_khione_update*.py", "test_whole_update.py"):
+            if subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", REPO / "tools/tests", "-p", test], cwd=REPO,
+                              env=os.environ | {"KHIONE_TESTS": "all", "TMPDIR": os.environ.get("TMPDIR", "/var/tmp")}).returncode:
+                raise pack.Wrong("Something doesn't work, so nothing was made. What it is, is above.")
     with tempfile.TemporaryDirectory(prefix="khione-release-", dir="/var/tmp") as staged:
         print("Packing...", flush=True)
         made = pack.make(pack.stage(staged), folder, secret, password, keys_out(Path(staged)))

@@ -197,6 +197,56 @@ class Ready(Case):
         self.assertIn("has files in it already", self.wrong())
 
 
+class Making(Case):
+    """From the key to the files, without the tests and the packing, which have tests of their own."""
+
+    def setUp(self):
+        super().setUp()
+        self.patch(release, "ready", lambda *_: None)
+        self.secret.parent.mkdir()
+        self.secret.write_text(pack.new_key(FIRST)[0])
+        self.signed, self.tests = [], 0
+        self.patch(pack, "stage", lambda folder: folder)
+        self.git |= {"ls-tree": "payload/common/updates/keys/README\npayload/common/updates/keys/release.pub\n", "show": "the key of 4.0.0"}
+
+        def made(staged, folder, key, password, out):
+            self.signed.append((key, password))
+            self.assertEqual({file.name: file.read_text() for file in out.iterdir()}, {"release.pub": "the key of 4.0.0"})
+            return []
+        self.patch(pack, "make", made)
+        run = subprocess.run
+
+        def tests_or_openssl(command, **more):
+            return types.SimpleNamespace(returncode=self.tests) if "unittest" in command else run(command, **more)
+        self.patch(release.subprocess, "run", tests_or_openssl)
+
+    def make(self, passwords, tested=False, spare=False, paste=None):
+        with self.answers(passwords, paste) as said:
+            release.make(types.SimpleNamespace(tested=tested, spare=spare))
+        return said.getvalue()
+
+    def test_a_mistyped_password_is_asked_again_before_anything_else(self):
+        said = self.make(["typo", FIRST])
+        self.assertLess(said.index("isn't its password"), said.index("Testing the update"))
+        self.assertEqual(self.signed, [(self.secret.read_text(), FIRST)])
+
+    def test_nothing_is_made_when_something_doesnt_work(self):
+        self.tests = 1
+        with self.assertRaisesRegex(pack.Wrong, "nothing was made"):
+            self.make([FIRST])
+        self.assertEqual(self.signed, [])
+        self.make([FIRST], tested=True)
+        self.assertEqual(len(self.signed), 1)
+
+    def test_with_the_spare_the_other_one_isnt_needed(self):
+        spare = pack.new_key(SECOND)[0]
+        self.secret.unlink()
+        with self.assertRaisesRegex(pack.Wrong, "--spare"):
+            self.make([FIRST])
+        self.make([SECOND], spare=True, paste=lambda _: spare.splitlines())
+        self.assertEqual([(key.split(), password) for key, password in self.signed], [(spare.split(), SECOND)])
+
+
 class WhatVersionsHave(unittest.TestCase):
     """The lists that tell an update what each version installed."""
 
