@@ -19,11 +19,10 @@ Khione runs on ordinary 64-bit Intel and AMD PCs and laptops, old or new.
 
 | | Desktop | Server | Node | ULW |
 | --- | --- | --- | --- | --- |
-| Memory to install | 8 GB | 6 GB | 4 GB | 4 GB |
-| Memory to run | 4 GB | 6 GB | 4 GB | 2 GB |
-| Used when idle | 1.1 GB | 3.3 GB | 1 GB | 0.8 GB |
-| Disk space to give it | 64 GB | 64 GB | 32 GB | 16 GB |
-| Used after installing | 34 GB | 25 GB | 10.5 GB | 7 GB |
+| Recommended RAM | 8 GB | 6 GB | 4 GB | 2 GB |
+| RAM usage when idle | 1.1 GB | 3.3 GB | 1 GB | 0.8 GB |
+| Recommended minimum disk space | 64 GB | 64 GB | 32 GB | 16 GB |
+| Disk usage upon install | 34 GB | 25 GB | 10.5 GB | 7 GB |
 
 The memory to install and run is what every edition is tested with, so more is better, especially for games, Blender or a Server with the download apps switched on. The Server's films, shows, music and photos need room of their own.
 
