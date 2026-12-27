@@ -83,6 +83,8 @@ def coming():
     (payload / "one-off/9998-not-here.sh").write_text("# editions: server ulw\n# when: before\ntouch /etc/one-off-not-here\n")
     with open(payload / "editions/node/dotfiles/config/kitty/kitty.conf", "a") as f:
         f.write("\n# new in this version\n")
+    with open(payload / "editions/node/mode.sh", "a") as f:
+        f.write("\nAUR_PACKAGES+=(new-from-the-aur)\nOFFICIAL_PACKAGES+=(new-from-arch)\n")
     lists.add(NEXT, copy, payload / "versions", ["node"])
     pretend.forget(copy)
     return copy
@@ -228,6 +230,10 @@ class Installing(OnNode):
         self.assertEqual(ku.read_release(self.machine.path("etc/khione/release"))["VERSION"], NEXT)
         self.assertEqual(self.machine.text("/etc/one-off-ran"), f"node {USER} /{HOME}\n")
         self.assertFalse(self.machine.path("etc/one-off-not-here").exists())
+        # Its new packages are here, and nothing is left of the rule that building one takes.
+        for name in ("new-from-the-aur", "new-from-arch"):
+            self.assertTrue(self.machine.path(f"pretend/installed/{name}").exists(), name)
+        self.assertEqual([path for path in self.machine.files() if path.startswith("etc/sudoers.d/")], [])
         self.assertIn("# new in this version", self.machine.text(f"/{HOME}/.config/kitty/kitty.conf"))
         self.assertFalse(self.machine.path("var/lib/khione/update").exists(), "what was fetched is still there")
         # It trusts what this version says from now on, and not the key that was dropped.
@@ -241,7 +247,7 @@ class Installing(OnNode):
         self.machine.path("etc/one-off-ran").unlink()
         after = whole.steady(self.machine.files())
         # When it last looked, and the cursor's pictures: both the theme and Khione bring those.
-        others = {path for path in after if path.startswith((f"{HOME}/.local/state/", f"{HOME}/.icons/"))}
+        others = {path for path in after if path.startswith((f"{HOME}/.local/state", f"{HOME}/.icons/"))}
         self.assertEqual(whole.differences(before, after, {*before, *after} - others), {})
         self.assertIn(f"This is Khione {NEW}.", self.run_as_user("status").stdout)
         done = self.run_as_root("undo")

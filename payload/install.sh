@@ -127,8 +127,10 @@ if [[ "$(id -u)" -ne 0 ]]; then
 fi
 
 write_sudoers_rule() {
-  local content
-  content="$ARCH_USER ALL=(ALL) NOPASSWD: /usr/bin/pacman"
+  local content until=""
+  # It's taken away again, but the computer may go off before that.
+  ! updating || until="NOTAFTER=$(date -u -d "+3 hours" +%Y%m%d%H%M%SZ) "
+  content="$ARCH_USER ALL=(ALL) ${until}NOPASSWD: /usr/bin/pacman"
 
   if [[ "$(id -u)" -eq 0 ]]; then
     printf '%s\n' "$content" >"$TEMP_SUDOERS"

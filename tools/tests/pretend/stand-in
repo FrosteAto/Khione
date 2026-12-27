@@ -57,7 +57,7 @@ case "$name" in
     drop=(setpriv --reuid "$user" --regid "$user" --init-groups env HOME="/home/$user" USER="$user" LOGNAME="$user")
     if [[ "$1" == yay && "$2" == -S* ]]; then
       # yay itself asks sudo for pacman, which only works with the installer's temporary rule.
-      grep -qs "^$user ALL=(ALL) NOPASSWD: /usr/bin/pacman$" /etc/sudoers.d/* || fail "a password is required"
+      grep -qsE "^$user ALL=\(ALL\) (NOTAFTER=[0-9]{14}Z )?NOPASSWD: /usr/bin/pacman$" /etc/sudoers.d/* || fail "a password is required"
       "${drop[@]}" "$@" || exit
       for package in "${@:3}"; do
         [[ "$package" != -* ]] || continue
