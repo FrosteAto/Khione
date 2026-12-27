@@ -6,6 +6,9 @@ downloads are stand-ins (pretend/stand-in) which put in place what the rest of a
 Everything else is real, so what payload/install.sh leaves behind can be looked at afterwards.
 
     machine = Machine("server"); machine.install(); machine.path("/etc/ufw").iterdir()
+
+It can also install an earlier release (release("3.4.0")), for somebody with another name, and
+with a graphics card, to see how those differ.
 """
 import os
 import shutil
@@ -111,11 +114,11 @@ SOURCES = {
 
 PAM = "".join(f"{kind:<10} include      system-local-login\n" for kind in ("auth", "account", "session", "password"))
 ETC = {
-    "passwd": f"root:x:0:0::/root:/usr/bin/bash\nnobody:x:65534:65534::/:/usr/bin/nologin\n"
-              f"{USER}:x:1000:1000::/home/{USER}:/usr/bin/bash\n",
-    "group": f"root:x:0:root\nvideo:x:985:\nrender:x:989:\nrealtime:x:962:\nnobody:x:65534:\n{USER}:x:1000:\n",
-    "shadow": f"root:!:20000::::::\n{USER}:!:20000:0:99999:7:::\n",
-    "gshadow": f"root:::root\n{USER}:!::\n",
+    "passwd": "root:x:0:0::/root:/usr/bin/bash\nnobody:x:65534:65534::/:/usr/bin/nologin\n"
+              "@USER@:x:1000:1000::/home/@USER@:/usr/bin/bash\n",
+    "group": "root:x:0:root\nvideo:x:985:\nrender:x:989:\nrealtime:x:962:\nnobody:x:65534:\n@USER@:x:1000:\n",
+    "shadow": "root:!:20000::::::\n@USER@:!:20000:0:99999:7:::\n",
+    "gshadow": "root:::root\n@USER@:!::\n",
     "login.defs": "SYS_UID_MIN 500\nSYS_UID_MAX 999\nSYS_GID_MIN 500\nSYS_GID_MAX 999\nCREATE_HOME no\nUSERGROUPS_ENAB yes\n",
     "hostname": "Khione-Test\n",
     "pacman.conf": "[options]\n\n[extra]\nInclude = /etc/pacman.d/mirrorlist\n\n#[multilib]\n#Include = /etc/pacman.d/mirrorlist\n",
@@ -148,7 +151,8 @@ root="$1"; shift 2
 exec chroot "$root" /usr/bin/env -i HOME=/root USER=root LOGNAME=root LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin "$@"
 """
 NAMESPACE = ["unshare", "--user", "--map-auto", "--map-root-user"]
-_image = None
+_images = {}
+_releases = {}
 
 
 def missing():
@@ -159,20 +163,31 @@ def missing():
     return tried.stderr.strip()
 
 
-def image():
+def image(source=REPO):
     """The installer as an installed computer gets it: the ISO keeps no execute permissions, and only
-    *.sh files get theirs back."""
-    global _image
-    if _image is None:
-        _image = tempfile.TemporaryDirectory(prefix="khione-payload-")
-        target = Path(_image.name)
-        shutil.copy(REPO / "install.sh", target)
-        shutil.copytree(REPO / "payload", target / "payload", symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
+    *.sh files get theirs back. The source is a copy of Khione, like this one or an earlier release."""
+    source = Path(source)
+    if source not in _images:
+        _images[source] = tempfile.TemporaryDirectory(prefix="khione-payload-")
+        target = Path(_images[source].name)
+        shutil.copy(source / "install.sh", target)
+        shutil.copytree(source / "payload", target / "payload", symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
         for path in target.rglob("*"):
             if path.is_file() and not path.is_symlink():
                 path.chmod(0o755 if path.suffix == ".sh" else 0o644)
         target.chmod(0o755)
-    return _image.name
+    return _images[source].name
+
+
+def release(version):
+    """A copy of Khione as it was released."""
+    if version not in _releases:
+        _releases[version] = tempfile.TemporaryDirectory(prefix=f"khione-{version}-")
+        archive = subprocess.run(["git", "-C", REPO, "archive", f"v{version}", "install.sh", "payload"], capture_output=True)
+        if archive.returncode:
+            raise AssertionError(f"Khione {version} isn't here. Get it with: git fetch --depth 1 origin tag v{version}")
+        subprocess.run(["tar", "-x", "-C", _releases[version].name], input=archive.stdout, check=True)
+    return Path(_releases[version].name)
 
 
 def write(path, content):
@@ -184,11 +199,11 @@ def write(path, content):
 
 
 class Machine:
-    def __init__(self, edition):
-        self.edition = edition
+    def __init__(self, edition, source=REPO, user=USER, graphics=False):
+        self.edition, self.source, self.user = edition, source, user
         self.root = Path(tempfile.mkdtemp(prefix=f"khione-pretend-{edition}-"))
         self.root.chmod(0o755)
-        for folder in ("host", "dev", "proc", "run", "tmp", "root", "opt/khione", f"home/{USER}", "etc/sudoers.d",
+        for folder in ("host", "dev", "proc", "run", "tmp", "root", "opt/khione", f"home/{user}", "etc/sudoers.d",
                        "etc/systemd/system", "etc/sysctl.d", "etc/modules-load.d", "etc/udev/rules.d", "etc/makepkg.conf.d",
                        "etc/audit/rules.d", "etc/pacman.d/hooks", "usr/bin", "usr/lib/systemd/system", "usr/local/bin",
                        "usr/share/applications", "usr/share/polkit-1/actions", "var/cache/pacman/pkg", "var/lib", "var/log", "var/tmp",
@@ -210,12 +225,15 @@ class Machine:
         for name in STAND_INS:
             write(self.root / "usr/bin" / name, STAND_IN)
         for name, text in ETC.items():
-            write(self.root / "etc" / name, text)
+            write(self.root / "etc" / name, text.replace("@USER@", user))
+        if graphics:
+            for name, text in {"class": "0x030000\n", "vendor": "0x8086\n"}.items():
+                write(self.root / "pretend/pci/0000:00:02.0" / name, text)
         for package, files in PACKAGES.items():
             for name, content in files.items():
                 write(self.root / "pretend/packages" / package / name, content)
-        for package, user in USERS.items():
-            write(self.root / "pretend/users" / package, user)
+        for package, account in USERS.items():
+            write(self.root / "pretend/users" / package, account)
         for name, text in SOURCES.items():
             write(self.root / "pretend/sources" / name, text)
         shutil.copy(STAND_IN, self.root / "pretend/stand-in")
@@ -225,14 +243,14 @@ class Machine:
         (self.root / "pretend/calls").touch()
         (self.root / "pretend/calls").chmod(0o666)
         try:
-            self.run(["bash", "-c", f"chown -R {USER}: /home/{USER} && pacman -S base base-devel git networkmanager"])
+            self.run(["bash", "-c", f"chown -R {user}: /home/{user} && pacman -S base base-devel git networkmanager"])
         except BaseException:
             self.remove()
             raise
 
     def run(self, command, check=True, **options):
         done = subprocess.run([*NAMESPACE, "--mount", "--net", "--uts", "--ipc", "--pid", "--fork", "--kill-child", "--",
-                               "/bin/bash", "-c", ENTER, "enter", str(self.root), image(), *map(str, command)],
+                               "/bin/bash", "-c", ENTER, "enter", str(self.root), image(self.source), *map(str, command)],
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600, **options)
         if check and done.returncode:
             raise AssertionError(f"{command} on the pretend {self.edition}: {done.returncode}\n{done.stdout[-4000:]}{done.stderr[-4000:]}")
@@ -240,7 +258,7 @@ class Machine:
 
     def install(self, check=True):
         """The way the ISO does it."""
-        return self.run(["env", f"MODE={self.edition}", "stdbuf", "-oL", "-eL", "bash", "/opt/khione/install.sh"], check)
+        return self.run(["env", f"MODE={self.edition}", "KHIONE_PCI_DIR=/pretend/pci", "stdbuf", "-oL", "-eL", "bash", "/opt/khione/install.sh"], check)
 
     def files(self):
         """Everything on it, by path: (kind and permissions, owner, what's in it)."""
