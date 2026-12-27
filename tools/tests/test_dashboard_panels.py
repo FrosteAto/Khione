@@ -6,6 +6,8 @@ opened in a real browser with what the real collectors and scripts make of a bus
 See browser.py and pretend_server.py.
 """
 import copy
+import base64
+import hashlib
 import json
 import re
 import sys
@@ -38,7 +40,15 @@ window.show = async (name, states, narrow) => {
 window.at = (id) => root.getElementById(id);
 window.ready = true;
 </script>"""
-MARKED = b"window.marked = {parse: (text) => { if (text === 'broken') throw new Error(text); return '<p class=\"done\">' + text + '</p>'; }};"
+# Hands over what the page wants to decide about itself, as the real one does.
+MARKED = b"""window.marked = {Marked: class {
+  constructor(options) { this.page = options.renderer; }
+  parse(text) {
+    if (text === "broken") throw new Error(text);
+    return '<p class="done">' + text.replace(/<[^>]+>/g, (html) => this.page.html(html))
+      .replace(/\\[(.*?)\\]\\((.*?)\\)/g, (_, words, href) => this.page.link(href, null, words) || `<a href="${href}">${words}</a>`) + "</p>";
+  }
+}};"""
 LEAFLET = b"""window.maps = {frames: [], views: []};
 const layer = () => ({addTo() { return this; }, setUrl(url) { maps.frames.push(url); }});
 window.L = {map: () => ({setView(...view) { maps.views.push(view); return this; }}), marker: layer, divIcon: () => ({}),
@@ -47,6 +57,8 @@ RADAR = json.dumps({"radar": {"past": [{"time": 1798330000 + 600 * n, "path": f"
                               "nowcast": [{"time": 1798337200 + 600 * n, "path": f"/v2/soon/{n}"} for n in range(3)]}}).encode()
 CDN = "https://cdnjs.cloudflare.com/ajax/libs/"
 OUTSIDE = {CDN + "marked/": "/marked.js", CDN + "leaflet/": "/leaflet.js", "https://api.rainviewer.com/public/": "/radar.json"}
+# The pages say what fingerprint each outside script has, and these stand-ins have their own.
+REAL = re.compile(rb'integrity: "sha384-([A-Za-z0-9+/=]+)"')
 ALLOWED = (*OUTSIDE, "https://fonts.googleapis.com/", "https://fonts.gstatic.com/")
 
 
@@ -122,6 +134,9 @@ class Case(unittest.TestCase):
     def setUpClass(cls):
         cls.states = busy()
         files = {f"/panels/{path.name}": path for path in (DASHBOARD / "panels").iterdir()}
+        for page, script in {"todo": MARKED, "weather": LEAFLET}.items():
+            fingerprint = b'integrity: "sha384-' + base64.b64encode(hashlib.sha384(script).digest()) + b'"'
+            files[f"/panels/{page}.js"] = REAL.sub(fingerprint, (DASHBOARD / f"panels/{page}.js").read_bytes())
         cls.browser = Browser({**files, "/index.html": PAGE, "/marked.js": MARKED, "/leaflet.js": LEAFLET, "/radar.json": RADAR}, OUTSIDE)
         cls.addClassCleanup(cls.browser.close)
         cls.js = cls.browser.js
@@ -188,7 +203,7 @@ class EveryPage(Case):
             self.assertLessEqual(set(re.findall(r'"pyscript",\s*"(\w+)"', text)), services, name)
 
     def test_there_are_no_others(self):
-        self.assertEqual({path.stem for path in (DASHBOARD / "panels").iterdir()} - {"_tokens"}, set(PANELS))
+        self.assertEqual({path.stem for path in (DASHBOARD / "panels").iterdir()} - {"_tokens", "_panel"}, set(PANELS))
         shown = {row["url_path"].removeprefix("khione-"): row for row in settings()["panel_custom"]}
         self.assertEqual(set(shown), set(PANELS))
         for name, row in shown.items():
@@ -196,7 +211,7 @@ class EveryPage(Case):
             self.assertEqual(row["name"], f"khione-{name}-panel")
             # Home Assistant asks first, unless it's told the page's outside scripts are fine.
             text = (DASHBOARD / f"panels/{name}.js").read_text()
-            self.assertEqual(bool(row.get("trust_external_script")), 'createElement("script")' in text, name)
+            self.assertEqual(bool(row.get("trust_external_script")), "_loadScript(" in text, name)
 
     def test_with_everything(self):
         for name in PANELS:
@@ -406,10 +421,6 @@ class Security(Case):
         self.click("btn-hide-local")
         self.assertEqual(len(self.js(rows)), 6)
 
-    def test_it_agrees_with_the_home_page(self):
-        body = [re.search(r"function computeCritical\(.*?\n}\n", (DASHBOARD / f"panels/{name}.js").read_text(), re.S)[0] for name in ("home", "security")]
-        self.assertEqual(*body)
-
 
 class Todo(Case):
     CARDS = "return [...root.querySelectorAll('.note-card')].map((c) => [c.querySelector('input').value, c.querySelector('.note-body').innerHTML])"
@@ -422,6 +433,13 @@ class Todo(Case):
             ["Milk", '<div class="note-body-view" data-action="body-view"><p class="done">**two** pints\nand bread</p></div>']])
         self.click("btn-add-note")
         self.assertEqual(self.calls(), [["pyscript", "khione_todo_add_card", {}]])
+
+    def test_a_note_cant_bring_a_program(self):
+        body = "<img src=x onerror=alert(1)> [a](javascript:alert) [b](https://example.org/)"
+        states = {**self.states, "sensor.khione_todo_cards": {"state": "1", "attributes": {"cards": [{"id": "a", "title": "x", "body": body}]}}}
+        self.show("todo", states)
+        self.browser.until("root.querySelector('.done')")
+        self.assertIn('<p class="done">&lt;img src=x onerror=alert(1)&gt; a <a href="https://example.org/">b</a></p>', self.js(self.CARDS)[0][1])
 
     def test_before_the_markdown_reader_is_there(self):
         """No internet: your words, as you wrote them."""

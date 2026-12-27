@@ -1,10 +1,16 @@
-// payload/editions/server/ha-dashboard/panels/todo.js
-// Khione TODO custom panel. Post-it-note style cards with a markdown
-// body each -- add, edit (click the body to edit raw markdown, blur to
-// save + re-render), delete. See _tokens.js for shared tokens/theme.
-import { SHARED_TOKENS_CSS, ensureGoogleFontsLoaded, initTheme, toggleTheme, ensureMobileMenuButton, setMobileMenuButtonVisible } from "./_tokens.js";
+// The TODO page: notes in Markdown. Clicking one opens its text, and clicking away saves it.
+import { KhionePanel, escapeHtml, webLink } from "./_panel.js";
 
-const MARKED_SRC = "https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.6/marked.min.js";
+const MARKED = {
+  src: "https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.6/marked.min.js",
+  integrity: "sha384-odPBjvtXVM/5hOYIr3A1dB+flh0c3wAT3bSesIOqEGmyUA4JoKf/YTWy0XKOYAY7",
+};
+// A note is text: HTML in it is shown and not used, and it only links to web pages.
+const NOTES = {
+  html: (html) => escapeHtml(html),
+  link: (href, title, text) => (webLink(href) ? false : text),  // false: as marked does it
+  image: (href, title, text) => (webLink(href) ? false : text),
+};
 
 const PAGE_CSS = `
 :host{
@@ -128,102 +134,32 @@ const PAGE_SHELL_HTML = `
 </main>
 `;
 
-function escapeHtml(s) {
-  return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-  }[c]));
-}
+class KhioneTodoPanel extends KhionePanel {
+  static css = PAGE_CSS;
+  static html = PAGE_SHELL_HTML;
 
-class KhioneTodoPanel extends HTMLElement {
   constructor() {
     super();
-    this._root = this.attachShadow({ mode: "open" });
-    this._rendered = false;
-    // Card ids currently showing the raw-markdown textarea instead of
-    // the rendered view -- survives across re-renders triggered by
-    // unrelated hass state updates while someone's mid-edit elsewhere.
+    // The notes whose text is open for editing.
     this._editingBody = new Set();
   }
 
-  set hass(hass) {
-    this._hass = hass;
-    this._render();
-  }
-  set narrow(narrow) {
-    this._narrow = narrow;
-    setMobileMenuButtonVisible(this, narrow);
-  }
-  set route(r) {}
-  set panel(p) {}
-
-  _render() {
-    if (!this._hass) return;
-    if (!this._rendered) {
-      ensureGoogleFontsLoaded();
-      this._root.innerHTML = `<style>${SHARED_TOKENS_CSS}${PAGE_CSS}</style>${PAGE_SHELL_HTML}`;
-      initTheme(this);
-      ensureMobileMenuButton(this);
-      setMobileMenuButtonVisible(this, this._narrow);
-      this._bindStaticHandlers();
-      this._loadMarked();
-      this._rendered = true;
-    }
-    this._renderLiveData();
-  }
-
-  _bindStaticHandlers() {
-    const btn = this._root.getElementById("theme-toggle");
-    const icon = this._root.getElementById("theme-toggle-icon");
-    const paintIcon = (theme) => {
-      if (!icon) return;
-      icon.innerHTML = theme === "dark" ? '<use href="#i-sun"></use>' : '<use href="#i-moon"></use>';
-    };
-    paintIcon(this.getAttribute("data-theme") || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
-    if (btn) {
-      btn.addEventListener("click", () => {
-        const next = toggleTheme(this);
-        paintIcon(next);
-      });
-    }
-
-    const addBtn = this._root.getElementById("btn-add-note");
-    if (addBtn) {
-      addBtn.addEventListener("click", () => {
-        this._hass.callService("pyscript", "khione_todo_add_card", {});
-      });
-    }
-  }
-
-  // marked ships as a classic <script src>; innerHTML never executes
-  // <script> tags (shadow DOM or not), so it has to be created and
-  // appended programmatically -- same technique weather.js uses for
-  // Leaflet. Runs once, in the one-time render branch.
-  _loadMarked() {
-    if (window.marked) {
-      this._markedReady = true;
-      return;
-    }
-    const script = document.createElement("script");
-    script.src = MARKED_SRC;
-    script.onload = () => {
-      this._markedReady = true;
+  _start() {
+    this._root.getElementById("btn-add-note").addEventListener("click", () => {
+      this._hass.callService("pyscript", "khione_todo_add_card", {});
+    });
+    this._loadScript(MARKED, () => {
+      this._marked = new window.marked.Marked({ renderer: NOTES });
       this._renderLiveData();
-    };
-    this._root.appendChild(script);
+    });
   }
 
   _renderMarkdown(raw) {
-    if (!raw) return "";
-    if (this._markedReady && window.marked) {
-      try {
-        return window.marked.parse(raw);
-      } catch (e) {
-        // Malformed input shouldn't take the whole card down -- fall
-        // through to the escaped-plain-text rendering below.
-      }
+    try {
+      if (this._marked) return this._marked.parse(raw);
+    } catch (e) {
+      // Something marked can't read. Then it's shown as it was written, like before marked is there.
     }
-    // Before marked loads (or if parsing throws), still show the text
-    // -- escaped, with line breaks -- rather than leaving the card blank.
     return escapeHtml(raw).replace(/\n/g, "<br>");
   }
 
@@ -237,14 +173,9 @@ class KhioneTodoPanel extends HTMLElement {
     const root = this._root;
     const grid = root.getElementById("todo-grid");
 
-    // hass pushes a new object on basically every entity change system-
-    // wide, not just this panel's own sensor -- rebuilding the grid's
-    // innerHTML on every single one wiped out whatever title/body text
-    // was mid-typing (confirmed live: unusable, reload every ~1s).
-    // Skip the rebuild entirely while focus is inside the grid; the
-    // save-on-blur handlers already trigger a fresh render once editing
-    // actually finishes, so nothing is lost by waiting.
-    if (grid && grid.contains(root.activeElement)) return;
+    // This runs whenever anything in the house changes, and would throw away what somebody is
+    // typing. Clicking away saves it, and that brings the next one.
+    if (grid.contains(root.activeElement)) return;
 
     const cards = this._cardsFromHass();
 
@@ -268,9 +199,6 @@ class KhioneTodoPanel extends HTMLElement {
       );
     }).join("");
 
-    // The grid's innerHTML is fully replaced on every render, so old
-    // nodes (and their listeners) are discarded wholesale -- fresh
-    // listeners on the new nodes each time, nothing to unbind by hand.
     this._bindGridHandlers(grid);
   }
 

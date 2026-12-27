@@ -1,35 +1,9 @@
-// payload/editions/server/ha-dashboard/panels/home.js
-// Khione Home custom panel. Rewritten from the original "Today" section +
-// bento grid layout into a Hero+Rail layout (one big weather/clothing/news
-// column + one dense status rail), ported from the approved mockup
-// scratchpad dashboard-sim/concepts.html's Concept 3 after several rounds
-// of visual iteration there. See _tokens.js for the shared brand
-// tokens/theme toggle, and weather.js for the sibling panel this follows
-// the same wrapper mechanics as.
-import { SHARED_TOKENS_CSS, ensureGoogleFontsLoaded, initTheme, toggleTheme, ensureMobileMenuButton, setMobileMenuButtonVisible } from "./_tokens.js";
+// The Home page: the weather with what to wear, the news, and how the server is doing.
+import { KhionePanel, escapeHtml, webLink, fmtAgo, timeAgo, conditionLabel, computeCritical } from "./_panel.js";
 
-// ---------------------------------------------------------------------------
-// PAGE_CSS — see _tokens.js for why `:host`/`:host([data-theme=...])` are
-// used instead of `:root`/`body` (shadow DOM has no real <body>, and
-// :root never matches inside a shadow tree). `--khione-deep`, `--shadow-c`,
-// `--ink-rgb`, `--font-display`, `--font-body`, `--font-script` have no
-// shared-token equivalent, so they're page-local, declared in :host below.
-// ---------------------------------------------------------------------------
 const PAGE_CSS = `
 :host{
-  /* Single, non-scrolling screen. SHARED_TOKENS_CSS's min-height:100vh
-     keeps the background filled on a short page; this flex column lets
-     main (flex:1) absorb extra height on a TALL one. Unlike the
-     previous layout, main is now a single-row grid (hero col + rail),
-     not multiple stacked sections -- there's nothing left to spread
-     leftover height between as artificial gaps, which was the actual
-     cause of the "dead space" this layout replaced. Any true leftover
-     on an unusually tall screen just sits below the grid as one
-     ordinary margin -- not three. No footer anymore either: it was
-     just a stray "Khione · home dashboard" caption, not worth the
-     space it used to take (and its old banded background, removed
-     first, was the other half of a top/bottom bracket with the
-     since-removed hero header). */
+  /* One screen: main takes what height there is. */
   display:flex;
   flex-direction:column;
   --khione-deep:var(--green-ink);
@@ -161,14 +135,8 @@ main{ flex:1 1 auto; display:grid; grid-template-columns: 1.65fr 1fr; gap: 1.4re
 .weather-stats b{ font-size:1.1rem; }
 .weather-stats b + span{ display:block; font-size:.7rem; color: var(--muted); text-transform:uppercase; letter-spacing:.04em; margin-top:.15rem; }
 
-/* Ambient particles -- a condition-keyed field of small animated motes
-   behind the card's real content. Every condition HA can report (see
-   CONDITION_LABEL below) gets one via PARTICLE_RECIPE -- nothing falls
-   through to a blank card. Content siblings get position+z-index so
-   they paint above the particle layer -- an absolutely-positioned
-   element paints above static siblings by default regardless of DOM
-   order, so without this the particles would sit on top of the text
-   instead of behind it. */
+/* Small moving things behind the weather card's words, as PARTICLE_RECIPE says for each kind of
+   weather. The words need a position and z-index of their own, or the particles are drawn over them. */
 .weather-particles{ position:absolute; inset:0; overflow:hidden; pointer-events:none; z-index:0; }
 .weather-particles .p{ position:absolute; top:-8%; opacity:0; }
 .weather-particles .p.rain{ width:2px; height:14px; border-radius:1px; background:linear-gradient(to bottom, transparent, rgba(64,196,219,.55)); animation-name:p-fall; animation-timing-function:linear; animation-iteration-count:infinite; }
@@ -297,8 +265,7 @@ main{ flex:1 1 auto; display:grid; grid-template-columns: 1.65fr 1fr; gap: 1.4re
    sensors), so this wraps rather than assuming a fixed set of columns. */
 .temp-mini-wrap{ display:flex; flex-wrap:wrap; gap: .5rem 1.3rem; }
 
-
-.sys-badge{ display:inline-flex; align-items:center; gap:.4rem; background: color-mix(in srgb, var(--khione-yellow) 24%, var(--card-bg)); color: var(--yellow-ink); font-weight:800; font-size:.76rem; padding:.3rem .7rem; border-radius:999px; }
+.sys-badge{ display:inline-flex; align-items:center; gap:.4rem; background: color-mix(in srgb, var(--khione-yellow) 24%, var(--card-bg)); color: var(--yellow-ink); font-weight:800; font-size:.76rem; padding:.3rem .7rem; border-radius:1rem; }
 .sys-badge.urgent{ background: var(--accent); color: var(--on-accent); animation: badgePulse 2.4s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce){ .sys-badge.urgent{ animation:none; } }
 @keyframes badgePulse{ 0%,100%{ box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); } 50%{ box-shadow: 0 0 0 6px transparent; } }
@@ -319,17 +286,7 @@ main{ flex:1 1 auto; display:grid; grid-template-columns: 1.65fr 1fr; gap: 1.4re
      space-between still respects, giving the stacked rail reasonable
      breathing room regardless of how tall the hero column ends up. */
   .rail-groups{ gap: 1.8rem; }
-  /* Same root cause hits .hero-weather-card and .news-card even harder:
-     both have overflow:hidden (news-card also has an explicit
-     min-height:0), and a flex item with overflow != visible has an
-     automatic minimum size of 0 per spec -- so once the grid row no
-     longer forces a tall shared height, these two can get squeezed to
-     near nothing. .hero-weather-card's justify-content:center then
-     clips the result from BOTH ends at once (confirmed live: the
-     clothing section at the bottom and the top of the card's own text
-     both went invisible), and .news-card's overflow:auto feed just
-     shows an empty box. An explicit floor fixes both the same way the
-     rail-groups gap above does. */
+  /* The same for these two. What hides its overflow may shrink to nothing. */
   .hero-weather-card{ flex:none; min-height: 460px; }
   .news-card{ min-height: 340px; }
 }
@@ -341,12 +298,6 @@ main{ flex:1 1 auto; display:grid; grid-template-columns: 1.65fr 1fr; gap: 1.4re
 }
 `;
 
-// ---------------------------------------------------------------------------
-// PAGE_SHELL_HTML — icon <symbol> defs kept byte-for-byte from the previous
-// layout (including i-play/i-toggle, now unused by any element here but
-// harmless to keep). Dynamic content (news, disks, temps, rail mini-stats)
-// gets an empty container filled by _renderLiveData().
-// ---------------------------------------------------------------------------
 const PAGE_SHELL_HTML = `
 <svg class="sr-only" aria-hidden="true" focusable="false">
   <symbol id="i-cloud-sun" viewBox="0 0 24 24">
@@ -360,10 +311,6 @@ const PAGE_SHELL_HTML = `
   </symbol>
   <symbol id="i-droplet" viewBox="0 0 24 24">
     <path d="M12 3.6c2.9 3.6 5.6 7.1 5.5 10.4-.1 3.2-2.5 5.7-5.5 5.7s-5.5-2.5-5.5-5.7c-.1-3.3 2.6-6.8 5.5-10.4z"/>
-  </symbol>
-  <symbol id="i-thermo" viewBox="0 0 24 24">
-    <path d="M10.6 14.6V5.8c0-1 .8-1.9 1.9-1.9s1.9.9 1.9 1.9v8.8c1 .6 1.7 1.8 1.7 3.1 0 2-1.6 3.6-3.6 3.6s-3.6-1.6-3.6-3.6c0-1.3.7-2.5 1.7-3.1z"/>
-    <path d="M13.4 8.1h1.3M13.4 10.5h1.3M13.4 12.9h1.3" stroke-linecap="round"/>
   </symbol>
   <symbol id="i-jacket" viewBox="0 0 24 24">
     <path d="M8.3 4.3 12 6.6l3.7-2.3 3.1 2.5-2.4 2.6.1 9.7c0 .9-.7 1.6-1.6 1.6H9.1c-.9 0-1.6-.7-1.6-1.6V9.4L5.2 6.8z"/>
@@ -387,11 +334,6 @@ const PAGE_SHELL_HTML = `
     <path d="M4.3 5.7c3.4-.6 6.9-.6 10.3 0 1.6.3 2.7 1.2 2.7 2.6v9.2c0 .9-.8 1.5-1.7 1.4-3.7-.5-7.6-.5-11.3 0-.9.1-1.7-.5-1.7-1.4V8.3c0-1.4 1.1-2.3 1.7-2.6z"/>
     <path d="M6.4 9.4h7M6.4 12h9.3M6.4 14.5h9.3" stroke-linecap="round"/>
   </symbol>
-  <symbol id="i-terminal" viewBox="0 0 24 24">
-    <path d="M4.3 6.5c0-1 .8-1.8 1.9-1.9 3.9-.3 7.8-.3 11.7 0 1.1.1 1.9.9 1.9 1.9v9.8c0 1-.8 1.8-1.9 1.9-3.9.3-7.8.3-11.7 0-1.1-.1-1.9-.9-1.9-1.9z"/>
-    <path d="M7.6 10.1 10 12l-2.4 2" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M11.6 14.3h3.3" stroke-linecap="round"/>
-  </symbol>
   <symbol id="i-server" viewBox="0 0 24 24">
     <path d="M4.6 5.6c0-.7.6-1.2 1.4-1.3 4-.3 8-.3 12 0 .8.1 1.4.6 1.4 1.3v3.3c0 .7-.6 1.2-1.4 1.3-4 .3-8 .3-12 0-.8-.1-1.4-.6-1.4-1.3z"/>
     <path d="M4.6 13.1c0-.7.6-1.2 1.4-1.3 4-.3 8-.3 12 0 .8.1 1.4.6 1.4 1.3v3.3c0 .7-.6 1.2-1.4 1.3-4 .3-8 .3-12 0-.8-.1-1.4-.6-1.4-1.3z"/>
@@ -402,36 +344,16 @@ const PAGE_SHELL_HTML = `
     <path d="M8.6 8.3c-.3 0-.3 0-.3.3v6.8c0 .3 0 .3.3.3h6.8c.3 0 .3 0 .3-.3V8.6c0-.3 0-.3-.3-.3z"/>
     <path d="M10 8.3V5.6M14 8.3V5.6M10 18.4v-2.7M14 18.4v-2.7M8.3 10H5.6M8.3 14H5.6M18.4 10h-2.7M18.4 14h-2.7" stroke-linecap="round"/>
   </symbol>
-  <symbol id="i-memory" viewBox="0 0 24 24">
-    <path d="M5.6 6.7c0-.6.5-1.1 1.1-1.1h10.6c.6 0 1.1.5 1.1 1.1v9.6c0 .6-.5 1.1-1.1 1.1H6.7c-.6 0-1.1-.5-1.1-1.1z"/>
-    <path d="M8 17.4v1.6M11 17.4v1.6M14 17.4v1.6M17 17.4v1.6" stroke-linecap="round"/>
-  </symbol>
   <symbol id="i-disk" viewBox="0 0 24 24">
     <path d="M4.3 12c0-4.3 3.4-7.7 7.7-7.7s7.7 3.4 7.7 7.7-3.4 7.7-7.7 7.7-7.7-3.4-7.7-7.7z"/>
     <path d="M12 10.2c1 0 1.8.8 1.8 1.8s-.8 1.8-1.8 1.8-1.8-.8-1.8-1.8.8-1.8 1.8-1.8z"/>
     <path d="M12 4.3v4.3" stroke-linecap="round"/>
-  </symbol>
-  <symbol id="i-gauge" viewBox="0 0 24 24">
-    <path d="M4.6 15.8c-1.1-4.6 1.8-9.3 6.5-10.4 4.7-1.1 9.4 1.8 10.5 6.4.5 2 .3 4-.5 5.8" stroke-linecap="round"/>
-    <path d="M12 15.3 15 10" stroke-linecap="round"/>
-    <circle cx="12" cy="15.3" r=".9" fill="currentColor" stroke="none"/>
   </symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24">
     <path d="M5.8 12c0-3.4 2.8-6.2 6.2-6.2 2.3 0 4.3 1.2 5.4 3.1" stroke-linecap="round"/>
     <path d="M15.6 5.6l1.8 3.3-3.6.4" stroke-linecap="round" stroke-linejoin="round"/>
     <path d="M18.2 12c0 3.4-2.8 6.2-6.2 6.2-2.3 0-4.3-1.2-5.4-3.1" stroke-linecap="round"/>
     <path d="M8.4 18.4l-1.8-3.3 3.6-.4" stroke-linecap="round" stroke-linejoin="round"/>
-  </symbol>
-  <symbol id="i-clock" viewBox="0 0 24 24">
-    <path d="M4.3 12c0-4.3 3.4-7.7 7.7-7.7s7.7 3.4 7.7 7.7-3.4 7.7-7.7 7.7-7.7-3.4-7.7-7.7z"/>
-    <path d="M12 7.6v4.6l3.3 2" stroke-linecap="round" stroke-linejoin="round"/>
-  </symbol>
-  <symbol id="i-play" viewBox="0 0 24 24">
-    <path d="M7.6 5.8c0-.8.9-1.3 1.6-.9l9.4 5.6c.7.4.7 1.4 0 1.8l-9.4 5.6c-.7.4-1.6-.1-1.6-.9z"/>
-  </symbol>
-  <symbol id="i-toggle" viewBox="0 0 24 24">
-    <path d="M6.8 8.6h10.4c1.9 0 3.5 1.5 3.5 3.4 0 1.9-1.6 3.4-3.5 3.4H6.8c-1.9 0-3.5-1.5-3.5-3.4 0-1.9 1.6-3.4 3.5-3.4z"/>
-    <circle cx="17.2" cy="12" r="2.1" fill="currentColor" stroke="none"/>
   </symbol>
   <symbol id="i-sun" viewBox="0 0 24 24">
     <circle cx="12" cy="12" r="4.3"/>
@@ -651,60 +573,11 @@ const PAGE_SHELL_HTML = `
 
 `;
 
-// ---------------------------------------------------------------------------
-// Live-data helpers — small, bounded, pure functions so _renderLiveData()
-// stays a straight-line list of assignments. Every one returns a safe
-// display fallback ("—") rather than throwing on missing/malformed input.
-// ---------------------------------------------------------------------------
-
-// Same condition vocabulary as weather.js (duplicated locally, not imported
-// — weather.js isn't a shared module and isn't to be modified for this task).
-const CONDITION_LABEL = {
-  "clear-night": "Clear",
-  cloudy: "Cloudy",
-  exceptional: "Exceptional",
-  fog: "Fog",
-  hail: "Hail",
-  lightning: "Lightning",
-  "lightning-rainy": "Lightning, rain",
-  partlycloudy: "Partly cloudy",
-  pouring: "Heavy rain",
-  rainy: "Rain",
-  snowy: "Snow",
-  "snowy-rainy": "Sleet",
-  sunny: "Sunny",
-  windy: "Windy",
-  "windy-variant": "Windy",
-};
-
-// Shared with security.js's own copy of this exact function -- see that
-// file for the full explanation. Keep both bodies byte-identical.
-function computeCritical(secAttrs, sysAttrs, patAttrs, netAttrs) {
-  const reasons = [];
-  if (secAttrs.auditd_active === undefined) reasons.push("security data unavailable");
-  if (secAttrs.aide_status === "changes_detected") reasons.push("AIDE detected file changes");
-  if (secAttrs.auditd_active === false) reasons.push("auditd is down");
-  if (secAttrs.fail2ban_active === false) reasons.push("fail2ban is down");
-  if (secAttrs.crowdsec_active === false) reasons.push("CrowdSec is down");
-  const unusualOutbound = Number(netAttrs.unusual_outbound) || 0;
-  if (unusualOutbound > 0) reasons.push(unusualOutbound + " unusual outbound connection" + (unusualOutbound === 1 ? "" : "s"));
-  const secUpdates = Number(sysAttrs.security_updates) || 0;
-  if (secUpdates > 0) reasons.push(secUpdates + " known CVE" + (secUpdates === 1 ? "" : "s") + " on installed packages");
-  const newsUnread = Number(patAttrs.news_unread) || 0;
-  if (newsUnread > 0) reasons.push(newsUnread + " unread Arch News item" + (newsUnread === 1 ? "" : "s") + " blocking auto-updates");
-  return { critical: reasons.length > 0, reason: reasons.join("; ") };
-}
-
 // The rest get the cloud with the sun behind it.
 const CONDITION_ICON = {
   "clear-night": "i-moon", sunny: "i-sun", windy: "i-wind", "windy-variant": "i-wind",
   rainy: "i-droplet", pouring: "i-droplet", "lightning-rainy": "i-droplet", "snowy-rainy": "i-droplet", hail: "i-droplet",
 };
-
-function conditionLabel(condition) {
-  if (!condition) return "—";
-  return CONDITION_LABEL[condition] || condition.charAt(0).toUpperCase() + condition.slice(1);
-}
 
 // Which particle, and how many, per condition. Covers every condition
 // CONDITION_LABEL above knows about, so nothing falls through to a
@@ -762,49 +635,9 @@ function clampPct(n) {
   return Math.max(0, Math.min(100, n));
 }
 
-// shortcut: only handles GB/TB (matches the real disks.json shape); no
-// MB-scale rounding since every disk here is already GB+.
 function fmtGB(gb, useTb) {
   if (gb == null || isNaN(gb)) return "—";
   return useTb ? (gb / 1000).toFixed(1) + " TB" : Math.round(gb) + " GB";
-}
-
-function escapeHtml(s) {
-  return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-  }[c]));
-}
-
-// News links come from other people's feeds: only ever link to web pages.
-function webLink(url) {
-  return /^https?:\/\//i.test(url || "") ? url : "";
-}
-
-function timeAgo(dateStr) {
-  const t = Date.parse(dateStr);
-  if (isNaN(t)) return "—";
-  const diffMin = Math.max(0, Math.round((Date.now() - t) / 60000));
-  if (diffMin < 1) return "just now";
-  if (diffMin < 60) return diffMin + "m ago";
-  const diffH = Math.round(diffMin / 60);
-  if (diffH < 24) return diffH + "h ago";
-  return Math.round(diffH / 24) + "d ago";
-}
-
-// Collector-supplied timestamps are Unix epoch SECONDS, not an
-// ISO/RFC date string -- they come from systemd's own timestamp text
-// ("Tue 2026-11-17 00:38:34 GMT") converted with `date -d ... +%s` on
-// the collector side, because confirmed live that Date.parse can't
-// read systemd's format directly. null/undefined means "never happened
-// yet", not "unknown" -- every caller here treats them differently.
-function fmtAgo(epochSeconds) {
-  if (epochSeconds == null) return null;
-  const diffMin = Math.max(0, Math.round((Date.now() - epochSeconds * 1000) / 60000));
-  if (diffMin < 1) return "just now";
-  if (diffMin < 60) return diffMin + "m ago";
-  const diffH = Math.round(diffMin / 60);
-  if (diffH < 24) return diffH + "h ago";
-  return Math.round(diffH / 24) + "d ago";
 }
 
 function fmtUntil(epochSeconds) {
@@ -826,9 +659,7 @@ function clothingHeadline(state) {
   return state.split(/[(—]/)[0].trim() || state;
 }
 
-// Derives 1-2 short chips from the same known vocabulary, mirroring the
-// mockup's "Jumper / Light jacket / No brolly needed" style tags without
-// inventing a backend attribute that doesn't exist.
+// One or two short chips from the same phrases.
 function clothingChips(state) {
   if (!state) return [];
   const s = state.toLowerCase();
@@ -877,106 +708,42 @@ function buildFeedHtml(articles) {
     .join("");
 }
 
-// Each source feed caps at 10 (see collectors/ha-rss), so up to 30 are
-// genuinely available across the 3 feeds -- capped well above what
-// any one screen shows, not at a small fixed count, so the card always
-// has enough real headlines to fill its height; .feed's own
-// overflow:auto handles the rest as a scroll, not an overflow bug.
+// Three feeds with up to 10 each. The card scrolls.
 const NEWS_LIMIT = 20;
 
 function sortByPubDateDesc(articles) {
   return articles.slice().sort((a, b) => (Date.parse(b.pubDate) || 0) - (Date.parse(a.pubDate) || 0));
 }
 
-class KhioneHomePanel extends HTMLElement {
-  constructor() {
-    super();
-    this._root = this.attachShadow({ mode: "open" });
-    this._rendered = false;
-    this._clockInterval = null;
-  }
-
-  set hass(hass) {
-    this._hass = hass;
-    this._render();
-  }
-  set narrow(narrow) {
-    this._narrow = narrow;
-    setMobileMenuButtonVisible(this, narrow);
-  }
-  set route(route) {
-    this._route = route;
-  }
-  set panel(panel) {
-    this._panel = panel;
-  }
+class KhioneHomePanel extends KhionePanel {
+  static css = PAGE_CSS;
+  static html = PAGE_SHELL_HTML;
 
   connectedCallback() {
+    super.connectedCallback();
     this._scheduleClockTick();
   }
 
   disconnectedCallback() {
-    if (this._clockTimeout) {
-      clearTimeout(this._clockTimeout);
-      this._clockTimeout = null;
-    }
+    super.disconnectedCallback();
+    clearTimeout(this._clockTimeout);
+    this._clockTimeout = null;
   }
 
-  // A plain setInterval(fn, 1000) drifts under this panel's own load --
-  // every hass push re-renders news/disks/temps/etc (real DOM work), and
-  // whatever that steals from the "1000ms" budget each tick accumulates,
-  // so the clock visibly stutters/skips rather than ticking evenly.
-  // Recomputing the delay to the next real second boundary on every
-  // tick (instead of trusting a fixed interval to stay in sync) self-
-  // corrects instead of drifting.
+  // Waits for the next whole second each time. An interval of a second drifts, and the clock skips.
   _scheduleClockTick() {
     this._renderClock();
     const msToNextSecond = 1000 - new Date().getMilliseconds();
     this._clockTimeout = setTimeout(() => this._scheduleClockTick(), msToNextSecond);
   }
 
-  _render() {
-    if (!this._hass) return;
-    if (!this._rendered) {
-      ensureGoogleFontsLoaded();
-      this._root.innerHTML = `<style>${SHARED_TOKENS_CSS}${PAGE_CSS}</style>${PAGE_SHELL_HTML}`;
-      initTheme(this);
-      ensureMobileMenuButton(this);
-      setMobileMenuButtonVisible(this, this._narrow);
-      this._bindStaticHandlers();
-      this._rendered = true;
-      this._renderClock();
-    }
-    this._renderLiveData();
+  _start() {
+    this._renderClock();
   }
 
-  // Click handler + initial icon paint for the theme toggle — same
-  // mechanics as weather.js Step 4: initTheme(this)/toggleTheme(this), the
-  // custom element itself, never the shadow root.
-  _bindStaticHandlers() {
-    const btn = this._root.getElementById("theme-toggle");
-    const icon = this._root.getElementById("theme-toggle-icon");
-    const paintIcon = (theme) => {
-      if (!icon) return;
-      icon.innerHTML = theme === "dark" ? '<use href="#i-sun"></use>' : '<use href="#i-moon"></use>';
-    };
-    paintIcon(this.getAttribute("data-theme") || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
-    if (btn) {
-      btn.addEventListener("click", () => {
-        const next = toggleTheme(this);
-        paintIcon(next);
-      });
-    }
-  }
-
-  // The `hass` setter alone won't tick a clock (it only fires on entity
-  // state changes), so this is driven by _scheduleClockTick's self-
-  // correcting timeout loop instead. Independent of hass entirely — safe
-  // to call before the shell
-  // has even been painted (guarded by the element lookups below).
   _renderClock() {
     const root = this._root;
-    const clockEl = root && root.getElementById("clock");
+    const clockEl = root.getElementById("clock");
     if (!clockEl) return;
     const now = new Date();
     clockEl.textContent =
@@ -1000,13 +767,8 @@ class KhioneHomePanel extends HTMLElement {
     const clothing = hass.states["sensor.khione_clothing_recommendation"];
     const rssBbc = hass.states["sensor.khione_rss_bbc"];
     const rssLocal = hass.states["sensor.khione_rss_local"];
-    // HA fixes an entity_id at first registration and never re-slugs it
-    // from a later config edit -- an install from before
-    // configuration-snippet.yaml's one-word "ArchLinux" naming fix is
-    // stuck on the old two-word slug forever unless manually renamed.
-    // Confirmed live: this server's real entity is still
-    // sensor.khione_rss_arch_linux. Try both so this works whether the
-    // install predates that fix or not.
+    // Home Assistant keeps the first name it gave a sensor. Servers from before the feed's name lost
+    // its space still have the old one.
     const rssArch = hass.states["sensor.khione_rss_archlinux"] || hass.states["sensor.khione_rss_arch_linux"];
     const jellyfin = hass.states["binary_sensor.khione_jellyfin"];
     const cockpit = hass.states["binary_sensor.khione_cockpit"];
@@ -1051,9 +813,6 @@ class KhioneHomePanel extends HTMLElement {
     root.getElementById("weather-cond").textContent = conditionLabel(condition);
     root.getElementById("weather-icon-use").setAttribute("href", "#" + (CONDITION_ICON[condition] || "i-cloud-sun"));
     root.getElementById("weather-loc").textContent = placeName + (wAttrs.attribution ? " · " + wAttrs.attribution : "");
-    // feels-like: no separate attribute available on this HA instance's
-    // weather entity (same precedent as weather.js Task 2 — it also reuses
-    // `temperature` for "feels like").
     root.getElementById("wstat-feels").textContent = fmtTemp(temp);
     const windUnit = wAttrs.wind_speed_unit || "km/h";
     root.getElementById("wstat-wind").textContent = wAttrs.wind_speed != null ? Math.round(wAttrs.wind_speed) + " " + windUnit : "—";
@@ -1200,11 +959,6 @@ class KhioneHomePanel extends HTMLElement {
     const unusualDetail = Array.isArray(netAttrs.unusual_detail) ? netAttrs.unusual_detail : [];
 
     const secBadge = root.getElementById("sec-badge");
-    // Shared with security.js's own copy of this exact function (no
-    // shared JS module beyond _tokens.js in this codebase's convention --
-    // keep both bodies byte-identical on any future change). "Critical"
-    // means something needs a human to act, not "the defenses did their
-    // job" -- an active ban/decision is reported but not urgent.
     const { critical: secUrgent, reason: secUrgentReason } = computeCritical(secAttrs, sysAttrs2, patAttrs2, netAttrs);
     if (secUrgent) {
       secBadge.classList.add("urgent");

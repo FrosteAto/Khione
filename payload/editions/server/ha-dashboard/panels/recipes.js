@@ -1,97 +1,9 @@
-// payload/editions/server/ha-dashboard/panels/recipes.js
-// Khione Recipes custom panel. Ported from the approved mockup scratchpad
-// mockups/recipes-redesign-washi-ghibli-brand.html — this file is a
-// data-wiring change onto that approved design, not a redesign. See
-// _tokens.js for the shared brand tokens/theme toggle, and weather.js/
-// home.js/plants.js/meals.js for the sibling panels this follows the same
-// wrapper mechanics as.
+// The Recipes page: all of them, with a form to add, change and delete them.
 //
-// Adaptations from the mockup, beyond the usual shadow-DOM/token
-// retargeting (see plants.js's header comment for that baseline):
-// 1. The mockup's own 22-recipe sample array (plus its optimistic, no-op
-//    submit/delete handlers that only ever mutated that in-memory array)
-//    is dropped. The library grid is now built from the real
-//    sensor.khione_meals_recipes_{breakfast,lunch,snacks,dinner} sensors
-//    (same sensors/attribute shape meals.js's recipe library reads, and
-//    the now-retired recipes-view.yaml's Jinja used to read), and
-//    Save/Delete go through
-//    real hass.callService calls to Task 5's
-//    khione_meals_save_recipe/delete_recipe.
-// 2. Each sensor's `recipes` attribute gives {id, name, detail,
-//    ingredients, instructions, batch, fresh} per recipe — not the
-//    separate kcal_min/kcal_max/protein_min/protein_max numbers the
-//    mockup's sample data (and its kcalRange()/proteinRange() helpers,
-//    and the Edit-recipe form-fill) assume. `detail` is khione_meals.py's
-//    macro_detail() output, e.g. "~315 kcal · ~27g protein" or
-//    "~520–580 kcal · ~45–50g protein" — a deterministic, lossless
-//    rendering of those exact 4 numbers, so parseMacroDetail() below
-//    inverts it back into {kcalMin, kcalMax, proteinMin, proteinMax} and
-//    feeds them into the mockup's own kcalRange()/proteinRange()/
-//    loadIntoForm() unchanged. This is the only way to keep the Edit
-//    button restoring every form field (including the macro-range
-//    inputs) without changing khione_meals.py, which is out of this
-//    file's scope. Falls back to 0/0 if a detail string ever doesn't
-//    match the expected shape, rather than throwing.
-// 3. Each recipe's `meal_type` isn't in the sensor payload either (the
-//    backend already pre-filters each of the 4 sensors by meal type) —
-//    tagged client-side from which of the 4 sensors it came from
-//    (sensor-key "snacks" -> meal_type "snack", matching
-//    khione_meals.py's MEAL_TYPES; the other 3 keys match their sensor
-//    suffix as-is).
-// 4. The mockup's logistics chip ("Cooked fresh" / "Batch ×N") was drawn
-//    unconditionally on every card, assuming every sample recipe had a
-//    meaningful batch/fresh value. Real breakfast/lunch/snack recipes are
-//    all batch:0/fresh:false placeholders (only dinner recipes carry real
-//    batch-cooking data) — same quirk meals.js's recipe library already
-//    found in this exact data, handled the same way here: the chip is
-//    only rendered when fresh is true or batch > 0, instead of showing a
-//    nonsensical "Batch ×0" on every non-dinner card.
-// 5. Recipe IDs: khione_meals_save_recipe ignores the submitted `id`
-//    entirely unless it exactly matches an existing recipe's id (editing
-//    that recipe) — otherwise it always slugifies a fresh id from `name`.
-//    So the mockup's own client-side slugify/duplicate-id-check logic
-//    (which existed only to manage its fake local array) is dropped
-//    entirely; the form's Recipe ID field is sent through verbatim, same
-//    as the now-retired recipes-view.yaml's own note said: "Leave Recipe
-//    ID blank to create a new recipe, or paste an existing one's ID to
-//    edit it."
-// 6. A `.theme-toggle` button (+ a new ic-moon icon; every other mockup
-//    icon is kept byte-for-byte) is added inside a new `.hero-row`
-//    wrapper — the mockup had no toggle markup at all, same gap every
-//    sibling panel's mockup had. `.hero-inner`/`.hero-row`/
-//    `.theme-toggle` CSS is the same split meals.js already uses.
-// 7. Checked the meal-type `<select>`'s options per the task brief's
-//    explicit call-out (the same silent-failure class Task 6 found in the
-//    profile form): every option already has an explicit, correct,
-//    lowercase `value="breakfast"/"lunch"/"snack"/"dinner"` (singular
-//    "snack", matching MEAL_TYPES) in the mockup as given — no fix
-//    needed here, unlike Task 6's profile `<select>`.
-// 8. The grid, stat-pill counts, tab counts, hero blurb count and footer
-//    count are recomputed on every hass tick (not built once like
-//    meals.js's recipe library) — safe here because, unlike meals.js's
-//    `<details>` cards, this mockup's `<article class="rcard">` cards
-//    hold no open/closed (or other mutable) DOM state of their own, so
-//    rebuilding them can't silently discard anything a user was
-//    interacting with. The active tab filter is kept in `this._filter`
-//    (a plain instance field, not DOM state) and reapplied each rebuild.
-import { SHARED_TOKENS_CSS, ensureGoogleFontsLoaded, initTheme, toggleTheme, ensureMobileMenuButton, setMobileMenuButtonVisible } from "./_tokens.js";
+// A recipe keeps its ID when it's changed. A new one gets its ID from its name, made by
+// khione_meals_save_recipe.
+import { KhionePanel, escapeHtml, attr } from "./_panel.js";
 
-// ---------------------------------------------------------------------------
-// PAGE_CSS — ported from the mockup's main <style> block. `:root{...}` /
-// `:root[data-theme="dark"]{...}` / the prefers-color-scheme fallback are
-// replaced by a `:host`/`:host([data-theme="dark"])` pair: `--bg`,
-// `--card-bg`, `--ink`, `--muted`, `--accent`, `--accent-soft`,
-// `--band-bg`, `--band-ink` already come from SHARED_TOKENS_CSS with the
-// exact same light/dark hex values the mockup used. `--khione` aliases
-// SHARED's `--khione-green` (identical value, theme-invariant). The
-// mockup's secondary tag colors (`--purple`/`--blue`/`--yellow`) and its
-// hover accent (`--khione-deep`) use different hex values than
-// SHARED_TOKENS_CSS's fixed `--khione-purple`/`--khione-blue`/
-// `--khione-yellow` (and have their own dark-mode variants SHARED doesn't
-// provide), so they stay page-local, same as `--shadow-c` and the three
-// font vars. `body`/`body::before` -> `:host`/`:host::before` (+
-// display:block, custom elements default to inline).
-// ---------------------------------------------------------------------------
 const PAGE_CSS = `
 *{ box-sizing:border-box; }
 :host{
@@ -211,7 +123,7 @@ section{ padding-block:2.2rem; position:relative; }
 .section-head h2{ font-size:1.4rem; color:var(--accent); }
 .section-head .count{ color:var(--muted); font-size:.85rem; font-weight:600; }
 .section-head-main{ display:flex; align-items:center; gap:.9rem; flex:1 1 auto; }
-.note-script{ font-family:var(--font-script); color:var(--khione-deep); font-size:1.15rem; margin-left:auto; }
+
 
 /* ---------- tabs ---------- */
 .tabs{ display:flex; flex-wrap:wrap; gap:.5rem; margin-bottom:1.4rem; }
@@ -337,22 +249,6 @@ footer.foot .small{ font-size:.76rem; color:var(--muted); margin-top:.3rem; }
 }
 `;
 
-// ---------------------------------------------------------------------------
-// PAGE_SHELL_HTML — markup ported from the mockup. Every hand-drawn icon
-// <symbol> from the mockup's <svg aria-hidden="true"> defs block is kept
-// byte-for-byte; ic-moon is new, for the theme toggle (ic-sun already
-// existed and is reused for the toggle's light-mode icon). The already-
-// fixed full-width 3-fieldset form row (the <!-- kept out of
-// .field-groups --> comment and structure) and the tabbed recipe-card
-// grid are kept exactly as they were in the mockup. The form fields'
-// ids (f-id, f-name, f-mealtype, f-kcalmin, f-kcalmax, f-proteinmin,
-// f-proteinmax, f-batch, f-cookedfresh, f-ingredients, f-instructions)
-// and the delete-confirm row's ids (deleteBtn, confirmRow, confirmName,
-// confirmYes, confirmNo, newBtn) are all the mockup's own — reused as-is.
-// Added only: a `#hero-count`/`#stat-n-*`/`#tab-n-*`/`#footer-count` id
-// each on text that used to be a hardcoded sample number, and the
-// `.theme-toggle` button.
-// ---------------------------------------------------------------------------
 const PAGE_SHELL_HTML = `
 <svg class="sr-only" aria-hidden="true">
   <symbol id="ic-book" viewBox="0 0 24 24"><path d="M4 5.5c2.5-1.3 5-1.4 7.5 0v13c-2.5-1.3-5-1.2-7.5 0z"/><path d="M19.5 5.5c-2.5-1.3-5-1.4-7.5 0v13c2.5-1.3 5-1.2 7.5 0z"/></symbol>
@@ -516,37 +412,6 @@ const PAGE_SHELL_HTML = `
 </footer>
 `;
 
-// ---------------------------------------------------------------------------
-// Live-data helpers — module-local, pure functions, kept outside the class
-// since none of them touch `this`. mealMeta/kcalRange/proteinRange are the
-// mockup's own helpers, unchanged.
-// ---------------------------------------------------------------------------
-
-function escapeHtml(s) {
-  return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-  }[c]));
-}
-
-function attr(stateObj, name, fallback) {
-  const v = stateObj && stateObj.attributes ? stateObj.attributes[name] : undefined;
-  return v === undefined || v === null ? fallback : v;
-}
-
-// Inverts khione_meals.py's macro_detail() string (the only place the
-// sensor exposes a recipe's kcal/protein range) back into the 4 raw
-// numbers — see file header comment #2. Falls back to zeros if the
-// string doesn't match the expected shape.
-function parseMacroDetail(detail) {
-  const m = /^~?(\d+)(?:[–-](\d+))?\s*kcal\s*·\s*~?(\d+)(?:[–-](\d+))?\s*g\s*protein/i.exec(String(detail || "").trim());
-  if (!m) return { kcalMin: 0, kcalMax: 0, proteinMin: 0, proteinMax: 0 };
-  const kcalMin = Number(m[1]);
-  const kcalMax = m[2] !== undefined ? Number(m[2]) : kcalMin;
-  const proteinMin = Number(m[3]);
-  const proteinMax = m[4] !== undefined ? Number(m[4]) : proteinMin;
-  return { kcalMin, kcalMax, proteinMin, proteinMax };
-}
-
 const mealMeta = {
   breakfast: { label: "Breakfast", icon: "ic-sun", chip: "chip-breakfast", badge: "cat-breakfast" },
   lunch: { label: "Lunch", icon: "ic-sandwich", chip: "chip-lunch", badge: "cat-lunch" },
@@ -554,17 +419,13 @@ const mealMeta = {
   dinner: { label: "Dinner", icon: "ic-pot", chip: "chip-dinner", badge: "cat-dinner" },
 };
 
-// Sensor-key -> real meal_type (MEAL_TYPES uses singular "snack"; the
-// sensor/suffix convention uses plural "snacks" — see header comment #3).
+// What each sensor's recipes are.
 const SLOT_TO_MEALTYPE = { breakfast: "breakfast", lunch: "lunch", snacks: "snack", dinner: "dinner" };
 
 function kcalRange(r) { return r.kcalMin === r.kcalMax ? (r.kcalMin + " kcal") : (r.kcalMin + "–" + r.kcalMax + " kcal"); }
 function proteinRange(r) { return r.proteinMin === r.proteinMax ? (r.proteinMin + "g protein") : (r.proteinMin + "–" + r.proteinMax + "g protein"); }
 
-// Builds one recipe card. The logistics chip is only shown when it's
-// actually meaningful (fresh, or a real batch size) — see header
-// comment #4 for why an unconditional chip would show "Batch ×0" on
-// every non-dinner recipe in the real data.
+// Batch or fresh only for what is: that's the dinners.
 function recipeCardHTML(r) {
   const m = mealMeta[r.mealType] || mealMeta.dinner;
   const logisticsChip = r.cookedFresh
@@ -592,22 +453,15 @@ function recipeCardHTML(r) {
   );
 }
 
-// Reads the 4 recipes_* sensors into one flat array shaped like the
-// mockup's own sample objects (id, name, mealType, kcalMin/Max,
-// proteinMin/Max, batch, cookedFresh, ingredients, instructions), so the
-// rest of this file's rendering/editing logic can stay close to the
-// mockup's own functions.
+// All the recipes, from the four sensors that have them.
 function loadRecipesFromHass(hass) {
   const out = [];
   for (const [slot, mealType] of Object.entries(SLOT_TO_MEALTYPE)) {
     const sensor = hass.states["sensor.khione_meals_recipes_" + slot];
-    const list = attr(sensor, "recipes", []) || [];
-    for (const r of list) {
-      const macros = parseMacroDetail(r.detail);
+    for (const r of attr(sensor, "recipes", [])) {
       out.push({
         id: r.id || "", name: r.name || "", mealType,
-        kcalMin: macros.kcalMin, kcalMax: macros.kcalMax,
-        proteinMin: macros.proteinMin, proteinMax: macros.proteinMax,
+        kcalMin: r.kcal_min, kcalMax: r.kcal_max, proteinMin: r.protein_min, proteinMax: r.protein_max,
         batch: Number(r.batch) || 0, cookedFresh: !!r.fresh,
         ingredients: r.ingredients || "", instructions: r.instructions || "",
         inUse: !!r.in_use,
@@ -617,65 +471,22 @@ function loadRecipesFromHass(hass) {
   return out;
 }
 
-class KhioneRecipesPanel extends HTMLElement {
+class KhioneRecipesPanel extends KhionePanel {
+  static css = PAGE_CSS;
+  static html = PAGE_SHELL_HTML;
+
   constructor() {
     super();
-    this._root = this.attachShadow({ mode: "open" });
-    this._rendered = false;
     this._filter = "all";
     this._recipes = [];
   }
 
-  set hass(hass) {
-    this._hass = hass;
-    this._render();
-  }
-  set narrow(narrow) {
-    this._narrow = narrow;
-    setMobileMenuButtonVisible(this, narrow);
-  }
-  set route(route) {
-    this._route = route;
-  }
-  set panel(panel) {
-    this._panel = panel;
+  _themeIcon(dark) {
+    return dark ? '<use href="#ic-sun"></use>' : '<use href="#ic-moon"></use>';
   }
 
-  _render() {
-    if (!this._hass) return;
-    if (!this._rendered) {
-      ensureGoogleFontsLoaded();
-      this._root.innerHTML = `<style>${SHARED_TOKENS_CSS}${PAGE_CSS}</style>${PAGE_SHELL_HTML}`;
-      initTheme(this);
-      ensureMobileMenuButton(this);
-      setMobileMenuButtonVisible(this, this._narrow);
-      this._bindStaticHandlers();
-      this._rendered = true;
-    }
-    this._renderLiveData();
-  }
-
-  // One-time DOM wiring: theme toggle, tab filter clicks, grid
-  // edit-click delegation, the form's submit (Save) handler, and the
-  // Delete/confirm flow. initTheme(this)/toggleTheme(this) are called
-  // with the custom element itself, never this._root (a ShadowRoot has
-  // no setAttribute/getAttribute).
-  _bindStaticHandlers() {
+  _start() {
     const root = this._root;
-
-    const btn = root.getElementById("theme-toggle");
-    const icon = root.getElementById("theme-toggle-icon");
-    const paintIcon = (theme) => {
-      if (!icon) return;
-      icon.innerHTML = theme === "dark" ? '<use href="#ic-sun"></use>' : '<use href="#ic-moon"></use>';
-    };
-    paintIcon(this.getAttribute("data-theme") || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
-    if (btn) {
-      btn.addEventListener("click", () => {
-        const next = toggleTheme(this);
-        paintIcon(next);
-      });
-    }
 
     // ---- Recipe Library tabs ----
     root.querySelectorAll(".tabs button").forEach((tabBtn) => {
@@ -781,13 +592,7 @@ class KhioneRecipesPanel extends HTMLElement {
         batch: Number(fBatch.value) || 0, fresh: fCookedFresh.checked,
       };
 
-      // Mirrors khione_meals.py's khione_meals_save_recipe validation
-      // exactly (0 <= min <= max <= 3000/300, 0 <= batch <= 20): the
-      // backend rejects out-of-range values with a silent log.error +
-      // return (no exception), so the service call still resolves and a
-      // naive .then() would show "Saved" even though nothing was
-      // written. Check client-side first so the user gets a real error
-      // instead of a false success.
+      // What khione_meals_save_recipe takes. It refuses anything else without telling the page.
       if (!(0 <= payload.kcal_min && payload.kcal_min <= payload.kcal_max && payload.kcal_max <= 3000)) {
         setStatus("Kcal min/max must be between 0 and 3000, with min ≤ max.", "err");
         return;
@@ -838,10 +643,7 @@ class KhioneRecipesPanel extends HTMLElement {
     });
   }
 
-  // Filters this._recipes (already refreshed by _renderLiveData) by the
-  // active tab and repaints the grid + its count. Safe to call on every
-  // tick or on a tab click — see header comment #8 for why these cards
-  // hold no mutable DOM state that could be lost by rebuilding.
+  // The recipes of the chosen tab.
   _renderRecipeGrid() {
     const root = this._root;
     const visible = this._recipes.filter((r) => this._filter === "all" || r.mealType === this._filter);

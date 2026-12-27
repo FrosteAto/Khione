@@ -1,46 +1,6 @@
-// payload/editions/server/ha-dashboard/panels/plants.js
-// Khione Plants custom panel. Ported from the approved mockup scratchpad
-// mockups/plants-redesign-washi-ghibli-brand.html — this file is a
-// data-wiring change onto that approved design, not a redesign. See
-// _tokens.js for the shared brand tokens/theme toggle, and weather.js/
-// home.js for the sibling panels this follows the same wrapper mechanics as.
-//
-// Unlike the mockup (which drove the grid off a hand-edited `plants` array
-// with "+ Add sample plant" / "− Remove last plant" buttons to prove the
-// layout scales), this panel re-derives its plant list from live
-// `hass.states` on every render — those two buttons and their
-// array-mutation JS (pickSampleName/usedNames/SAMPLE_NAMES/VARIANTS, the
-// add/remove click handlers) are dropped entirely, and the `button.ctl`
-// CSS that only styled them goes with them. The live "Showing N plants"
-// counter stays (now computed from the real discovered count).
-import { SHARED_TOKENS_CSS, ensureGoogleFontsLoaded, initTheme, toggleTheme, ensureMobileMenuButton, setMobileMenuButtonVisible } from "./_tokens.js";
+// The Plants page: a card for every soil moisture sensor Home Assistant has.
+import { KhionePanel, escapeHtml, timeAgo } from "./_panel.js";
 
-// ---------------------------------------------------------------------------
-// PAGE_CSS — ported from the mockup's main <style> block, with the same
-// kinds of adaptation as weather.js/home.js:
-//
-// 1. Shadow-DOM retargeting: `body{...}` becomes `:host{...}` (with
-//    `display:block` added, since custom elements default to
-//    `display:inline`) — a shadow root has no real <body> for that
-//    selector to match.
-// 2. The mockup's own `:root{...}` / dark-mode token blocks are NOT
-//    duplicated here — `--bg`, `--card-bg`, `--ink`, `--muted`, `--accent`,
-//    `--accent-soft`, `--khione-green`, `--khione-blue`, `--khione-purple`,
-//    `--khione-yellow` already come from SHARED_TOKENS_CSS (prepended in
-//    the same <style> tag) with the exact same light/dark hex values the
-//    mockup used.
-// 3. The mockup's `--header-footer-bg`/`--header-footer-accent` are the
-//    exact same hex values (light AND dark) as SHARED_TOKENS_CSS's
-//    `--band-bg`/`--band-ink` (the weather.js/home.js naming for the same
-//    tokens) — every var() reference renamed accordingly. `--font-head`,
-//    `--font-body`, `--font-script` have no shared equivalent, so they're
-//    kept as page-local tokens (declared in :host below, same values the
-//    mockup's :root block used — they don't change between themes, so no
-//    dark-mode override is needed for them).
-// 4. A `.theme-toggle` button + two new hand-drawn icons (i-sun/i-moon, see
-//    PAGE_SHELL_HTML) are added — the mockup had no theme toggle markup at
-//    all, same gap home.js's mockup had (see its own comment for this).
-// ---------------------------------------------------------------------------
 const PAGE_CSS = `
 *{box-sizing:border-box;}
 :host{
@@ -122,13 +82,7 @@ h1,h2,h3{font-family:var(--font-head);margin:0;text-wrap:balance;}
 @media (prefers-reduced-motion: reduce){.card{transition:none;}.card:hover{transform:none;}}
 
 .card.tone-thirsty{border-top-color:var(--accent-soft);box-shadow:0 16px 36px -16px color-mix(in srgb, var(--accent-soft) 45%, transparent);}
-.card.tone-healthy{border-top-color:var(--khione-green);box-shadow:0 16px 36px -16px color-mix(in srgb, var(--khione-green) 45%, transparent);}
-/* "wellwatered" (60-84%) has no own rule in the mockup — it only ever drew
-   this range with the same tone-healthy CSS as 25-59% (just a different
-   message). The brief's _bandFor splits it into its own tone name without
-   adding CSS for it, so this duplicates tone-healthy's rule under that name
-   rather than leaving 60-84% cards with no accent color at all. */
-.card.tone-wellwatered{border-top-color:var(--khione-green);box-shadow:0 16px 36px -16px color-mix(in srgb, var(--khione-green) 45%, transparent);}
+.card.tone-healthy,.card.tone-wellwatered{border-top-color:var(--khione-green);box-shadow:0 16px 36px -16px color-mix(in srgb, var(--khione-green) 45%, transparent);}
 .card.tone-verywet{border-top-color:var(--khione-blue);box-shadow:0 16px 36px -16px color-mix(in srgb, var(--khione-blue) 35%, transparent);}
 .card.tone-toowet{border-top-color:var(--khione-blue);box-shadow:0 16px 36px -16px color-mix(in srgb, var(--khione-blue) 55%, transparent);}
 
@@ -158,16 +112,6 @@ h1,h2,h3{font-family:var(--font-head);margin:0;text-wrap:balance;}
 }
 `;
 
-// ---------------------------------------------------------------------------
-// PAGE_SHELL_HTML — markup ported from the mockup. Every hand-drawn icon
-// <symbol> from the mockup's <svg aria-hidden="true"> defs block is kept
-// byte-for-byte (blob-shape, icon-pot, leaf-fern, leaf-succulent,
-// leaf-monstera, leaf-generic); i-sun/i-moon are new, for the theme toggle
-// (see PAGE_CSS note #4). The mockup's "+ Add sample plant" / "− Remove
-// last plant" buttons are dropped (see file header comment); the live
-// count span stays, and the plant grid's contents are filled entirely by
-// _renderLiveData().
-// ---------------------------------------------------------------------------
 const PAGE_SHELL_HTML = `
 <svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
 <defs>
@@ -251,38 +195,7 @@ const PAGE_SHELL_HTML = `
 </main>
 `;
 
-// ---------------------------------------------------------------------------
-// Live-data helpers — module-local, pure functions (ported verbatim in
-// logic from the mockup's script), kept outside the class since none of
-// them touch `this`.
-// ---------------------------------------------------------------------------
-
-function escapeHtml(s) {
-  return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-  }[c]));
-}
-
-// Same "m ago"/"h ago"/"d ago" shape as home.js's timeAgo (duplicated
-// locally, not imported — home.js isn't a shared module and isn't to be
-// modified for this task).
-function timeAgo(dateStr) {
-  const t = Date.parse(dateStr);
-  if (isNaN(t)) return "—";
-  const diffMin = Math.max(0, Math.round((Date.now() - t) / 60000));
-  if (diffMin < 1) return "just now";
-  if (diffMin < 60) return diffMin + "m ago";
-  const diffH = Math.round(diffMin / 60);
-  if (diffH < 24) return diffH + "h ago";
-  return Math.round(diffH / 24) + "d ago";
-}
-
-// Picks one of the mockup's 4 hand-drawn leaf icons from a keyword in the
-// plant's derived name — same substring-match approach as home.js's
-// tempIconId(). The mockup assigned iconVariant by hand per sample plant;
-// real plants only give us a name, so "Chinese Fern" -> fern, "Monstera"
-// -> monstera, and anything without a recognized keyword (e.g. "English
-// Ivy", "Pothos") falls back to the mockup's generic leaf shape.
+// The leaf that suits the plant's name. Any other gets a general one.
 function iconVariantFor(name) {
   const n = (name || "").toLowerCase();
   if (n.includes("fern")) return "fern";
@@ -291,8 +204,7 @@ function iconVariantFor(name) {
   return "generic";
 }
 
-// Continuous dry -> wet gauge color, ported verbatim from the mockup
-// (independent of the discrete tone/band above).
+// From dry to wet.
 const GAUGE_STOPS = [[0, "#704d2c"], [10, "#d4a373"], [30, "#8bb862"], [75, "#8bb862"], [100, "#40c4db"]];
 function hexToRgb(h) {
   const n = parseInt(h.replace("#", ""), 16);
@@ -323,60 +235,9 @@ function gaugeSVG(pct, color) {
     '</svg>';
 }
 
-class KhionePlantsPanel extends HTMLElement {
-  constructor() {
-    super();
-    this._root = this.attachShadow({ mode: "open" });
-    this._rendered = false;
-  }
-
-  set hass(hass) {
-    this._hass = hass;
-    this._render();
-  }
-  set narrow(narrow) {
-    this._narrow = narrow;
-    setMobileMenuButtonVisible(this, narrow);
-  }
-  set route(route) {
-    this._route = route;
-  }
-  set panel(panel) {
-    this._panel = panel;
-  }
-
-  _render() {
-    if (!this._hass) return;
-    if (!this._rendered) {
-      ensureGoogleFontsLoaded();
-      this._root.innerHTML = `<style>${SHARED_TOKENS_CSS}${PAGE_CSS}</style>${PAGE_SHELL_HTML}`;
-      initTheme(this);
-      ensureMobileMenuButton(this);
-      setMobileMenuButtonVisible(this, this._narrow);
-      this._bindStaticHandlers();
-      this._rendered = true;
-    }
-    this._renderLiveData();
-  }
-
-  // Click handler + initial icon paint for the theme toggle — same
-  // mechanics as weather.js/home.js: initTheme(this)/toggleTheme(this), the
-  // custom element itself, never the shadow root.
-  _bindStaticHandlers() {
-    const btn = this._root.getElementById("theme-toggle");
-    const icon = this._root.getElementById("theme-toggle-icon");
-    const paintIcon = (theme) => {
-      if (!icon) return;
-      icon.innerHTML = theme === "dark" ? '<use href="#i-sun"></use>' : '<use href="#i-moon"></use>';
-    };
-    paintIcon(this.getAttribute("data-theme") || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
-    if (btn) {
-      btn.addEventListener("click", () => {
-        const next = toggleTheme(this);
-        paintIcon(next);
-      });
-    }
-  }
+class KhionePlantsPanel extends KhionePanel {
+  static css = PAGE_CSS;
+  static html = PAGE_SHELL_HTML;
 
   // Discovers every ThirdReality soil-moisture sensor from live hass.states.
   // The `_soil_moisture` suffix (not just `_moisture`) is what excludes each
@@ -405,9 +266,6 @@ class KhionePlantsPanel extends HTMLElement {
     return { label: "Too wet — let it dry out", tone: "toowet" };
   }
 
-  // Ported from the mockup's cardHTML(), substituting real discovered data
-  // for the mockup's hand-edited sample fields (name/moisturePercent/
-  // iconVariant/lastReading -> name/pct/iconVariantFor(name)/lastChanged).
   _cardHTML(plant) {
     const pct = Math.max(0, Math.min(100, Math.round(plant.pct)));
     const band = this._bandFor(pct);

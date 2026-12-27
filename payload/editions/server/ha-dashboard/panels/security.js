@@ -1,12 +1,6 @@
-// payload/editions/server/ha-dashboard/panels/security.js
-// Khione Security custom panel. Full detail on every hardening subsystem
-// (fail2ban, CrowdSec, AIDE, auditd, pending updates/CVEs), the action
-// bridge's update/shutdown buttons, and the blocked-connection noise
-// stream. See _tokens.js for shared tokens/theme-schedule, and home.js
-// for the sibling panel this borrows its card/badge CSS language from
-// (each panel duplicates its own CSS -- no shared stylesheet beyond
-// _tokens.js, matching every other panel in this directory).
-import { SHARED_TOKENS_CSS, ensureGoogleFontsLoaded, initTheme, toggleTheme, ensureMobileMenuButton, setMobileMenuButtonVisible } from "./_tokens.js";
+// The Security page: each of the server's defences, the updates it needs with buttons to install
+// them, and the connections the firewall turned away.
+import { KhionePanel, escapeHtml, webLink, fmtAgo, computeCritical } from "./_panel.js";
 
 const PAGE_CSS = `
 :host{
@@ -188,116 +182,25 @@ const PAGE_SHELL_HTML = `
 </main>
 `;
 
-function escapeHtml(s) {
-  return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-  }[c]));
-}
-
-// Same RFC1918 check as khione-netnoise's own is_private() -- kept in
-// sync with that definition rather than inferring "local" from the
-// guess text, since the guess is free-form and not meant to be parsed.
-// News links come from other people's feeds: only ever link to web pages.
-function webLink(url) {
-  return /^https?:\/\//i.test(url || "") ? url : "";
-}
-
+// The same addresses khione-netnoise calls local.
 function isPrivateIp(ip) {
-  // shortcut: matches the fe80:: prefix only, not the full fe80::/10 link-local
-  // range (fec0::-febf:: are deprecated/unused in practice) -- widen if a real
-  // fecx/febx source ever shows up.
   return !!ip && /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.|fe80:)/i.test(ip);
 }
 
-function fmtAgo(epochSeconds) {
-  if (epochSeconds == null) return null;
-  const diffMin = Math.max(0, Math.round((Date.now() - epochSeconds * 1000) / 60000));
-  if (diffMin < 1) return "just now";
-  if (diffMin < 60) return diffMin + "m ago";
-  const diffH = Math.round(diffMin / 60);
-  if (diffH < 24) return diffH + "h ago";
-  return Math.round(diffH / 24) + "d ago";
-}
+class KhioneSecurityPanel extends KhionePanel {
+  static css = PAGE_CSS;
+  static html = PAGE_SHELL_HTML;
 
-// Shared with home.js's security-badge logic -- this exact function body
-// must stay identical in both files (no shared JS module beyond
-// _tokens.js in this codebase's convention). "Critical" here means
-// something that needs a human to act, not "the defenses did their job"
-// (an active ban/decision is the system working, not a problem).
-function computeCritical(secAttrs, sysAttrs, patAttrs, netAttrs) {
-  const reasons = [];
-  if (secAttrs.auditd_active === undefined) reasons.push("security data unavailable");
-  if (secAttrs.aide_status === "changes_detected") reasons.push("AIDE detected file changes");
-  if (secAttrs.auditd_active === false) reasons.push("auditd is down");
-  if (secAttrs.fail2ban_active === false) reasons.push("fail2ban is down");
-  if (secAttrs.crowdsec_active === false) reasons.push("CrowdSec is down");
-  const unusualOutbound = Number(netAttrs.unusual_outbound) || 0;
-  if (unusualOutbound > 0) reasons.push(unusualOutbound + " unusual outbound connection" + (unusualOutbound === 1 ? "" : "s"));
-  const secUpdates = Number(sysAttrs.security_updates) || 0;
-  if (secUpdates > 0) reasons.push(secUpdates + " known CVE" + (secUpdates === 1 ? "" : "s") + " on installed packages");
-  const newsUnread = Number(patAttrs.news_unread) || 0;
-  if (newsUnread > 0) reasons.push(newsUnread + " unread Arch News item" + (newsUnread === 1 ? "" : "s") + " blocking auto-updates");
-  return { critical: reasons.length > 0, reason: reasons.join("; ") };
-}
-
-class KhioneSecurityPanel extends HTMLElement {
-  constructor() {
-    super();
-    this._root = this.attachShadow({ mode: "open" });
-    this._rendered = false;
-  }
-
-  set hass(hass) {
-    this._hass = hass;
-    this._render();
-  }
-  set narrow(narrow) {
-    this._narrow = narrow;
-    setMobileMenuButtonVisible(this, narrow);
-  }
-  set route(r) {}
-  set panel(p) {}
-
-  _render() {
-    if (!this._hass) return;
-    if (!this._rendered) {
-      ensureGoogleFontsLoaded();
-      this._root.innerHTML = `<style>${SHARED_TOKENS_CSS}${PAGE_CSS}</style>${PAGE_SHELL_HTML}`;
-      initTheme(this);
-      ensureMobileMenuButton(this);
-      setMobileMenuButtonVisible(this, this._narrow);
-      this._bindStaticHandlers();
-      this._bindActionButtons();
-      this._rendered = true;
-    }
-    this._renderLiveData();
-  }
-
-  _bindStaticHandlers() {
-    const btn = this._root.getElementById("theme-toggle");
-    const icon = this._root.getElementById("theme-toggle-icon");
-    const paintIcon = (theme) => {
-      if (!icon) return;
-      icon.innerHTML = theme === "dark" ? '<use href="#i-sun"></use>' : '<use href="#i-moon"></use>';
-    };
-    paintIcon(this.getAttribute("data-theme") || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
-    if (btn) {
-      btn.addEventListener("click", () => {
-        const next = toggleTheme(this);
-        paintIcon(next);
-      });
-    }
-
+  _start() {
     const hideLocalBtn = this._root.getElementById("btn-hide-local");
-    if (hideLocalBtn) {
-      hideLocalBtn.addEventListener("click", () => {
-        this._hideLocalNoise = !this._hideLocalNoise;
-        hideLocalBtn.classList.toggle("active", this._hideLocalNoise);
-        hideLocalBtn.setAttribute("aria-pressed", String(this._hideLocalNoise));
-        hideLocalBtn.textContent = this._hideLocalNoise ? "Show local network traffic" : "Hide local network traffic";
-        this._renderLiveData();
-      });
-    }
+    hideLocalBtn.addEventListener("click", () => {
+      this._hideLocalNoise = !this._hideLocalNoise;
+      hideLocalBtn.classList.toggle("active", this._hideLocalNoise);
+      hideLocalBtn.setAttribute("aria-pressed", String(this._hideLocalNoise));
+      hideLocalBtn.textContent = this._hideLocalNoise ? "Show local network traffic" : "Hide local network traffic";
+      this._renderLiveData();
+    });
+    this._bindActionButtons();
   }
 
   _bindActionButtons() {
@@ -415,15 +318,8 @@ class KhioneSecurityPanel extends HTMLElement {
       : aideStatus === "changes_detected" ? "Changes detected"
       : aideStatus === "not_yet_run" ? "Not yet run"
       : "Unknown";
-    // Mirrors the exact init sequence this distro's installer uses
-    // (payload/common/lib/security.sh), run via the button below --
-    // that's how you tell AIDE "these changes are the new normal" after
-    // reviewing the diff. Manual fallback shown here uses ";" not "&&":
-    // aide --update's exit code is a bitmask of the very differences
-    // it just found (same as --check), so it's routinely nonzero on
-    // the exact run where you DO want the mv to happen -- `&&` silently
-    // skips it (confirmed live: that's exactly what ate a real accept
-    // attempt, leaving aide.db.new.gz written but never swapped in).
+    // The button below tells AIDE that these changes are fine. By hand it's ";" and not "&&": aide
+    // --update ends with an error whenever it found changes, which is when they're to be accepted.
     aideSummaryEl.title = aideStatus === "changes_detected"
       ? "Review the diff below, then use the button to accept it as the new baseline (also re-runs the check so this card updates immediately). Manual fallback:\n\nsudo aide --update; sudo mv -f /var/lib/aide/aide.db.new.gz /var/lib/aide/aide.db.gz; sudo systemctl start --wait aidecheck.service"
       : "";

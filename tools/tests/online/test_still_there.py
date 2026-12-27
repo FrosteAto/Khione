@@ -5,6 +5,8 @@ sites themselves. Kept away from the other tests, which never go online:
 
 Something that's gone fails. A site that's down, slow or tired of questions is only mentioned.
 """
+import base64
+import hashlib
 import http.client
 import importlib.machinery
 import importlib.util
@@ -254,6 +256,18 @@ class Others(unittest.TestCase):
         address, ref = (re.search(rf"{name}:-([^}}]+)", INSTALL)[1] for name in ("KARA_GIT_URL", "KARA_GIT_REF"))
         self.assertEqual(ask(f"{address.removesuffix('.git')}/archive/{ref}.tar.gz", method="HEAD")[0], 200)
         self.assertEqual(ask("https://aur.archlinux.org/yay.git/info/refs?service=git-upload-pack")[0], 200)
+
+    def test_konsave(self):
+        version = re.search(r"pipx install --force konsave==([\d.]+)", COMMON)[1]
+        self.assertEqual(ask(f"https://pypi.org/pypi/konsave/{version}/json")[0], 200)
+
+    def test_the_dashboards_scripts_are_the_same_files(self):
+        """A browser won't run one that has changed."""
+        pages = "".join(path.read_text() for path in (REPO / "payload/editions/server/ha-dashboard/panels").iterdir())
+        scripts = re.findall(r'src: "([^"]+)",\s+integrity: "sha384-([^"]+)"', pages)
+        self.assertEqual(len(scripts), 2)
+        for url, wanted in scripts:
+            self.assertEqual(base64.b64encode(hashlib.sha384(ask(url)[2]).digest()).decode(), wanted, url)
 
     def test_jellyfins_plugins(self):
         path = REPO / "payload/editions/server/jellyfin-plugins/khione-jellyfin-plugins"

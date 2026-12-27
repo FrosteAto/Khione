@@ -1,20 +1,6 @@
-// payload/editions/server/ha-dashboard/panels/weather.js
-// Khione Weather custom panel. Ported verbatim (CSS/SVG/markup) from the
-// approved mockup scratchpad/mockups/weather-redesign-washi-ghibli-brand.html
-// — this file is a data-wiring change onto that approved design, not a
-// redesign. See _tokens.js for the shared brand tokens/theme toggle.
-import { SHARED_TOKENS_CSS, ensureGoogleFontsLoaded, initTheme, toggleTheme, ensureMobileMenuButton, setMobileMenuButtonVisible } from "./_tokens.js";
+// The Weather page: now, the sun's way across the sky, the next hours and days, and rain on a map.
+import { KhionePanel, CONDITION_LABEL, conditionLabel } from "./_panel.js";
 
-// ---------------------------------------------------------------------------
-// PAGE_CSS — verbatim from the mockup's main <style> block, with two
-// necessary shadow-DOM adaptations: the mockup's `body{...}` and
-// `body::after{...}` rules are retargeted to `:host`/`:host::after`, since
-// there is no real <body> element inside a shadow root for those selectors
-// to match (shadow DOM has no head/body — `:host` is the shadow-DOM
-// equivalent "root" selector). `display:block` is added to :host because
-// custom elements default to display:inline, which would collapse this
-// panel's layout. Every declaration's VALUES are otherwise byte-for-byte.
-// ---------------------------------------------------------------------------
 const PAGE_CSS = `
 *{box-sizing:border-box;}
 :host{
@@ -64,7 +50,6 @@ h1,h2,h3{font-family:var(--font-head);font-weight:800;margin:0;text-wrap:balance
 .star-dot{fill:var(--khione-purple);}
 .drop-fill{fill:var(--khione-blue);}
 .flake-line{stroke:var(--khione-blue);fill:none;}
-.wind-line{stroke:var(--accent);fill:none;}
 
 /* ---------- blob accents behind icons/headers ---------- */
 .blob{position:absolute;z-index:-1;border-radius:40% 60% 55% 45% / 50% 45% 60% 40%;}
@@ -296,11 +281,7 @@ main{
 a:focus-visible,button:focus-visible{outline:2px solid var(--khione-green);outline-offset:2px;}
 `;
 
-// ---------------------------------------------------------------------------
-// LEAFLET_CSS — verbatim from the mockup's inline <style id="leaflet-css">
-// block. Kept inlined (not a <link>) per the task brief: that copy is
-// already proven working and there is no reason to add a second request.
-// ---------------------------------------------------------------------------
+// Leaflet's own stylesheet, which it doesn't bring itself.
 const LEAFLET_CSS = `
 /* required styles */
 
@@ -430,7 +411,6 @@ const LEAFLET_CSS = `
 	position: absolute;
 	}
 
-
 /* control positioning */
 
 .leaflet-control {
@@ -477,7 +457,6 @@ const LEAFLET_CSS = `
 	margin-right: 10px;
 	}
 
-
 /* zoom and fade animations */
 
 .leaflet-fade-anim .leaflet-popup {
@@ -513,7 +492,6 @@ svg.leaflet-zoom-animated {
 .leaflet-zoom-anim .leaflet-zoom-hide {
 	visibility: hidden;
 	}
-
 
 /* cursors */
 
@@ -573,7 +551,6 @@ svg.leaflet-image-layer.leaflet-interactive path {
 	background: rgba(255,255,255,0.5);
 	}
 
-
 /* general typography */
 .leaflet-container {
 	font-family: "Helvetica Neue", Arial, Helvetica, sans-serif;
@@ -581,7 +558,6 @@ svg.leaflet-image-layer.leaflet-interactive path {
 	font-size: 0.75rem;
 	line-height: 1.5;
 	}
-
 
 /* general toolbar styles */
 
@@ -651,7 +627,6 @@ svg.leaflet-image-layer.leaflet-interactive path {
 	font-size: 22px;
 	}
 
-
 /* layers control */
 
 .leaflet-control-layers {
@@ -710,7 +685,6 @@ svg.leaflet-image-layer.leaflet-interactive path {
 .leaflet-default-icon-path { /* used only in path-guessing heuristic, see L.Icon.Default */
 	background-image: url(images/marker-icon.png);
 	}
-
 
 /* attribution and scale controls */
 
@@ -774,7 +748,6 @@ svg.leaflet-image-layer.leaflet-interactive path {
 	border: 2px solid rgba(0,0,0,0.2);
 	background-clip: padding-box;
 	}
-
 
 /* popup */
 
@@ -867,14 +840,12 @@ svg.leaflet-image-layer.leaflet-interactive path {
 	border: 1px solid #999;
 	}
 
-
 /* div icon */
 
 .leaflet-div-icon {
 	background: #fff;
 	border: 1px solid #666;
 	}
-
 
 /* Tooltip */
 /* Base styles for the element that has a tooltip */
@@ -965,14 +936,6 @@ svg.leaflet-image-layer.leaflet-interactive path {
 	}
 `;
 
-// ---------------------------------------------------------------------------
-// PAGE_SHELL_HTML — verbatim markup from the mockup: the icon-defs <svg>
-// (every hand-drawn icon <path> kept byte-for-byte) plus everything inside
-// <div class="page">. Sample/placeholder text content (hero temp, dates,
-// metric values, hourly/week grids) is overwritten by _renderLiveData() —
-// it is left here exactly as in the mockup only so the shell has real
-// layout to paint before the first live render.
-// ---------------------------------------------------------------------------
 const PAGE_SHELL_HTML = `
 <svg class="icon-defs" aria-hidden="true">
 <defs>
@@ -1187,32 +1150,6 @@ const PAGE_SHELL_HTML = `
 // Live-data helpers
 // ---------------------------------------------------------------------------
 
-// HA's weather condition enum has only one night-specific value
-// ("clear-night"); "cloudy-night"/"rain-night" are mockup-only icon
-// flavours, so we derive night-ness ourselves from sunrise/sunset minutes.
-const CONDITION_LABEL = {
-  "clear-night": "Clear",
-  cloudy: "Cloudy",
-  exceptional: "Exceptional",
-  fog: "Fog",
-  hail: "Hail",
-  lightning: "Lightning",
-  "lightning-rainy": "Lightning, rain",
-  partlycloudy: "Partly cloudy",
-  pouring: "Heavy rain",
-  rainy: "Rain",
-  snowy: "Snow",
-  "snowy-rainy": "Sleet",
-  sunny: "Sunny",
-  windy: "Windy",
-  "windy-variant": "Windy",
-};
-
-function conditionLabel(condition) {
-  if (!condition) return "—";
-  return CONDITION_LABEL[condition] || condition.charAt(0).toUpperCase() + condition.slice(1);
-}
-
 function conditionToIcon(condition, isNight) {
   switch (condition) {
     case "clear-night":
@@ -1305,8 +1242,7 @@ function isNightAt(date, sunriseMin, sunsetMin) {
   return mins < sunriseMin || mins > sunsetMin;
 }
 
-// ---- hand-drawn icon markup (pure functions, verbatim logic from the
-// mockup's iconMarkup/dropRow/starField/weatherSVG helpers) ----
+// ---- the drawings ----
 function dropRow(xs, y) {
   return xs
     .map(function (x, i) {
@@ -1369,24 +1305,21 @@ function weatherSVG(type, extraClass) {
   return '<svg viewBox="0 0 48 48" class="wicon ' + (extraClass || "") + '">' + iconMarkup(type) + "</svg>";
 }
 
-const LEAFLET_SRC = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js";
-// shortcut: RainViewer's 256px radar tiles only have real data up to zoom 7
-// (confirmed live: every z>=8 TILE REQUEST returns an identical "Zoom Level
-// Not Supported" placeholder) -- maxNativeZoom:7 on the radar's own
-// L.tileLayer (see refreshFrames() below) already handles this correctly by
-// capping which tile zoom actually gets requested and upscaling that z7
-// tile to fill in for anything higher, so the MAP's own initial view zoom
-// (this constant) is free to go above 7 -- it's a different knob. Raised
-// from 7 (showed roughly the whole UK) to a regional/Midlands-scale view.
+const LEAFLET = {
+  src: "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js",
+  integrity: "sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH",
+};
+// A region. RainViewer only has pictures up to zoom 7, which are made larger (maxNativeZoom).
 const DEFAULT_LAT = 54.3;
 const DEFAULT_LON = -2.2;
 const ZOOM = 9;
 
-class KhioneWeatherPanel extends HTMLElement {
+class KhioneWeatherPanel extends KhionePanel {
+  static css = PAGE_CSS + LEAFLET_CSS;
+  static html = PAGE_SHELL_HTML;
+
   constructor() {
     super();
-    this._root = this.attachShadow({ mode: "open" });
-    this._rendered = false;
     this._leafletReady = false;
     this._radarInitialized = false;
     this._forecastSubscribed = false;
@@ -1396,32 +1329,10 @@ class KhioneWeatherPanel extends HTMLElement {
     this._unsubDaily = null;
   }
 
-  set hass(hass) {
-    this._hass = hass;
-    this._render();
-  }
-  set narrow(narrow) {
-    this._narrow = narrow;
-    setMobileMenuButtonVisible(this, narrow);
-  }
-  set route(route) {
-    this._route = route;
-  }
-  set panel(panel) {
-    this._panel = panel;
-  }
-
-  // HA's panel resolver detaches a panel element (and runs
-  // disconnectedCallback below) after its tab has been hidden for a
-  // while, then re-attaches the SAME element when it becomes visible
-  // again -- confirmed as the real cause of a stale, frozen radar on a
-  // long-left-open Weather tab (the forecast subscriptions already
-  // recover on their own because _forecastSubscribed is reset and
-  // _maybeSubscribeForecasts() runs on every set hass; the radar's
-  // interval timers had no equivalent restart path). Only acts once the
-  // radar has actually been built once already (_radarInitialized) --
-  // on the very first connect there's nothing yet to restart.
+  // Coming back on the screen (see _panel.js): the radar goes on where it stopped. The forecasts do
+  // by themselves, with the next thing Home Assistant says.
   connectedCallback() {
+    super.connectedCallback();
     if (this._radarInitialized && this._radarRefreshFrames && !this._radarRefreshInterval) {
       this._radarRefreshFrames().then(() => this._radarStartLoop());
       this._radarRefreshInterval = setInterval(this._radarRefreshFrames, 10 * 60 * 1000);
@@ -1429,6 +1340,7 @@ class KhioneWeatherPanel extends HTMLElement {
   }
 
   disconnectedCallback() {
+    super.disconnectedCallback();
     if (this._unsubHourly) {
       this._unsubHourly();
       this._unsubHourly = null;
@@ -1448,54 +1360,22 @@ class KhioneWeatherPanel extends HTMLElement {
     }
   }
 
-  _render() {
-    if (!this._hass) return;
-    if (!this._rendered) {
-      ensureGoogleFontsLoaded();
-      this._root.innerHTML = `<style>${SHARED_TOKENS_CSS}${PAGE_CSS}${LEAFLET_CSS}</style>${PAGE_SHELL_HTML}`;
-      initTheme(this);
-      ensureMobileMenuButton(this);
-      setMobileMenuButtonVisible(this, this._narrow);
-      this._bindStaticHandlers();
-      this._loadLeaflet();
-      this._rendered = true;
-    }
-    this._maybeSubscribeForecasts();
-    this._renderLiveData();
-  }
-
-  // Click handlers and other wiring that doesn't need live data.
-  _bindStaticHandlers() {
-    const btn = this._root.getElementById("theme-toggle");
-    const icon = this._root.getElementById("theme-toggle-icon");
-    const paintIcon = (theme) => {
-      if (!icon) return;
-      icon.innerHTML =
-        theme === "dark"
-          ? '<g transform="translate(5,-5) scale(0.82)"><use href="#i-rays" stroke="currentColor"/><use href="#i-sun-core" fill="currentColor"/></g>'
-          : '<use href="#i-moon-body" fill="currentColor"/><use href="#i-moon-cut" fill="var(--band-bg)"/>';
-    };
-    paintIcon(this.getAttribute("data-theme") || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
-    if (btn) {
-      btn.addEventListener("click", () => {
-        const next = toggleTheme(this);
-        paintIcon(next);
-      });
-    }
-  }
-
-  // Leaflet ships as a classic <script src>; innerHTML never executes
-  // <script> tags (shadow DOM or not), so it has to be created and
-  // appended programmatically — this runs once, in the one-time render
-  // branch.
-  _loadLeaflet() {
-    const script = document.createElement("script");
-    script.src = LEAFLET_SRC;
-    script.onload = () => {
+  _start() {
+    this._loadScript(LEAFLET, () => {
       this._leafletReady = true;
       this._tryInitRadar();
-    };
-    this._root.appendChild(script);
+    });
+  }
+
+  _render() {
+    super._render();
+    this._maybeSubscribeForecasts();
+  }
+
+  _themeIcon(dark) {
+    return dark
+      ? '<g transform="translate(5,-5) scale(0.82)"><use href="#i-rays" stroke="currentColor"/><use href="#i-sun-core" fill="currentColor"/></g>'
+      : '<use href="#i-moon-body" fill="currentColor"/><use href="#i-moon-cut" fill="var(--band-bg)"/>';
   }
 
   // Hourly/daily forecast arrays are not static attributes on modern HA —
@@ -1558,15 +1438,8 @@ class KhioneWeatherPanel extends HTMLElement {
 
     const map = L.map(mapEl, { zoomControl: true, attributionControl: true }).setView([LAT, LON], ZOOM);
 
-    // shortcut: NOT tile.openstreetmap.org -- OSM's own demo tile server
-    // explicitly isn't meant for embedding in an app (their tile usage
-    // policy blocks exactly this), confirmed live: it returned a 403
-    // "Access blocked" tile across the whole map. CARTO's basemaps turned
-    // out to require an API key too (confirmed live, second failed
-    // attempt). Esri's "Canvas/World_Light_Gray_Base" tile service is
-    // genuinely keyless -- verified with a direct HTTP request before
-    // deploying this time, not assumed. Note the path order is
-    // {z}/{y}/{x}, not {z}/{x}/{y} like most other providers.
+    // Esri's map needs no key. OpenStreetMap's own is refused to apps, and CARTO's needs one.
+    // Its addresses go {z}/{y}/{x}, the other way round from most.
     L.tileLayer(
       "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
       {
@@ -1614,12 +1487,6 @@ class KhioneWeatherPanel extends HTMLElement {
     }
     function startLoop() {
       stopLoop();
-      // shortcut: a 900ms frame-advance timer that's never cleared on
-      // disconnect would otherwise run forever in the background every
-      // time the user navigates away from this panel (confirmed as a
-      // real, always-reproducible leak in review) -- stored on the class
-      // instance, same as the 10-minute frame-list refresh below, so
-      // disconnectedCallback can actually clear it.
       self._radarTickTimer = setInterval(tick, 900);
     }
     function stopLoop() {
@@ -1629,13 +1496,7 @@ class KhioneWeatherPanel extends HTMLElement {
       }
     }
 
-    // RainViewer publishes a new frame roughly every 10 minutes. Fetching
-    // the frame LIST once at page load and never again means a tab left
-    // open for hours keeps looping the same, increasingly stale frames
-    // forever -- individual tile images cache fine (confirmed live:
-    // RainViewer sends cache-control: max-age=172800), but the list of
-    // *which* frames to show still needs to be re-pulled periodically for
-    // the radar to stay actually live.
+    // There's a new picture every 10 minutes or so. A page that's open for hours has to ask which.
     function refreshFrames() {
       return fetch("https://api.rainviewer.com/public/weather-maps.json")
         .then((r) => r.json())
@@ -1782,11 +1643,7 @@ class KhioneWeatherPanel extends HTMLElement {
       metricVals[2].textContent =
         attrs.wind_speed != null ? Math.round(attrs.wind_speed) + windUnit + " " + bearingToCompass(attrs.wind_bearing) : "—";
       metricVals[3].textContent = attrs.uv_index != null ? Math.round(attrs.uv_index) + " · " + uvLabel(attrs.uv_index) : "—";
-      // Met.no's forecast objects never carry precipitation_probability at
-      // all (confirmed live via the real forecast payload) -- it only gives
-      // an expected amount (mm) per period, not a probability percentage.
-      // Showing that amount for the nearest hourly bucket instead of a
-      // probability that will never exist for this integration.
+      // Met.no says how much rain, never how likely it is.
       const nowForecast = (this._hourlyForecast && this._hourlyForecast[0]) || null;
       const nowPrecip = nowForecast ? nowForecast.precipitation : null;
       metricVals[4].textContent = nowPrecip != null ? nowPrecip.toFixed(1) + " mm" : "—";
@@ -1800,13 +1657,7 @@ class KhioneWeatherPanel extends HTMLElement {
       const night = isNightAt(dt, sunriseMin, sunsetMin);
       return {
         t: fmtTime(dt),
-        // null, not NaN, when missing -- Math.round(undefined) is NaN,
-        // and NaN poisons Math.min/Math.max for the WHOLE array the
-        // moment any single entry has it, collapsing the entire chart
-        // (confirmed as a real, reproducible bug in review: any one
-        // forecast entry missing `temperature` blanked all 12 points,
-        // not just that one chip). Same null-then-filter pattern the
-        // week section below already uses correctly.
+        // A single NaN would blank the whole chart. Nulls are left out below.
         temp: f.temperature != null ? Math.round(f.temperature) : null,
         cond: conditionToIcon(f.condition, night),
       };
@@ -1836,14 +1687,7 @@ class KhioneWeatherPanel extends HTMLElement {
         '<path d="' + areaStr + '" fill="url(#hour-grad)" opacity=".14"/>' +
         '<polyline points="' + lineStr + '" fill="none" stroke="url(#hour-grad)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>' +
         "</svg>";
-      // Point markers are real HTML circles, not SVG <circle> -- the
-      // viewBox above is deliberately stretched non-uniformly
-      // (preserveAspectRatio="none", width:100% against a fixed
-      // height:60px) to fill whatever width the card has, and an SVG
-      // circle's radius stretches with it on both axes independently,
-      // coming out as a flattened ellipse rather than a circle. A plain
-      // div sized in real px and positioned by percentage (each axis
-      // independent, same as the SVG's own stretch) stays round.
+      // Not SVG circles: the drawing is stretched to the card's width, and they'd turn into ellipses.
       const dotsHTML =
         '<div class="hourly-dots">' +
         pts

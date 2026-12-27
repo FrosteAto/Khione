@@ -1,59 +1,8 @@
-// payload/editions/server/ha-dashboard/panels/meals.js
-// Khione Meals custom panel. Ported from the approved mockup scratchpad
-// mockups/meals-redesign-10b-washi-ghibli-brand.html — this file is a
-// data-wiring change onto that approved design, not a redesign. See
-// _tokens.js for the shared brand tokens/theme toggle, and weather.js/
-// home.js/plants.js for the sibling panels this follows the same wrapper
-// mechanics as.
+// The Meals page: today's meals, the week, its shopping list, the recipes, and your weight.
 //
-// Adaptations from the mockup, beyond the usual shadow-DOM/token
-// retargeting (see plants.js's header comment for that baseline):
-// 1. The mockup's own local week-nav state (`var week = 9; MIN=1; MAX=12;`
-//    with Prev/Next disabled at the edges) assumed a hand-edited demo. The
-//    real backend (khione_meals.py's khione_meals_preview_prev/next) wraps
-//    the week number cyclically with `% total_weeks`, so there is no real
-//    edge to disable at — that logic is dropped. "Today"'s aria-pressed and
-//    the whole week table/shopping list are driven by live
-//    sensor.khione_meals_preview attributes instead (same shape the
-//    now-retired meals-view.yaml used to template from it).
-// 2. The mockup's hero "today's note: tuna & potato night" names a specific
-//    meal that would be wrong on any other day — dropped rather than
-//    faked, along with its now-unused `.hero .note` CSS rule.
-// 3. The mockup drew recipe ingredients/method as hand-typed `<ul><li>`
-//    lists. The real `recipes_{slot}` sensors give `ingredients`/
-//    `instructions` as single prose strings (same shape
-//    khione_meals.py's SEED_RECIPES uses, and the now-retired
-//    meals-view.yaml's markdown cards used), so each renders as one
-//    `<p class="instr">` (a style the mockup
-//    already used for the one dinner recipe it gave full method text to)
-//    instead of a fabricated bullet list.
-// 4. Recipe chips (`Batch N` / `Cook fresh`) only ever appeared on the
-//    mockup's Dinner group — real breakfast/lunch/snack recipes are all
-//    batch:0/fresh:false too, so that grouping is kept as-is.
-// 5. Recipe cards are built once, from whatever `hass` the panel first
-//    mounts with, not rebuilt on every `_renderLiveData()` tick like the
-//    rest of the page. `<details>` holds real interactive open/closed
-//    state a user may have just toggled; rebuilding that grid on every
-//    hass change (which fires for ANY entity in the house, not just meals
-//    ones) would silently collapse whatever the user just opened.
-//    shortcut: the recipe catalog itself only changes via
-//    khione_meals_save_recipe/delete_recipe, which this panel has no UI
-//    for — if that ever changes live elsewhere, a reload picks it up.
-// 6. The mockup's profile `<select>` options had no `value=` attribute
-//    (so their value was their visible text, e.g. "Male" / "1.2 —
-//    Sedentary") and was missing the 4th activity tier entirely. Real
-//    khione_meals_save_profile validates `sex in ("male","female")` and
-//    `str(activity) in ("1.2","1.375","1.55","1.725")` — sending the
-//    mockup's literal option text would silently fail that check (pyscript
-//    logs an error and keeps the old profile) rather than erroring
-//    visibly, so every option now carries the exact lowercase/bare-number
-//    `value` the backend expects, and the missing 1.725 tier is added so a
-//    profile already on it round-trips instead of silently downgrading.
-// 7. Each write button disables itself for the life of its service-call
-//    promise (re-enabling in a `.finally`) so a fast double-click/double-tap
-//    on Prev/Next can't fire two preview-week shifts before pyscript
-//    recomputes between them.
-import { SHARED_TOKENS_CSS, ensureGoogleFontsLoaded, initTheme, toggleTheme, ensureMobileMenuButton, setMobileMenuButtonVisible } from "./_tokens.js";
+// The recipes are only drawn once: which ones are open would be forgotten each time anything in the
+// house changes.
+import { KhionePanel, escapeHtml, attr } from "./_panel.js";
 
 // What the weight slider shows before the first weigh-in. The profile's own defaults come from khione_meals.py.
 const DEFAULT_WEIGHT_KG = 70;
@@ -63,29 +12,6 @@ const PROFILE_LIMITS = {
   protein: ["Protein", 20, 400], goal_kg: ["The weight goal", 30, 300],
 };
 
-// ---------------------------------------------------------------------------
-// PAGE_CSS — ported from the mockup's main <style> block, with the same
-// kinds of shadow-DOM/token retargeting as weather.js/home.js/plants.js:
-// `body`/`body::before` -> `:host`/`:host::before` (+ display:block, custom
-// elements default to inline); the mockup's own `:root{...}` block isn't
-// duplicated for the tokens SHARED_TOKENS_CSS already provides (--bg,
-// --card-bg, --ink, --muted, --accent, --accent-soft, --khione-green,
-// --khione-blue, --khione-purple, --khione-yellow); `--header-footer-bg`/
-// `--header-footer-accent` are renamed to SHARED_TOKENS_CSS's `--band-bg`/
-// `--band-ink` (identical hex values, light and dark, confirmed against
-// _tokens.js). Every other page-local derived token (--surface-2, --faint,
-// --green-deep, --shadow-rgb, the noise --texture-img, etc.) is kept,
-// since _tokens.js doesn't provide them — declared once if its formula is
-// theme-invariant (it recomputes automatically off the vars above when the
-// host's data-theme/color-scheme flips), or re-declared under
-// :host([data-theme="dark"]) / the prefers-color-scheme fallback when the
-// mockup itself used a different formula for dark (today-text, the
-// *-deep accents, shadow-rgb, the noise texture) — same split the mockup's
-// own light/dark :root blocks drew.
-// A `.theme-toggle` button (+ i-moon icon, i-sun already existed) is added
-// inside a new `.hero-row` wrapper — the mockup had no toggle markup at
-// all, same gap every sibling panel's mockup had.
-// ---------------------------------------------------------------------------
 const PAGE_CSS = `
 :host{
   display:block;
@@ -291,6 +217,7 @@ section{ padding-block: 2.2rem; position:relative; }
 }
 .field input[type="range"]{ padding: 0; accent-color: var(--khione-green); }
 .slider-row{ display:flex; align-items:center; gap:.8rem; }
+.slider-row input{ flex:1; min-width:0; }
 .slider-row output{ font-weight:800; font-variant-numeric: tabular-nums; min-width:4.2em; color: var(--ink); }
 .btn{
   border:none; cursor:pointer; font-weight:700; font-size:.92rem;
@@ -322,8 +249,7 @@ section{ padding-block: 2.2rem; position:relative; }
 /* this-week table */
 .table-scroll{
   overflow-x:auto; border-radius: 20px; box-shadow: 0 3px 6px rgba(var(--shadow-rgb),.12), 0 20px 38px -18px rgba(var(--shadow-rgb),.22);
-  /* shortcut: CSS-only scroll-shadow so a narrow screen shows a visible hint
-     that the table scrolls sideways, instead of just clipping silently */
+  /* A shadow at the side where there's more of the table to scroll to. */
   background:
     linear-gradient(to right, var(--card-bg) 30%, rgba(0,0,0,0)) ,
     linear-gradient(to right, rgba(0,0,0,0), var(--card-bg) 70%) 100% 0,
@@ -418,17 +344,6 @@ footer .flourish{ display:block; font-size:1.3rem; color: var(--green-deep); mar
 }
 `;
 
-// ---------------------------------------------------------------------------
-// PAGE_SHELL_HTML — markup ported from the mockup. Every hand-drawn icon
-// <symbol> from the mockup's <svg aria-hidden="true"> defs block is kept
-// byte-for-byte; i-moon is new, for the theme toggle (i-sun already
-// existed and is reused for the toggle's light-mode icon). The weeknav
-// buttons and the weight/profile form fields/buttons carry the exact ids
-// Task 5's write services are wired to below. Containers the live data
-// fills (meal rows, macros, weight card, tonight/tomorrow, the week table
-// body, shopping lists, recipe grids) start empty and are populated by
-// _renderLiveData() / the one-time recipe build.
-// ---------------------------------------------------------------------------
 const PAGE_SHELL_HTML = `
 <svg class="sr-only" aria-hidden="true" focusable="false">
   <symbol id="i-sun" viewBox="0 0 24 24">
@@ -595,7 +510,7 @@ const PAGE_SHELL_HTML = `
 
       <form class="card reveal" id="form-profile">
         <h3 style="margin-bottom:.9rem">Profile &amp; targets</h3>
-        <div class="form-grid" style="grid-template-columns:1fr 1fr; gap:.6rem 1rem;">
+        <div class="form-grid" style="grid-template-columns:repeat(2, minmax(0, 1fr)); gap:.6rem 1rem;">
           <div class="field"><label for="profile-age">Age</label><input type="number" id="profile-age" min="10" max="120"></div>
           <div class="field"><label for="profile-height">Height (cm)</label><input type="number" id="profile-height" min="100" max="250"></div>
           <div class="field"><label for="profile-sex">Sex</label>
@@ -721,82 +636,16 @@ const PAGE_SHELL_HTML = `
     </div>
   </section>
 
-  <footer><span class="flourish">hand-drawn for the week, just for you</span>Meals &middot; Washi Ghibli, Khione palette</footer>
+  <footer><span class="flourish">hand-drawn for the week, just for you</span></footer>
 </main>
 `;
 
-// ---------------------------------------------------------------------------
-// Live-data helpers — module-local, pure functions, kept outside the class
-// since none of them touch `this`.
-// ---------------------------------------------------------------------------
+class KhioneMealsPanel extends KhionePanel {
+  static css = PAGE_CSS;
+  static html = PAGE_SHELL_HTML;
 
-function escapeHtml(s) {
-  return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-  }[c]));
-}
-
-function attr(stateObj, name, fallback) {
-  const v = stateObj && stateObj.attributes ? stateObj.attributes[name] : undefined;
-  return v === undefined || v === null ? fallback : v;
-}
-
-class KhioneMealsPanel extends HTMLElement {
-  constructor() {
-    super();
-    this._root = this.attachShadow({ mode: "open" });
-    this._rendered = false;
-  }
-
-  set hass(hass) {
-    this._hass = hass;
-    this._render();
-  }
-  set narrow(narrow) {
-    this._narrow = narrow;
-    setMobileMenuButtonVisible(this, narrow);
-  }
-  set route(route) {
-    this._route = route;
-  }
-  set panel(panel) {
-    this._panel = panel;
-  }
-
-  _render() {
-    if (!this._hass) return;
-    if (!this._rendered) {
-      ensureGoogleFontsLoaded();
-      this._root.innerHTML = `<style>${SHARED_TOKENS_CSS}${PAGE_CSS}</style>${PAGE_SHELL_HTML}`;
-      initTheme(this);
-      ensureMobileMenuButton(this);
-      setMobileMenuButtonVisible(this, this._narrow);
-      this._bindStaticHandlers();
-      this._initFormDefaults();
-      this._renderRecipes();
-      this._rendered = true;
-    }
-    this._renderLiveData();
-  }
-
-  // Click handler + initial icon paint for the theme toggle — same
-  // mechanics as weather.js/home.js/plants.js: initTheme(this)/
-  // toggleTheme(this), the custom element itself, never the shadow root.
-  _bindStaticHandlers() {
+  _start() {
     const root = this._root;
-    const btn = root.getElementById("theme-toggle");
-    const icon = root.getElementById("theme-toggle-icon");
-    const paintIcon = (theme) => {
-      if (!icon) return;
-      icon.innerHTML = theme === "dark" ? '<use href="#i-sun"></use>' : '<use href="#i-moon"></use>';
-    };
-    paintIcon(this.getAttribute("data-theme") || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
-    if (btn) {
-      btn.addEventListener("click", () => {
-        const next = toggleTheme(this);
-        paintIcon(next);
-      });
-    }
 
     // Weight slider live readout.
     const range = root.getElementById("weight-input");
@@ -805,10 +654,7 @@ class KhioneMealsPanel extends HTMLElement {
     range.addEventListener("input", syncWeight);
     syncWeight();
 
-    // Fades a confirm-msg element back out after showing it, same UI
-    // feedback pattern the mockup's own (optimistic, no-op) submit
-    // handlers showed, just with a timed fade instead of staying up
-    // forever.
+    // Says how it went, for a few seconds.
     const showConfirm = (el, text) => {
       el.textContent = text;
       el.hidden = false;
@@ -816,19 +662,12 @@ class KhioneMealsPanel extends HTMLElement {
       el._fadeTimer = setTimeout(() => { el.hidden = true; }, 4000);
     };
 
-    // Wraps a write-action click in a disable/re-enable cycle so a fast
-    // double click/tap can't fire the same service call twice before the
-    // backend recomputes between them.
+    // A second click does nothing until the first is done.
     const guardedClick = (btnEl, fn) => {
       btnEl.addEventListener("click", () => {
         if (btnEl.disabled) return;
         btnEl.disabled = true;
-        // Promise.resolve().then(fn), not Promise.resolve(fn()): if fn
-        // throws synchronously, calling it eagerly as an argument would
-        // throw before .finally() is ever attached, leaving the button
-        // disabled forever. Deferring the call into .then() turns a
-        // synchronous throw into an ordinary rejection .finally() still
-        // observes.
+        // In then(), so that an error in fn itself still gets to finally().
         Promise.resolve().then(fn).finally(() => { btnEl.disabled = false; });
       });
     };
@@ -841,11 +680,6 @@ class KhioneMealsPanel extends HTMLElement {
         showConfirm(msg, "Enter a valid weight first.");
         return;
       }
-      // shortcut: the confirm message now waits for the service call to
-      // actually resolve/reject instead of showing "Logged" optimistically
-      // before HA has confirmed anything -- a real, if narrow, gap a
-      // review caught: a dropped connection would have silently claimed
-      // success while doing nothing.
       return this._hass.callService("pyscript", "khione_meals_log_weight", { kg }).then(
         () => showConfirm(msg, "Logged " + kg.toFixed(1) + "kg for today."),
         () => showConfirm(msg, "Couldn't log that — check the connection and try again.")
@@ -880,6 +714,9 @@ class KhioneMealsPanel extends HTMLElement {
       this._hass.callService("pyscript", "khione_meals_preview_today", {}));
     guardedClick(root.getElementById("week-next-btn"), () =>
       this._hass.callService("pyscript", "khione_meals_preview_next", {}));
+
+    this._initFormDefaults();
+    this._renderRecipes();
   }
 
   // Pre-fills the weight slider and profile form from whatever `hass` the
@@ -913,11 +750,7 @@ class KhioneMealsPanel extends HTMLElement {
     if ([...activitySel.options].some((o) => o.value === activity)) activitySel.value = activity;
   }
 
-  // Builds a single recipe-library group's cards. Dinner recipes get a
-  // Batch/Cook-fresh chip (the only group the mockup ever drew one for —
-  // real breakfast/lunch/snack recipes are all batch:0/fresh:false too).
-  // Ingredients/instructions are each one prose string from the sensor
-  // (see file header comment #3), not a fabricated bullet list.
+  // Only dinners are cooked in batches or fresh, and say so.
   _recipeCardHTML(r, showChip) {
     const chip = !showChip ? "" :
       r.fresh ? '<div class="rc-chips"><span class="chip hot">Cook fresh</span></div>' :
