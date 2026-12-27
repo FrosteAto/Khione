@@ -22,7 +22,7 @@ Khione runs on ordinary 64-bit Intel and AMD PCs and laptops, old or new.
 | Recommended RAM | 8 GB | 6 GB | 4 GB | 2 GB |
 | RAM usage when idle | 1.1 GB | 3.3 GB | 1 GB | 0.8 GB |
 | Recommended minimum disk space | 64 GB | 64 GB | 32 GB | 16 GB |
-| Disk usage upon install | 34 GB | 25 GB | 10.5 GB | 7 GB |
+| Disk usage upon install | 25 GB | 18.5 GB | 7.5 GB | 5 GB |
 
 Every edition is tested with this much RAM or less, except that ULW gets 4 GB while it installs. More is better, especially for games, Blender or a Server with the download apps switched on. The Server's films, shows, music and photos need room of their own.
 
@@ -53,7 +53,7 @@ OS         Khione Desktop
 Role       Gaming + dev + creative
 DE         KDE Plasma
 Terminal   kitty
-Est. Size  ~34 GB
+Est. Size  ~25 GB
 Packages   91 (pacman)
 ```
 Khione Desktop is a full daily-driver environment with programming, productivity, gaming, and creative tools already installed.
@@ -97,7 +97,7 @@ OS         Khione Server
 Role       Self-hosted services
 DE         KDE Plasma
 Terminal   kitty
-Est. Size  ~25 GB
+Est. Size  ~18.5 GB
 Packages   57 (pacman)
 ```
 
@@ -308,7 +308,7 @@ OS         Khione Node
 Role       Always-on kiosk
 DE         KDE Plasma
 Terminal   kitty
-Est. Size  ~10.5 GB
+Est. Size  ~7.5 GB
 Packages   38 (pacman)
 ```
 
@@ -341,7 +341,7 @@ OS         Khione ULW
 Role       Ultra-Lightweight, build-it-yourself
 DE         Xfce
 Terminal   kitty
-Est. Size  ~7 GB
+Est. Size  ~5 GB
 Packages   52 (pacman)
 ```
 
