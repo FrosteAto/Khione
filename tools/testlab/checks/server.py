@@ -328,6 +328,46 @@ def array(m):
     return "gone, rebuilding and whole again"
 
 
+@check("The dashboard's AUR button updates, and leaves nothing behind", "features", only=ONLY)
+def aur_button(m):
+    """pacman is told that two of the AUR's packages are old, and that a third is, but came from Arch."""
+    watched, needs_go, dropped = packages = ("crowdsec-firewall-bouncer-nftables", "yay", "crowdsec")
+    result, page = "/var/lib/hass/snapshots/khione_actions.json", "/var/lib/hass/snapshots/patching.json"
+    old = "0.0.1-1"
+
+    def versions():
+        return dict(line.split() for line in m.lines(f"pacman -Q {' '.join(packages)}"))
+
+    def rewrite(package, version, checked):
+        m.ok(f"""cd /var/lib/pacman/local && mv {package}-{versions()[package]} {package}-{version}
+                 sed -i -e '/^%VERSION%$/{{n;s/.*/{version}/}}' -e '/^%VALIDATION%$/{{n;s/.*/{checked}/}}' {package}-{version}/desc""")
+
+    m.ok("systemctl start khione-auto-update.service", 1500)
+    m.run("pacman -Rns --noconfirm go")  # still here if it was needed to install
+    had, was = set(m.lines("pacman -Qq")), versions()
+    wrong_if(had & {"go"}, "Something uses it, so this shows nothing")
+    try:
+        for package in packages:
+            rewrite(package, old, "pgp" if package == dropped else "none")
+        m.ok(f"/usr/local/bin/khione-aur-check-{watched} && /usr/local/bin/khione-patching")
+        if watched not in json.loads(m.text(f"cat {page}"))["aur_update_packages"]:
+            raise Wrong(f"The page doesn't say there's an update: {m.text(f'cat {page}')}")
+        m.ok(f"rm -f {result}; touch /var/lib/hass/triggers/update-aur.trigger")
+        until(1500, lambda: m.run(f"test -e {result}")[0] == 0, "It never finished.")
+        got = json.loads(m.text(f"cat {result}"))
+        said, now = got["output_tail"], versions()
+        if not got["success"] or f"Left alone: {dropped}." not in said or [name for name in packages if now[name] == old] != [dropped]:
+            raise Wrong(f"{now}: {said}")
+        wrong_if(set(m.lines("pacman -Qq")) ^ had, "Not as it was")
+        if watched in json.loads(m.text(f"cat {page}"))["aur_update_packages"]:
+            raise Wrong(f"The page still says there's an update: {m.text(f'cat {page}')}")
+    finally:
+        for package, version in versions().items():
+            if version == old:
+                rewrite(package, was[package], "none")
+    return "one that needs a build tool, one that doesn't, and one that's no longer Arch's"
+
+
 @check("Jellyfin has Khione's look, and plays a film it has to convert", "features", only=ONLY)
 def jellyfin(m):
     base = "http://localhost:8096"

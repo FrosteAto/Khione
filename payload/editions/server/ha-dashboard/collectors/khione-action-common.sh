@@ -15,3 +15,23 @@ consume_trigger() {
   fi
   rm -f "$trigger"
 }
+
+# Puts Arch's own updates in and says how it went; fails if they didn't go in.
+# It starts khione-auto-update.service rather than running `pacman -Syu`
+# itself, so informant's news gate still applies, the same as for the daily
+# timer. --wait blocks until it finishes.
+official_updates() {
+  systemctl start --wait khione-auto-update.service 2>&1
+  systemctl status khione-auto-update.service --no-pager -l 2>&1 | tail -n 15
+  # A oneshot service's ActiveState is always "inactive" right after it
+  # runs, success or failure -- Result is the field that actually says
+  # which one happened.
+  [[ "$(systemctl show khione-auto-update.service -p Result --value 2>/dev/null)" == "success" ]]
+}
+
+# Reads an AUR package's .SRCINFO, and names what has to be there to build it,
+# one a line. Only the part before the first pkgname: what follows is what each
+# package it makes needs to run, which pacman sees to when it installs one.
+build_needs() {
+  sed -nE '/^pkgname = /q; s/^\s*(make|check)?depends(_x86_64)? = //p'
+}

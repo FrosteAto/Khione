@@ -533,10 +533,13 @@ EOF
 # root, exactly the foothold the Plex2Shell incident this hardening
 # pass responds to. This version grants $user NO new privileges at
 # all: the script is already root (its .service has no User=), so it
-# drops to $user only to build (makepkg, no --syncdeps -- a package
-# picking up a brand-new build dep just fails that one run loudly
-# rather than silently gaining sudo rights to fix it), then installs
-# the result itself as root. No sudoers file involved.
+# drops to $user only to download and build, then installs the result
+# itself as root. What a build needs that isn't here, it installs itself
+# too, from Arch's own packages only, and takes away again afterwards --
+# not with makepkg --syncdeps, which would need $user to have sudo.
+#
+# Arch's own updates go in first: what a build needs has to match what
+# is installed, and Arch doesn't support updating only some of it.
 # ---------------------------------------------------------------------
 configure_aur_update_action() {
   local user="$1"
@@ -558,69 +561,104 @@ started="\$(date +%s)"
 logfile="\$(mktemp)"
 any_failed=false
 
-updates="\$(sudo -u $user yay -Qua 2>/dev/null | awk '{print \$1}')"
+brought=()
 
-if [[ -z "\$updates" ]]; then
-  echo "No AUR updates were pending by the time this ran." >> "\$logfile"
-fi
+# A line of pacman's own record of an installed package.
+record() {
+  local name ver
+  read -r name ver < <(pacman -Q "\$1" 2>/dev/null) || return 0
+  sed -n "/^%\$2%\\\$/{n;p;q}" "/var/lib/pacman/local/\$name-\$ver/desc" 2>/dev/null
+}
 
 # The AUR names its git repos after the pkgbase, not the package: split
 # packages share one, e.g. crowdsec-firewall-bouncer-nftables is built from
 # crowdsec-firewall-bouncer.git alongside its -iptables sibling (cloning
-# by package name gets an empty repo). So read each pending package's
-# pkgbase from pacman's own record of it, build each pkgbase once, and
-# install only the packages it produced that are already installed here --
+# by package name gets an empty repo). So this builds a pkgbase, and
+# installs only the packages it produced that are already installed here --
 # never a sibling, which may conflict.
-pkgbase_of() {
-  local name ver base
-  read -r name ver < <(pacman -Q "\$1" 2>/dev/null) || { echo "\$1"; return; }
-  base="\$(sed -n '/^%BASE%\$/{n;p;q}' "/var/lib/pacman/local/\$name-\$ver/desc" 2>/dev/null)"
-  echo "\${base:-\$1}"
-}
-bases="\$(while IFS= read -r pkg; do
-  [[ -n "\$pkg" ]] && pkgbase_of "\$pkg"
-done <<< "\$updates" | sort -u)"
+update_base() {
+  local base="\$1" dir="\$2" before f name needs=() missing=() files=() names=()
+  failed() {
+    echo "\$base: \$1"
+    tail -n 10 "\$dir/log"
+    return 1
+  }
+  sudo -u $user git clone -q --depth=1 "https://aur.archlinux.org/\$base.git" "\$dir/src" > "\$dir/log" 2>&1 ||
+    { failed "download FAILED"; return; }
 
-while IFS= read -r base; do
-  [[ -n "\$base" ]] || continue
-  workdir="\$(mktemp -d)"
-  chown $user:$user "\$workdir"
-  if ! sudo -u $user bash -c '
-    set -euo pipefail
-    cd "\$1"
-    git clone --depth=1 "https://aur.archlinux.org/\$2.git" src
-    cd src
-    makepkg --noconfirm
-  ' _ "\$workdir" "\$base" > "\$workdir/build.log" 2>&1; then
-    any_failed=true
-    { echo "\$base: build FAILED"; tail -n 10 "\$workdir/build.log"; } >> "\$logfile"
-    rm -rf "\$workdir"
-    continue
+  mapfile -t needs < <(sudo -u $user cat "\$dir/src/.SRCINFO" | build_needs)
+  if ((\${#needs[@]})); then
+    mapfile -t missing < <(pacman -T -- "\${needs[@]}")
   fi
-  to_install=()
-  names=()
-  for f in "\$workdir"/src/*.pkg.tar.zst; do
+  if ((\${#missing[@]})); then
+    before="\$(pacman -Qq)"
+    pacman -S --asdeps --needed --noconfirm -- "\${missing[@]}" > "\$dir/log" 2>&1 ||
+      { failed "what it takes to build it couldn't be added"; return; }
+    mapfile -t -O "\${#brought[@]}" brought < <(pacman -Qq | grep -vxFf <(echo "\$before"))
+  fi
+
+  sudo -u $user bash -c 'cd "\$1" && makepkg --noconfirm' _ "\$dir/src" > "\$dir/log" 2>&1 ||
+    { failed "build FAILED"; return; }
+  for f in "\$dir"/src/*.pkg.tar.zst; do
     [[ -e "\$f" ]] || continue
     name="\$(pacman -Qqp "\$f" 2>/dev/null)" || continue
     if pacman -Qq "\$name" &>/dev/null; then
-      to_install+=("\$f")
+      files+=("\$f")
       names+=("\$name")
     fi
   done
-  if ((\${#to_install[@]} == 0)); then
-    any_failed=true
-    echo "\$base: build produced no package that is installed here" >> "\$logfile"
-    rm -rf "\$workdir"
-    continue
+  if ((\${#files[@]} == 0)); then
+    echo "\$base: build produced no package that is installed here"
+    return 1
   fi
-  if pacman -U --noconfirm "\${to_install[@]}" > "\$workdir/install.log" 2>&1; then
-    echo "\$base: updated \${names[*]}" >> "\$logfile"
+  pacman -U --noconfirm "\${files[@]}" > "\$dir/log" 2>&1 ||
+    { failed "built OK but install FAILED"; return; }
+  echo "\$base: updated \${names[*]}"
+}
+
+# A package that came from Arch, which has since dropped it, looks like one
+# from the AUR if somebody has put one of the same name there. Swapping it
+# for theirs isn't an update. pacman knows: it checked where Arch's came
+# from, and has nothing to check for one built here.
+bases=()
+dropped=()
+while read -r pkg _; do
+  [[ -n "\$pkg" ]] || continue
+  if [[ "\$(record "\$pkg" VALIDATION)" =~ ^(none)?\$ ]]; then
+    base="\$(record "\$pkg" BASE)"
+    bases+=("\${base:-\$pkg}")
   else
-    any_failed=true
-    { echo "\$base: built OK but install FAILED"; tail -n 10 "\$workdir/install.log"; } >> "\$logfile"
+    dropped+=("\$pkg")
   fi
-  rm -rf "\$workdir"
-done <<< "\$bases"
+done < <(sudo -u $user yay -Qua 2>/dev/null)
+
+if ((\${#dropped[@]})); then
+  echo "Left alone: \${dropped[*]}. Arch made these and has stopped, and the AUR's are somebody else's. If you don't use them, they can be removed." >> "\$logfile"
+fi
+if ((\${#bases[@]} == 0)); then
+  echo "The AUR has nothing to update." >> "\$logfile"
+elif ! said="\$(official_updates)"; then
+  any_failed=true
+  { echo "\$said"; echo "Arch's own updates go first, and they didn't go in, so nothing from the AUR was updated."; } >> "\$logfile"
+else
+  mapfile -t bases < <(printf '%s\\n' "\${bases[@]}" | sort -u)
+  for base in "\${bases[@]}"; do
+    workdir="\$(mktemp -d)"
+    chown $user:$user "\$workdir"
+    update_base "\$base" "\$workdir" >> "\$logfile" || any_failed=true
+    rm -rf "\$workdir"
+  done
+fi
+
+# -u leaves what the new versions turned out to use.
+if ((\${#brought[@]})); then
+  pacman -Rnu --noconfirm -- "\${brought[@]}" &>/dev/null
+fi
+
+# So the page counts what's waiting now, not what was this morning.
+for check in /usr/local/bin/khione-aur-check-* /usr/local/bin/khione-patching; do
+  if [[ -x "\$check" ]]; then "\$check"; fi
+done
 
 finished="\$(date +%s)"
 log="\$(cat "\$logfile")"

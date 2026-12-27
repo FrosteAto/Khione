@@ -362,18 +362,6 @@ class Buttons(Case):
             server.run("khione-action-shutdown")
             self.assertEqual(server.calls(), [])
 
-    def test_update_from_the_aur(self):
-        made = written_by_the_installer("configure_aur_update_action sam")
-        script = made["khione-action-update-aur"]
-        nothing = self.pressed("update-aur", {"sudo -u sam yay -Qua": ""}, script=script)
-        self.assertEqual(self.result(nothing, "update_aur"), (True, "No AUR updates were pending by the time this ran."))
-        fails = self.pressed("update-aur", {
-            "sudo -u sam yay -Qua": "crowdsec 1.7.3-1 -> 1.7.4-1\n", "pacman -Q crowdsec": "crowdsec 1.7.3-1\n",
-            "chown sam:sam *": "", "sudo -u sam bash -c *": ["error: it didn't compile\n", 4]}, script=script)
-        success, said = self.result(fails, "update_aur")
-        self.assertFalse(success)
-        self.assertIn("crowdsec: build FAILED\nerror: it didn't compile", said)
-
     def test_the_aur_buttons_units_are_the_same_in_both_places(self):
         made = written_by_the_installer("configure_aur_update_action sam")
         for unit in ("khione-action-update-aur.path", "khione-action-update-aur.service"):
@@ -387,6 +375,171 @@ class Buttons(Case):
             data = server.snapshot("aur-crowdsec")
             self.assertEqual((data["package"], data["update_available"]), ("crowdsec", expected))
             self.assertEqual(data["detail"], says.splitlines()[0] if expected else None)
+
+
+# A computer with packages on it, Arch's shop and the AUR, for the button that updates from the AUR.
+# `world.json` says what's where; what's asked of it is written down in `calls`.
+AUR_WORLD = """#!/usr/bin/python3 -I
+import json, os, re, sys
+root, name, args = os.path.dirname(os.path.dirname(os.path.abspath(sys.argv[0]))), os.path.basename(sys.argv[0]), sys.argv[1:]
+world = json.load(open(root + "/world.json"))
+have, arch, aur = world["have"], world["arch"], world["aur"]
+if name != "sudo":
+    open(root + "/calls", "a").write(" ".join([name, *args]) + "\\n")
+def end(text="", code=0):
+    json.dump(world, open(root + "/world.json", "w"))
+    print(text, end="\\n" if text else "")
+    sys.exit(code)
+def add(package):
+    have.append(package)
+    for need in arch[package]:
+        need in have or add(need)
+named = args[args.index("--") + 1:] if "--" in args else args[1:]
+if name == "sudo":  # -u sam, and the rest
+    os.execvp(args[2], args[2:])
+elif name == "systemctl":
+    if args[0] == "start":
+        world["updated"] = world["news"] == ""
+    end(world["news"] if args[0] == "status" else ("success" if world.get("updated") else "exit-code") if args[0] == "show" else "")
+elif name == "yay":
+    end("\\n".join(f"{package} 1-1 -> 2-1 [3d]" for package in world["pending"]))
+elif name == "git":
+    base, folder = re.search(r"org/(.*)\\.git", " ".join(args))[1], args[-1]
+    os.makedirs(folder)
+    open(folder + "/.SRCINFO", "w").write(aur[base]["srcinfo"])
+    open(folder + "/base", "w").write(base)
+elif name == "makepkg":
+    built = aur[open("base").read()]
+    missing = [need for need in built["needs"] if need not in have]
+    if missing:
+        end("==> Missing dependencies:\\n  -> " + ", ".join(missing), 8)
+    for package in built["makes"]:
+        open(package + "-2-1-any.pkg.tar.zst", "w").close()
+elif args[0] == "-Q":
+    end(f"{args[1]} 1-1") if args[1] in have else end(code=1)
+elif args[0] == "-Qq":
+    end("\\n".join(sorted(have))) if not named else end(code=0 if named[0] in have else 1)
+elif args[0] == "-Qqp":
+    end(os.path.basename(args[1]).removesuffix("-2-1-any.pkg.tar.zst"))
+elif args[0] == "-T":
+    missing = [need for need in named if re.split("[<>=]", need)[0] not in have]
+    end("\\n".join(missing), 127 if missing else 0)
+elif args[0] == "-S":
+    named = [re.split("[<>=]", need)[0] for need in named]
+    for need in named:
+        need in arch or end("error: target not found: " + need, 1)
+    for need in named:
+        add(need)
+    end()
+elif args[0] == "-U":
+    files = [arg for arg in args if arg.endswith(".zst")]
+    world["pending"] = [package for package in world["pending"] if not any(f"/{package}-2-1" in file for file in files)]
+    end()
+elif args[0] == "-Rnu":
+    for package in named:
+        if package not in world["used"]:
+            have.remove(package)
+    end()
+else:
+    end("what?", 99)
+"""
+
+
+class UpdateFromTheAur(Case):
+    """The button on the Security page."""
+    SRCINFO = ("pkgbase = bouncer\n\tpkgver = 2\n\tmakedepends = go\n\tcheckdepends_x86_64 = tester>=2\n\tdepends = glibc\n"
+               "\toptdepends = pretty: colours\n\npkgname = bouncer-nftables\n\tdepends = nftables\n\npkgname = bouncer-iptables\n\tdepends = iptables\n")
+
+    def pressed(self, age=0, **world):
+        server = self.server({"chown sam:sam *": ""})
+        (server.root / "world").write_text(AUR_WORLD)
+        (server.root / "world").chmod(0o755)
+        for program in ("sudo", "systemctl", "yay", "git", "makepkg", "pacman"):
+            (server.root / "bin" / program).symlink_to("../world")
+        (server.root / "bin/world").symlink_to("../world")
+        self.world = server.root / "world.json"
+        self.world.write_text(json.dumps({
+            "have": ["glibc", "bouncer-nftables", "kgamma", "yay"], "arch": {"go": ["go-tools"], "go-tools": [], "tester": [], "glibc": []},
+            "used": [], "news": "", "pending": ["bouncer-nftables"],
+            "aur": {"bouncer": {"srcinfo": self.SRCINFO, "needs": ["go", "tester", "glibc"], "makes": ["bouncer-nftables", "bouncer-iptables"]},
+                    "yay": {"srcinfo": "pkgbase = yay\n\npkgname = yay\n", "needs": [], "makes": ["yay", "yay-debug"]}}, **world}))
+        for package, base, checked in (("bouncer-nftables", "bouncer", "none"), ("kgamma", "kgamma", "pgp"), ("yay", "yay", "none")):
+            record = server.root / f"var/lib/pacman/local/{package}-1-1/desc"
+            record.parent.mkdir(parents=True)
+            record.write_text(f"%NAME%\n{package}\n\n%BASE%\n{base}\n\n%VALIDATION%\n{checked}\n\n")
+        for program in ("khione-aur-check-bouncer-nftables", "khione-patching"):
+            (server.root / "usr/local/bin" / program).write_text(f"#!/bin/bash\necho {program} >> {server.root}/calls\n")
+            (server.root / "usr/local/bin" / program).chmod(0o755)
+        trigger = server.press("update-aur", age)
+        out = server.run(written_by_the_installer("configure_aur_update_action sam")["khione-action-update-aur"], check=False)
+        self.assertEqual((out.returncode, out.stderr, trigger.exists()), (0, "", False))
+        self.assertEqual(sorted(path.name for path in server.root.glob("tmp.*")), [], "it left something behind")
+        return server
+
+    def result(self, server):
+        data = server.snapshot("khione_actions")
+        self.assertEqual(data["action"], "update_aur")
+        self.assertGreaterEqual(data["finished_at"], data["started_at"])
+        self.assertAlmostEqual(data["started_at"], time.time(), delta=60)
+        return data["success"], data["output_tail"]
+
+    def have(self):
+        return sorted(json.loads(self.world.read_text())["have"])
+
+    def test_it_updates(self):
+        server = self.pressed(pending=["bouncer-nftables", "yay"])
+        self.assertEqual(self.result(server), (True, "bouncer: updated bouncer-nftables\nyay: updated yay"))
+        calls = server.calls()
+        self.assertLess(calls.index("systemctl start --wait khione-auto-update.service"),
+                        next(n for n, call in enumerate(calls) if call.startswith("git clone")), "Arch's own go first")
+        self.assertEqual(calls[-2:], ["khione-aur-check-bouncer-nftables", "khione-patching"], "the page would still say there's an update")
+
+    def test_what_it_takes_to_build_comes_and_goes(self):
+        server = self.pressed()
+        self.assertIn("pacman -S --asdeps --needed --noconfirm -- go tester>=2", server.calls())
+        self.assertEqual(self.have(), ["bouncer-nftables", "glibc", "kgamma", "yay"])
+
+    def test_what_the_new_version_uses_stays(self):
+        self.pressed(used=["go"])
+        self.assertEqual(self.have(), ["bouncer-nftables", "glibc", "go", "kgamma", "yay"])
+
+    def test_nothing_is_added_when_nothing_is_missing(self):
+        calls = self.pressed(pending=["yay"]).calls()
+        self.assertEqual([call for call in calls if call.startswith(("pacman -S", "pacman -R"))], [])
+
+    def test_something_arch_doesnt_have(self):
+        server = self.pressed(arch={"go": []}, pending=["bouncer-nftables", "yay"])
+        success, said = self.result(server)
+        self.assertFalse(success)
+        self.assertIn("bouncer: what it takes to build it couldn't be added\nerror: target not found: tester", said)
+        self.assertIn("yay: updated yay", said, "one that fails doesn't stop the next")
+
+    def test_a_build_that_fails(self):
+        aur = {"bouncer": {"srcinfo": "pkgbase = bouncer\n", "needs": ["surprise"], "makes": []}}
+        success, said = self.result(self.pressed(aur=aur))
+        self.assertFalse(success)
+        self.assertIn("bouncer: build FAILED\n==> Missing dependencies:\n  -> surprise", said)
+
+    def test_what_arch_dropped_is_left_alone(self):
+        """The AUR's package of that name is somebody else's."""
+        server = self.pressed(pending=["kgamma"])
+        success, said = self.result(server)
+        self.assertTrue(success)
+        self.assertRegex(said, "^Left alone: kgamma. .*\nThe AUR has nothing to update.$")
+        self.assertEqual([call for call in server.calls() if call.startswith(("git", "systemctl", "pacman -U"))], [])
+
+    def test_nothing_to_do(self):
+        self.assertEqual(self.result(self.pressed(pending=[])), (True, "The AUR has nothing to update."))
+
+    def test_when_archs_own_updates_dont_go_in(self):
+        server = self.pressed(news="unread news items found!")
+        success, said = self.result(server)
+        self.assertFalse(success)
+        self.assertRegex(said, "^unread news items found!\nArch's own updates go first, .* nothing from the AUR was updated.$")
+        self.assertEqual([call for call in server.calls() if call.startswith(("git", "pacman -S", "pacman -U"))], [])
+
+    def test_an_old_press_does_nothing(self):
+        self.assertEqual(self.pressed(age=600).calls(), [])
 
 
 class HomeAssistant(Case):

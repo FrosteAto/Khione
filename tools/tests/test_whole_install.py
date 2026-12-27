@@ -5,6 +5,7 @@ at what that leaves behind. Then installs it again, as an update of a computer t
 """
 import configparser
 import contextlib
+import fnmatch
 import os
 import re
 import subprocess
@@ -136,8 +137,8 @@ class Installed:
         for path, text in self.texts("etc/", "usr/local/", "usr/share/applications/", "usr/share/khione-home/",
                                      "usr/share/polkit-1/", f"{HOME}/.config/autostart/", f"{HOME}/.config/systemd/",
                                      f"{HOME}/.local/bin/"):
-            for named in re.findall(r"/(?:usr/local|etc/systemd/system|etc/khione[\w-]*|etc/arr|etc/immich)/[\w@./-]*\w", text):
-                if named.lstrip("/") not in self.files and named not in LATER:
+            for named in re.findall(r"/(?:usr/local|etc/systemd/system|etc/khione[\w-]*|etc/arr|etc/immich)/[\w@./-]*\w(?:-?\*)?", text):
+                if not fnmatch.filter(self.files, named.lstrip("/")) and named not in LATER:
                     dead.setdefault(named, []).append(path)
         self.assertEqual(dead, {})
 

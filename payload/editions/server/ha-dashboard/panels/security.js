@@ -91,7 +91,7 @@ p{ margin:0; }
 .action-btn.active{ background: var(--khione-deep); color:var(--on-accent); }
 .action-btn.active:hover{ background: var(--khione-deep); }
 .action-btn:disabled{ opacity:.6; cursor:default; }
-.action-status{ font-size:.78rem; color:var(--muted); margin-top:.5rem; min-height: 1.2em; }
+.action-status{ font-size:.78rem; color:var(--muted); margin-top:.5rem; min-height: 1.2em; white-space: pre-line; overflow-wrap: anywhere; }
 
 .noise-list{ display:flex; flex-direction:column; gap:.35rem; max-height: 260px; overflow:auto; font-size:.78rem; }
 .noise-row{ display:flex; gap:.6rem; align-items:baseline; }
@@ -317,16 +317,18 @@ class KhioneSecurityPanel extends HTMLElement {
           const actions = this._hass.states["sensor.khione_actions"];
           const attrs = (actions && actions.attributes) || {};
           if (attrs.action === expectedAction && attrs.started_at && attrs.started_at !== before) {
-            statusEl.textContent = attrs.success ? "Done." : "Failed: " + (attrs.output_tail || "").slice(-200);
+            // The AUR's says what became of each package, a line each; the others only have a log.
+            const said = attrs.output_tail || "";
+            const each = expectedAction === "update_aur";
+            statusEl.textContent = attrs.success ? "Done." + (each ? " " + said : "") : "Failed: " + (each ? said : said.slice(-200));
             btn.disabled = false;
             return;
           }
-          if (attempts > 24) { // ~2 minutes at 5s apart
-            statusEl.textContent = "Still running, or no result yet — check the dashboard again shortly.";
+          if (attempts === 25) { // ~2 minutes at 5s apart
+            statusEl.textContent = "Still running, or no result yet. It can take a while; this says so when it's done.";
             btn.disabled = false;
-            return;
           }
-          setTimeout(poll, 5000);
+          if (attempts < 1440) setTimeout(poll, 5000); // for two hours: building from the AUR can take one
         };
         setTimeout(poll, 5000);
       });
@@ -343,7 +345,7 @@ class KhioneSecurityPanel extends HTMLElement {
       root.getElementById("btn-update-aur"),
       root.getElementById("update-action-status"),
       "khione_update_aur",
-      "Apply pending AUR updates now? AUR packages are unreviewed source — this is a real step up in trust from the notify-only check.",
+      "Apply pending AUR updates now? Arch's own updates go in first, then each AUR package is built, which can take a while. AUR packages are unreviewed source — this is a real step up in trust from the notify-only check.",
       "update_aur",
     );
     fire(

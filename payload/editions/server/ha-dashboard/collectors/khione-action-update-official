@@ -10,17 +10,8 @@ out=/var/lib/hass/snapshots/khione_actions.json
 consume_trigger "$trigger" || exit 0
 
 started="$(date +%s)"
-# Reuses khione-auto-update.service exactly -- not a parallel `pacman
-# -Syu` call -- so informant's news-gate hook still applies to this
-# button the same as the daily timer. --wait blocks until it finishes.
-output="$(systemctl start --wait khione-auto-update.service 2>&1; systemctl status khione-auto-update.service --no-pager -l 2>&1 | tail -n 15)"
+if output="$(official_updates)"; then success=true; else success=false; fi
 finished="$(date +%s)"
-
-# A oneshot service's ActiveState is always "inactive" right after it
-# runs, success or failure -- Result is the field that actually says
-# which one happened.
-result="$(systemctl show khione-auto-update.service -p Result --value 2>/dev/null || echo unknown)"
-if [[ "$result" == "success" ]]; then success=true; else success=false; fi
 
 mkdir -p "$(dirname "$out")"
 python3 - "update_official" "$started" "$finished" "$success" "$output" <<'PYEOF' > "$out.tmp"

@@ -372,7 +372,8 @@ class Security(Case):
                 if not action:
                     continue
                 self.update(sensor__khione_actions={"action": action, "started_at": LATELY + 5000, "success": True, "output_tail": "x"})
-                self.browser.until("at(said).textContent === 'Done.' && !at(button).disabled", said=said, button=button)
+                self.browser.until("at(said).textContent.startsWith('Done.') && !at(button).disabled", said=said, button=button)
+                self.assertEqual(self.text(said), "Done. x" if action == "update_aur" else "Done.")  # that one's worth reading
 
     def test_when_one_fails(self):
         self.show("security", speed=1000)
@@ -385,6 +386,8 @@ class Security(Case):
         self.click("btn-update-official")
         self.browser.until("at('update-action-status').textContent.startsWith('Still running')")
         self.assertFalse(self.js("return at('btn-update-official').disabled"))
+        self.update(sensor__khione_actions={"action": "update_official", "started_at": LATELY + 5000, "success": True, "output_tail": "x"})
+        self.browser.until("at('update-action-status').textContent === 'Done.'")  # it took its time
 
     def test_hiding_local_traffic(self):
         self.show("security")
