@@ -55,11 +55,13 @@
 //    recomputes between them.
 import { SHARED_TOKENS_CSS, ensureGoogleFontsLoaded, initTheme, toggleTheme, ensureMobileMenuButton, setMobileMenuButtonVisible } from "./_tokens.js";
 
-// Same defaults khione_meals.py's DEFAULT_PROFILE/START_KG use, so an
-// unconfigured profile/weight form shows the same numbers the backend
-// would fall back to, not independently-invented sample values.
-const DEFAULT_PROFILE = { age: 30, height_cm: 183, sex: "male", activity: "1.375" };
-const DEFAULT_WEIGHT_KG = 90.0;
+// What the weight slider shows before the first weigh-in. The profile's own defaults come from khione_meals.py.
+const DEFAULT_WEIGHT_KG = 70;
+// What khione_meals.py takes. It refuses anything else without telling the page.
+const PROFILE_LIMITS = {
+  age: ["Age", 10, 120], height_cm: ["Height", 100, 250], kcal: ["Calories", 800, 6000],
+  protein: ["Protein", 20, 400], goal_kg: ["The weight goal", 30, 300],
+};
 
 // ---------------------------------------------------------------------------
 // PAGE_CSS — ported from the mockup's main <style> block, with the same
@@ -553,14 +555,15 @@ const PAGE_SHELL_HTML = `
 
       <div class="card ov-card reveal">
         <div class="ov-head"><div class="icon-badge info"><div class="blob blob-c"></div><svg class="icon"><use href="#i-target"></use></svg></div><h3>Targets</h3></div>
-        <div class="goal-row"><svg class="icon"><use href="#i-leaf"></use></svg><span>3&times;/week running goal</span></div>
-        <div class="goal-row"><svg class="icon"><use href="#i-scale"></use></svg><span>90 &rarr; 75kg weight goal</span></div>
+        <div class="goal-row"><svg class="icon"><use href="#i-flame"></use></svg><span id="target-kcal"></span></div>
+        <div class="goal-row"><svg class="icon"><use href="#i-leaf"></use></svg><span id="target-protein"></span></div>
+        <div class="goal-row"><svg class="icon"><use href="#i-scale"></use></svg><span id="target-weight"></span></div>
       </div>
 
       <div class="card ov-card reveal">
         <div class="ov-head"><div class="icon-badge"><div class="blob blob-d"></div><svg class="icon"><use href="#i-scale"></use></svg></div><h3>Weight</h3></div>
         <div class="weight-figs" id="weight-figs"><span>Loading…</span></div>
-        <div class="progress-wrap">
+        <div class="progress-wrap" id="weight-progress">
           <div class="bar success"><span id="weight-bar" style="width:0%"></span></div>
           <small id="weight-progress-note"></small>
         </div>
@@ -579,8 +582,8 @@ const PAGE_SHELL_HTML = `
         <div class="field">
           <label for="weight-input">Weight (kg)</label>
           <div class="slider-row">
-            <input type="range" id="weight-input" min="50" max="150" step="0.1" value="80.0">
-            <output id="weight-output" for="weight-input">80.0kg</output>
+            <input type="range" id="weight-input" min="30" max="200" step="0.1" value="70">
+            <output id="weight-output" for="weight-input">70.0kg</output>
           </div>
         </div>
         <button type="button" id="log-weight-btn" class="btn">
@@ -591,10 +594,10 @@ const PAGE_SHELL_HTML = `
       </form>
 
       <form class="card reveal" id="form-profile">
-        <h3 style="margin-bottom:.9rem">Weight profile</h3>
+        <h3 style="margin-bottom:.9rem">Profile &amp; targets</h3>
         <div class="form-grid" style="grid-template-columns:1fr 1fr; gap:.6rem 1rem;">
-          <div class="field"><label for="profile-age">Age</label><input type="number" id="profile-age" value="30" min="10" max="120"></div>
-          <div class="field"><label for="profile-height">Height (cm)</label><input type="number" id="profile-height" value="183" min="100" max="250"></div>
+          <div class="field"><label for="profile-age">Age</label><input type="number" id="profile-age" min="10" max="120"></div>
+          <div class="field"><label for="profile-height">Height (cm)</label><input type="number" id="profile-height" min="100" max="250"></div>
           <div class="field"><label for="profile-sex">Sex</label>
             <select id="profile-sex">
               <option value="male" selected>Male</option>
@@ -609,6 +612,9 @@ const PAGE_SHELL_HTML = `
               <option value="1.725">1.725 &mdash; Very active</option>
             </select>
           </div>
+          <div class="field"><label for="profile-kcal">Calories a day</label><input type="number" id="profile-kcal" min="800" max="6000"></div>
+          <div class="field"><label for="profile-protein">Protein a day (g)</label><input type="number" id="profile-protein" min="20" max="400"></div>
+          <div class="field"><label for="profile-goal">Weight goal (kg)</label><input type="number" id="profile-goal" min="30" max="300" step="0.1" placeholder="None"></div>
         </div>
         <button type="button" id="save-profile-btn" class="btn">Save Profile</button>
         <p class="confirm-msg" id="profile-confirm" hidden></p>
@@ -849,28 +855,20 @@ class KhioneMealsPanel extends HTMLElement {
     const saveProfileBtn = root.getElementById("save-profile-btn");
     guardedClick(saveProfileBtn, () => {
       const msg = root.getElementById("profile-confirm");
-      const age = parseInt(root.getElementById("profile-age").value, 10);
-      const height_cm = parseInt(root.getElementById("profile-height").value, 10);
-      const sex = root.getElementById("profile-sex").value;
-      const activity = root.getElementById("profile-activity").value;
-      if (Number.isNaN(age) || Number.isNaN(height_cm)) {
-        showConfirm(msg, "Enter a valid age and height first.");
-        return;
+      const number = (id) => parseFloat(root.getElementById("profile-" + id).value);
+      const profile = {
+        age: number("age"), height_cm: number("height"),
+        sex: root.getElementById("profile-sex").value, activity: root.getElementById("profile-activity").value,
+        kcal: number("kcal"), protein: number("protein"),
+        goal_kg: root.getElementById("profile-goal").value === "" ? null : number("goal"),
+      };
+      for (const [key, [name, low, high]] of Object.entries(PROFILE_LIMITS)) {
+        if (profile[key] !== null && !(low <= profile[key] && profile[key] <= high)) {
+          showConfirm(msg, name + " must be between " + low + " and " + high + ".");
+          return;
+        }
       }
-      // Mirrors khione_meals_save_profile's own bounds exactly: it
-      // rejects out-of-range values with a silent log.error + return
-      // (no exception), so the call would still resolve and this would
-      // show "Profile saved." with nothing written -- same false-success
-      // class a review already fixed once for Recipes' Save.
-      if (!(10 <= age && age <= 120)) {
-        showConfirm(msg, "Age must be between 10 and 120.");
-        return;
-      }
-      if (!(100 <= height_cm && height_cm <= 250)) {
-        showConfirm(msg, "Height must be between 100 and 250cm.");
-        return;
-      }
-      return this._hass.callService("pyscript", "khione_meals_save_profile", { age, height_cm, sex, activity }).then(
+      return this._hass.callService("pyscript", "khione_meals_save_profile", profile).then(
         () => showConfirm(msg, "Profile saved."),
         () => showConfirm(msg, "Couldn't save that — check the connection and try again.")
       );
@@ -887,8 +885,7 @@ class KhioneMealsPanel extends HTMLElement {
   // Pre-fills the weight slider and profile form from whatever `hass` the
   // panel first mounts with, once — never re-touched afterwards so a
   // periodic hass update (fired for ANY entity in the house) can't stomp
-  // on a value the user is mid-editing. Falls back to the same defaults
-  // khione_meals.py's own DEFAULT_PROFILE/START_KG use.
+  // on a value the user is mid-editing.
   _initFormDefaults() {
     const root = this._root;
     const weight = this._hass.states["sensor.khione_weight"];
@@ -896,15 +893,20 @@ class KhioneMealsPanel extends HTMLElement {
     const currentKg = configured ? Number(attr(weight, "current", DEFAULT_WEIGHT_KG)) : DEFAULT_WEIGHT_KG;
     const range = root.getElementById("weight-input");
     const out = root.getElementById("weight-output");
+    if (configured) {
+      // The slider is easier to hit when it only covers what the next weigh-in could be.
+      range.min = Math.max(30, Math.floor(currentKg) - 25);
+      range.max = Math.min(300, Math.ceil(currentKg) + 25);
+    }
     range.value = currentKg;
     out.textContent = currentKg.toFixed(1) + "kg";
 
-    const age = attr(weight, "profile_age", DEFAULT_PROFILE.age);
-    const height = attr(weight, "profile_height", DEFAULT_PROFILE.height_cm);
-    const sex = attr(weight, "profile_sex", DEFAULT_PROFILE.sex);
-    const activity = String(attr(weight, "profile_activity", DEFAULT_PROFILE.activity));
-    root.getElementById("profile-age").value = age;
-    root.getElementById("profile-height").value = height;
+    for (const field of ["age", "height", "kcal", "protein"]) {
+      root.getElementById("profile-" + field).value = attr(weight, "profile_" + field, "");
+    }
+    root.getElementById("profile-goal").value = attr(weight, "goal", "");
+    const sex = attr(weight, "profile_sex", "");
+    const activity = String(attr(weight, "profile_activity", ""));
     const sexSel = root.getElementById("profile-sex");
     if ([...sexSel.options].some((o) => o.value === sex)) sexSel.value = sex;
     const activitySel = root.getElementById("profile-activity");
@@ -985,21 +987,30 @@ class KhioneMealsPanel extends HTMLElement {
     root.getElementById("protein-text").textContent = protein + "g · " + proteinPct + "%";
     root.getElementById("protein-bar").style.width = Math.min(100, proteinPct) + "%";
 
+    // Targets card.
+    const goal = attr(weight, "goal", null);
+    const goalFrom = attr(weight, "goal_from", null);
+    root.getElementById("target-kcal").textContent = Number(attr(weight, "profile_kcal", 0)).toLocaleString() + " kcal a day";
+    root.getElementById("target-protein").textContent = attr(weight, "profile_protein", "—") + "g protein a day";
+    root.getElementById("target-weight").textContent =
+      !goal ? "No weight goal set" : (goalFrom ? goalFrom + " → " : "") + goal + "kg weight goal";
+
     // Weight card.
     const figsEl = root.getElementById("weight-figs");
     const barEl = root.getElementById("weight-bar");
     const noteEl = root.getElementById("weight-progress-note");
+    root.getElementById("weight-progress").hidden = !goalFrom;
     if (attr(weight, "configured", false)) {
       const current = attr(weight, "current", "—");
       const currentDate = attr(weight, "current_date", "—");
-      const lost = attr(weight, "lost", "—");
+      const change = Number(attr(weight, "change", 0));
       const toGo = attr(weight, "to_go", "—");
       const percent = Number(attr(weight, "percent", 0)) || 0;
       const maint = attr(weight, "maint", "—");
       figsEl.innerHTML =
         '<span class="big">' + escapeHtml(current) + 'kg</span>' +
         '<span>Logged ' + escapeHtml(currentDate) + '</span>' +
-        '<span>Lost ' + escapeHtml(lost) + 'kg · ' + escapeHtml(toGo) + 'kg to go</span>' +
+        (goalFrom ? '<span>' + (change > 0 ? 'Gained ' : 'Lost ') + Math.abs(change) + 'kg · ' + escapeHtml(toGo) + 'kg to go</span>' : '') +
         '<span>Est. maintenance ~' + escapeHtml(maint) + ' kcal/day</span>';
       barEl.style.width = Math.min(100, Math.max(0, percent)) + "%";
       noteEl.textContent = percent + "% of the way to goal";

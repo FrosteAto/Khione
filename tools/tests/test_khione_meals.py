@@ -109,15 +109,54 @@ class Weight(Case):
         self.it.khione_meals_log_weight(kg=82.5)  # the same day again
         self.assertEqual([entry["kg"] for entry in self.saved("meals/weight-log.json")], [88.0, 82.5])
         weight = self.attributes("sensor.khione_weight")
-        self.assertEqual((weight["current"], weight["lost"], weight["to_go"], weight["percent"]), (82.5, 7.5, 7.5, 50))
+        self.assertEqual((weight["current"], weight["goal"]), (82.5, None))
+        self.assertNotIn("percent", weight)
         self.assertEqual([entry["kg"] for entry in weight["previous"]], [88.0])
         self.assertEqual(weight["maint"], self.it.maintenance_kcal(82.5, self.it.DEFAULT_PROFILE))
 
-    def test_past_the_goal(self):
-        self.it.khione_meals_log_weight(kg=70)
-        self.assertEqual(self.attributes("sensor.khione_weight")["percent"], 100)
-        self.it.khione_meals_log_weight(kg=99)
-        self.assertEqual(self.attributes("sensor.khione_weight")["percent"], 0)
+    def profile(self, **changed):
+        self.it.khione_meals_save_profile(**{"age": 30, "height_cm": 170, "sex": "male", "activity": "1.2", **changed})
+        return self.attributes("sensor.khione_weight")
+
+    def progress(self, kg):
+        self.it.khione_meals_log_weight(kg=kg)
+        weight = self.attributes("sensor.khione_weight")
+        return [weight[key] for key in ("goal_from", "change", "to_go", "percent")]
+
+    def test_a_goal_to_lose(self):
+        self.it.khione_meals_log_weight(kg=80)
+        self.profile(goal_kg=70)
+        self.assertEqual(self.progress(75), [80, -5, 5, 50])
+        self.assertEqual(self.progress(70.1), [80, -9.9, 0.1, 99])
+        self.assertEqual(self.progress(70), [80, -10, 0, 100])
+        self.assertEqual(self.progress(65), [80, -15, 0, 100])
+        self.assertEqual(self.progress(85), [80, 5, 15, 0])
+
+    def test_a_goal_to_gain(self):
+        self.profile(goal_kg=60)
+        self.assertEqual(self.progress(50), [50, 0, 10, 0])
+        yesterday = (date.today() - timedelta(days=1)).isoformat()
+        self.it.write_json(self.it.WEIGHT_LOG_PATH, [{"date": yesterday, "kg": 50}])
+        self.assertEqual(self.progress(56), [50, 6, 4, 60])
+
+    def test_a_goal_counts_from_when_it_was_set(self):
+        self.it.khione_meals_log_weight(kg=60)
+        self.assertEqual(self.profile(goal_kg=70)["goal_from"], 60)
+        self.it.khione_meals_log_weight(kg=90)
+        self.assertEqual(self.profile(goal_kg=70)["goal_from"], 60, "saving the same goal again doesn't start over")
+        weight = self.profile(goal_kg="75")
+        self.assertEqual((weight["goal_from"], weight["percent"]), (90, 0))
+        self.assertNotIn("goal_from", self.profile(goal_kg=None))
+
+    def test_targets(self):
+        def today():
+            return [self.attributes("sensor.khione_meals_today")[key] for key in ("kcal", "kcal_percent", "protein", "protein_percent")]
+        kcal, percent, protein, protein_percent = today()
+        self.assertEqual((percent, protein_percent), (min(100, round(kcal / 18)), min(100, round(protein / 1.2))))
+        weight = self.profile(kcal=4000, protein=300)
+        self.assertEqual((weight["profile_kcal"], weight["profile_protein"]), (4000, 300))
+        self.assertEqual(today(), [kcal, round(kcal / 40), protein, round(protein / 3)])
+        self.assertEqual(self.profile()["profile_kcal"], 4000, "a page from before targets doesn't reset them")
 
     def test_nonsense_is_refused(self):
         for kg in (None, "", "heavy", 5, 900, "nan"):
@@ -136,7 +175,8 @@ class Weight(Case):
         self.it = self.start()  # it's still there after a restart
         weight = self.attributes("sensor.khione_weight")
         self.assertEqual([weight[f"profile_{key}"] for key in ("age", "height", "sex", "activity")], [41, 170, "female", "1.55"])
-        for wrong in ({"age": 5}, {"height_cm": 20}, {"sex": "x"}, {"activity": "9"}, {"age": None}):
+        for wrong in ({"age": 5}, {"height_cm": 20}, {"sex": "x"}, {"activity": "9"}, {"age": None},
+                      {"kcal": 100}, {"protein": 900}, {"goal_kg": 5}, {"goal_kg": "light"}):
             self.it.errors.clear()
             self.it.khione_meals_save_profile(**{"age": 30, "height_cm": 170, "sex": "male", "activity": "1.2", **wrong})
             self.assertEqual(len(self.it.errors), 1, wrong)

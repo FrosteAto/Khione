@@ -96,6 +96,8 @@ def busy():
         states[f"binary_sensor.khione_{name}"] = {"state": "on" if name == "cockpit" else "off", "attributes": {}}
     with tempfile.TemporaryDirectory() as folder:
         meals, todo = Pyscript("khione_meals.py", folder, states), Pyscript("khione_todo.py", folder, states)
+        meals.khione_meals_log_weight(kg=90)
+        meals.khione_meals_save_profile(age=30, height_cm=170, sex="male", activity="1.375", goal_kg=75)
         meals.khione_meals_log_weight(kg=83)
         meals.khione_meals_save_recipe(name="Beans on toast", meal_type="lunch", kcal_min=400, kcal_max=450, protein_min=20, protein_max=20,
                                        ingredients="Beans", instructions="Heat.", batch=2, fresh=False)
@@ -469,8 +471,22 @@ class Meals(Case):
         self.assertEqual(self.js("return root.querySelectorAll('#week-tbody tr').length"), 7)
         self.assertEqual(self.js("return root.querySelectorAll('#week-tbody .today').length"), 1)
         self.assertEqual(self.text("weight-progress-note"), "47% of the way to goal")
+        self.assertIn("Lost 7kg · 8kg to go", self.text("weight-figs"))
+        self.assertEqual([self.text(f"target-{what}") for what in ("kcal", "protein", "weight")],
+                         ["1,800 kcal a day", "120g protein a day", "90 → 75kg weight goal"])
         self.assertEqual(self.js("return [at('weight-input').value, at('weight-output').textContent]"), ["83", "83.0kg"])
         self.assertEqual(self.js("return root.querySelectorAll('.recipe').length"), 34)
+
+    def test_without_a_goal(self):
+        with tempfile.TemporaryDirectory() as folder:
+            states = dict(self.states)
+            meals = Pyscript("khione_meals.py", folder, states)
+            meals.khione_meals_log_weight(kg=48.5)
+        self.show("meals", states)
+        self.assertEqual(self.text("target-weight"), "No weight goal set")
+        self.assertNotIn("to go", self.text("weight-figs"))
+        self.assertEqual(self.js("return [at('weight-progress').hidden, at('weight-input').value, at('profile-goal').value]"),
+                         [True, "48.5", ""])
 
     def test_logging_a_weight(self):
         self.show("meals")
@@ -487,15 +503,16 @@ class Meals(Case):
 
     def test_the_profile(self):
         self.show("meals")
-        for wrong in ({"profile_age": ""}, {"profile_age": 5}, {"profile_height": 30}):
-            self.fill(**{"profile_age": 40, "profile_height": 180, **wrong})
+        for wrong in ({"profile_age": ""}, {"profile_age": 5}, {"profile_height": 30}, {"profile_goal": 9}, {"profile_kcal": ""}):
+            self.fill(**{"profile_age": 40, "profile_height": 180, "profile_goal": 75, "profile_kcal": 2000, **wrong})
             self.click("save-profile-btn")
             self.browser.until("!at('save-profile-btn').disabled")
             self.assertEqual(self.calls(), [], wrong)
-        self.fill(profile_age=40, profile_height=180, profile_sex="female", profile_activity="1.55")
+        self.fill(profile_age=40, profile_height=180, profile_sex="female", profile_activity="1.55", profile_kcal=2000, profile_goal="")
         self.click("save-profile-btn")
         self.browser.until("at('profile-confirm').textContent.trim() === 'Profile saved.'")
-        self.assertEqual(self.calls(), [["pyscript", "khione_meals_save_profile", {"age": 40, "height_cm": 180, "sex": "female", "activity": "1.55"}]])
+        self.assertEqual(self.calls(), [["pyscript", "khione_meals_save_profile", {
+            "age": 40, "height_cm": 180, "sex": "female", "activity": "1.55", "kcal": 2000, "protein": 120, "goal_kg": None}]])
         # and Home Assistant's side takes each of the choices
         with tempfile.TemporaryDirectory() as folder:
             script = Pyscript("khione_meals.py", folder, {})

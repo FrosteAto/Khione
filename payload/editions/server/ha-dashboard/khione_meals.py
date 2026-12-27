@@ -38,9 +38,10 @@ SLOTS = ("breakfast", "lunch", "snacks", "dinner")
 MEAL_TYPES = ("breakfast", "lunch", "snack", "dinner")
 MEAL_SLOTS = ("breakfast", "lunch", "snacks", "dinner")
 
-START_KG = 90.0
-GOAL_KG = 75.0
-DEFAULT_PROFILE = {"age": 30, "height_cm": 183, "sex": "male", "activity": 1.375}
+# kcal and protein are for a day, as the seed recipes below are planned. goal_kg is optional, and
+# goal_from_kg is what the last weigh-in said when it was set.
+DEFAULT_PROFILE = {"age": 30, "height_cm": 170, "sex": "male", "activity": 1.375, "kcal": 1800, "protein": 120,
+                   "goal_kg": None, "goal_from_kg": None}
 ACTIVITY_FACTORS = ("1.2", "1.375", "1.55", "1.725")
 
 SEED_RECIPES = [
@@ -529,30 +530,39 @@ def pretty_date(iso):
     return datetime.strptime(iso, "%Y-%m-%d").strftime("%-d %b %Y")
 
 
+def goal_view(start, now, goal):
+    """How far along the way from start to goal, whichever way that goes."""
+    if (goal - start) * (now - goal) >= 0:
+        percent, to_go = 100, 0
+    else:
+        percent, to_go = max(0, min(99, round((now - start) / (goal - start) * 100))), round(abs(goal - now), 1)
+    return {"goal_from": start, "change": round(now - start, 1), "to_go": to_go, "percent": percent}
+
+
 def weight_view(entries, profile):
     entries = sorted(entries, key=lambda e: e["date"])
+    goal = profile["goal_kg"]
+    view = {"configured": bool(entries), "goal": goal, "profile_age": profile["age"],
+            "profile_height": profile["height_cm"], "profile_sex": profile["sex"],
+            "profile_activity": str(profile["activity"]), "profile_kcal": profile["kcal"],
+            "profile_protein": profile["protein"]}
     if not entries:
-        return {"configured": False, "profile_age": profile["age"],
-                "profile_height": profile["height_cm"], "profile_sex": profile["sex"],
-                "profile_activity": str(profile["activity"])}
+        return view
     current = entries[-1]
-    return {
-        "configured": True,
+    if goal:
+        view.update(goal_view(profile["goal_from_kg"] or entries[0]["kg"], current["kg"], goal))
+    view.update({
         "current": current["kg"],
         "current_date": pretty_date(current["date"]),
         "previous": [{"kg": e["kg"], "date": pretty_date(e["date"])} for e in entries[-4:-1]],
-        "lost": round(START_KG - current["kg"], 1),
-        "to_go": round(current["kg"] - GOAL_KG, 1),
-        "percent": max(0, min(100, round((START_KG - current["kg"]) / (START_KG - GOAL_KG) * 100))),
         "maint": maintenance_kcal(current["kg"], profile),
-        "profile_age": profile["age"], "profile_height": profile["height_cm"],
-        "profile_sex": profile["sex"], "profile_activity": str(profile["activity"]),
-    }
+    })
+    return view
 
 
 # ---------------------------------------------------------------------------
 # pyscript glue -- only runs inside the real pyscript/HA runtime. Everything
-# above this line is plain Python, independently tested in Task 1.
+# above this line is plain Python.
 # ---------------------------------------------------------------------------
 
 ensure_seed_data()
@@ -575,14 +585,15 @@ def _recompute_today():
     tomorrow_recipe = recipes_by_id[tomorrow_span["dinner"][0]]
     tomorrow_label = f"{tomorrow_recipe['name']} ({'cooking' if tomorrow_kind == 'cook' else 'leftovers'})"
 
+    profile = load_profile()
     state.set("sensor.khione_meals_today", today.strftime("%A"), new_attributes={
         "week": actual_week, "total_weeks": len(plan["weeks"]),
         "breakfast": slot_names(today_span["breakfast"], recipes_by_id),
         "lunch": slot_names(today_span["lunch"], recipes_by_id),
         "snacks": slot_names(today_span["snacks"], recipes_by_id),
         "dinner": slot_names(today_span["dinner"], recipes_by_id),
-        "kcal": kcal, "kcal_percent": min(100, round(kcal / 1800 * 100)),
-        "protein": protein, "protein_percent": min(100, round(protein / 120 * 100)),
+        "kcal": kcal, "kcal_percent": min(100, round(kcal / profile["kcal"] * 100)),
+        "protein": protein, "protein_percent": min(100, round(protein / profile["protein"] * 100)),
     })
     state.set("sensor.khione_meals_tonight", dinner_recipe["name"], new_attributes={
         "kind": kind, "status": status, "detail": macro_detail(dinner_recipe),
@@ -657,23 +668,34 @@ def khione_meals_log_weight(kg=None):
 
 
 @service
-def khione_meals_save_profile(age=None, height_cm=None, sex=None, activity=None):
+def khione_meals_save_profile(age=None, height_cm=None, sex=None, activity=None, kcal=None, protein=None, goal_kg=None):
+    before = load_profile()
+    entries = load_json(WEIGHT_LOG_PATH, [])
     try:
         profile = {
             "age": int(float(age)),
             "height_cm": int(float(height_cm)),
             "sex": sex,
             "activity": float(activity),
+            "kcal": int(float(kcal or before["kcal"])),
+            "protein": int(float(protein or before["protein"])),
+            "goal_kg": round(float(goal_kg), 1) if goal_kg else None,
+            "goal_from_kg": before["goal_from_kg"],
         }
         if not (10 <= profile["age"] <= 120 and 100 <= profile["height_cm"] <= 250
                 and profile["sex"] in ("male", "female")
-                and str(activity) in ACTIVITY_FACTORS):
+                and str(activity) in ACTIVITY_FACTORS
+                and 800 <= profile["kcal"] <= 6000 and 20 <= profile["protein"] <= 400
+                and (profile["goal_kg"] is None or 30 <= profile["goal_kg"] <= 300)):
             raise ValueError
     except (TypeError, ValueError):
         log.error("khione_meals_save_profile: bad profile values")
         return
+    if profile["goal_kg"] != before["goal_kg"]:
+        profile["goal_from_kg"] = max(entries, key=lambda e: e["date"])["kg"] if entries else None
     write_json(WEIGHT_PROFILE_PATH, profile)
     _recompute_weight()
+    _recompute_today()
 
 
 @service
