@@ -44,7 +44,7 @@ def named(*suffixes):
 
 def shebang(*programs):
     return [path for path, data in TEXT.items()
-            if data.startswith(b"#!") and data.split(b"\n", 1)[0].decode().split("/")[-1].removeprefix("env ") in programs]
+            if data.startswith(b"#!") and data.split(b"\n", 1)[0].decode().split("/")[-1].removeprefix("env ").split()[0] in programs]
 
 
 SHELL = sorted({*named(".sh"), *shebang("bash", "sh"), *(path for path in FILES if path.name in ("PKGBUILD", "profiledef.sh.tmpl"))})
@@ -89,7 +89,7 @@ class Programs(unittest.TestCase):
             self.assertEqual(done.stdout.replace(f"{REPO}/", ""), "")
 
     def test_python(self):
-        self.assertGreater(len(PYTHON), 50)
+        self.assertGreater(len(PYTHON), 70)
         for path in PYTHON:
             with self.subTest(file=short(path)):
                 compile(path.read_text(), short(path), "exec")
