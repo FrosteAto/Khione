@@ -183,14 +183,17 @@ def removable(path):
 def fingerprint(content, user, link=False):
     """What's in a file, as a short code. The person's name in it doesn't count, nor how many zeros
     fill up a place it was put in."""
-    content = re.sub(rb"\0+", rb"\0", content)
-    content = re.sub(rb"(?<![\w-])" + re.escape(user.encode()) + rb"(?![\w-])", b"@USER@", content)
+    content = re.sub(rb"\0\0+", rb"\0", content)
+    if user.encode() in content:  # looking first is a lot faster, and some of these are big pictures
+        content = re.sub(rb"(?<![\w-])" + re.escape(user.encode()) + rb"(?![\w-])", b"@USER@", content)
     return hashlib.sha256(b"-> " * link + content).hexdigest()[:16]
 
 
 def codes(content, user, link=False):
     """The codes something may be listed under. Somebody called server or desktop has their name in
     places where it's just a word, so the name alone, only their folder and nothing are each tried."""
+    if user.encode() not in content:
+        return {fingerprint(content, user, link)}
     home = re.sub(rb"/home/" + re.escape(user.encode()) + rb"(?![\w-])", b"/home/@USER@", content)
     return {fingerprint(content, user, link), fingerprint(home, "@USER@", link), fingerprint(content, "@USER@", link)}
 

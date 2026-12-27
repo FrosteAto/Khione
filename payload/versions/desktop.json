@@ -197,7 +197,6 @@
   "usr/share/applications/khione-plugins-miku.desktop": {"3.4.0": ["45bba7775f78e3cb"]},
   "usr/share/applications/khione-plugins.desktop": {"3.4.0": ["c0f88124bd8251a3"]},
   "usr/share/applications/khione-welcome.desktop": {"3.4.0": ["9133121c9ff48673"]},
-  "usr/share/zoneinfo": {"3.4.0": ["92b73c354ff183b0"]},
   "~/.config/BetterDiscord/data/stable/custom.css": {"3.4.0": ["863d2ad35df6073d"], "3.4.1": ["5d50f80ea77769f5"]},
   "~/.config/BetterDiscord/data/stable/settings.json": {"3.4.0": ["e71acdce3a95363c"]},
   "~/.config/BetterDiscord/themes/mocha.theme.css": {"3.4.0": ["863d2ad35df6073d"], "3.4.1": ["5d50f80ea77769f5"]},

@@ -170,6 +170,14 @@ class Shipped(unittest.TestCase):
         self.assertEqual({tuple(each) for each in versions.values()}, {tuple(versions["node"])})
         self.assertFalse(ku.newer(versions["node"][-1], (PAYLOAD / "VERSION").read_text().strip()))
 
+    def test_they_only_list_what_khione_brings(self):
+        """What's in there and not in a later version is taken away, so nothing of Arch's may be."""
+        ours = re.compile(r"usr/local/|usr/share/(applications/khione-|backgrounds/|khione-|icons/default/|polkit-1/actions/org\.khione\.)")
+        for edition in ku.EDITIONS:
+            files = ku.Lists.read(PAYLOAD / f"versions/{edition}.json").lists["files"]
+            self.assertEqual([path for path in files if path.startswith(("usr/", "var/lib/")) and ku.removable(path)
+                              and not ours.match(path) and not path.startswith("var/lib/hass/")], [], edition)
+
     def test_whats_new_is_about_versions_there_are(self):
         this = (PAYLOAD / "VERSION").read_text().strip()
         for file in (PAYLOAD / "whats-new").iterdir():

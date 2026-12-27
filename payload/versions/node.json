@@ -116,7 +116,6 @@
   "usr/share/applications/khione-hub.desktop": {"3.4.0": ["12c5ce3fe483ae5e"]},
   "usr/share/applications/khione-set-dashboard-url.desktop": {"3.4.0": ["ce7203be6c7549f5"]},
   "usr/share/applications/khione-welcome.desktop": {"3.4.0": ["9133121c9ff48673"]},
-  "usr/share/zoneinfo": {"3.4.0": ["92b73c354ff183b0"]},
   "~/.config/autostart/khione-dashboard-launch.desktop": {"3.4.0": ["b1576897581715db"]},
   "~/.config/autostart/khione-welcome.desktop": {"3.4.0": ["aa728f5c04d7f5b2"]},
   "~/.config/autostart/org.kde.plasma-welcome.desktop": {"3.4.0": ["a0260e7f35579a73"]},

@@ -409,7 +409,6 @@
   "usr/share/khione-home/index.html": {"3.4.0": ["*"]},
   "usr/share/khione-home/server-badge.png": {"3.4.0": ["cd9a1f630e66d9cb"]},
   "usr/share/polkit-1/actions/org.khione.setup.policy": {"3.4.0": ["1377f45e2f273aa1"]},
-  "usr/share/zoneinfo": {"3.4.0": ["92b73c354ff183b0"]},
   "var/lib/arr/qbittorrent/qBittorrent/qBittorrent.conf": {"3.4.0": ["8f8422ea569b566c"]},
   "var/lib/hass/configuration.yaml": {"3.4.0": ["ed4a1bdfd40013a7"], "3.4.1": ["23902a94b4497527"]},
   "var/lib/hass/pyscript/khione_meals.py": {"3.4.0": ["795920004c51c805"], "3.4.1": ["263aadb4464ea5ca"]},

@@ -4,6 +4,10 @@ Khione from before 4.0 that far.
 
     python3 -I tools/tests/test_khione_update_program.py -v
 """
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
 import json
 import os
 import re
@@ -14,6 +18,7 @@ import tempfile
 import unittest
 from functools import lru_cache
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parents[1] / "payload/common/updates")]
@@ -367,6 +372,13 @@ class FromBefore(unittest.TestCase):
                     # Whoever lives there changed some things by now.
                     machine.run(["bash", "-c", f"""cd /{HOME}/.config; find . -name '*.conf' -exec sh -c 'echo "# mine" >>"$1"' _ {{}} \\;
                         echo '# mine' >>/etc/greetd/config.toml"""])
+                    # And lost or changed half of what only this edition has: nearly all of a Node is on a Server too.
+                    others = set().union(*(whole.listed(each).at(version) for each in pretend.EDITIONS if each != edition))
+                    own = sorted(set(whole.listed(edition).at(version)) - others)
+                    machine.path("pretend/own").write_text("".join(f"/{whole.place(path)}\n" for path in own[::2]))
+                    machine.run(["bash", "-c", """while read -r file; do
+                        if ((number++ % 3)); then rm -f "$file"; elif [[ -f "$file" && ! -L "$file" ]]; then echo "# mine" >>"$file"; fi
+                      done </pretend/own"""])
                     before = whole.steady(machine.files())
                     done = self.get(machine)
                     name = "ULW" if edition == "ulw" else edition.capitalize()
@@ -377,6 +389,19 @@ class FromBefore(unittest.TestCase):
                     after = whole.steady(machine.files())
                     self.assertEqual(whole.differences(before, after, {*before, *after}), {})
                     self.assertFalse(machine.path("etc/khione/release").exists())
+
+    def test_somebody_who_says_no_is_told_how_to_say_it_themselves(self):
+        loader = importlib.machinery.SourceFileLoader("khione_update_program", str(whole.HERE.parents[1] / "payload/common/updates/khione-update"))
+        program = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(program)
+        said = io.StringIO()
+        with mock.patch.object(program.ku, "read_release", return_value={}), mock.patch.object(program, "agreed", return_value=False), \
+                mock.patch.object(program, "recognise", return_value=("server", "3.4.1", "tester", 0.8)), contextlib.redirect_stdout(said):
+            self.assertEqual(program.adopt(mock.Mock(yes=False)), 1)
+        file = said.getvalue().partition(f"sudo tee {ku.RELEASE} <<'END'\n")[2].partition("END")[0]
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "release").write_text(file)
+            self.assertEqual(ku.read_release(Path(folder, "release")), {"VERSION": "3.4.1", "EDITION": "server", "KHIONE_USER": "tester"})
 
     def test_it_ends_up_on_this_version_and_looks_for_the_next(self):
         machine = self.machine("node", whole.OLD[0])

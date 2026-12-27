@@ -23,7 +23,7 @@ LISTS = REPO / "payload/versions"
 KINDS = ("packages", "services", "firewall", "files")
 # Logs, downloads, accounts, what the test itself brings, and what's as big as it is unlikely to be edited.
 LEFT_OUT = re.compile(r"""
-    usr/(bin|lib|include)/ | usr/share/icons/(?!default/) | etc/\.git | etc/(passwd|shadow|group|gshadow)-?$ | etc/\.pwd\.lock
+    usr/(bin|lib|include)/ | usr/share/(zoneinfo$|icons/(?!default/)) | etc/\.git | etc/(passwd|shadow|group|gshadow)-?$ | etc/\.pwd\.lock
   | etc/(localtime|hostname|sudoers|login\.defs|ld\.so\S*) | etc/khione/release | var/(?!lib/hass/|lib/arr/) | root/ | .*/__pycache__/
   | ~/\.(cache|icons|themes)/ | ~/\.config/konsave/ | ~/\.local/src/ | ~/\.local/share/(konsave|icons)/ | ~/\.local/bin/konsave$
 """, re.X)

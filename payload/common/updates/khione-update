@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tarfile
 import time
+from functools import lru_cache
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -249,11 +250,13 @@ def adopt(asked):
     to = (payload / "VERSION").read_text().strip()
     found = ku.read_release()
     if not found:
+        print("Finding out which Khione this is...", flush=True)
         edition, version, user, share = recognise(payload / "versions")
         name = {"ulw": "ULW"}.get(edition, edition.capitalize())
         print(f"This looks like Khione {name} {version}, set up for {user} ({share:.0%} of its files are as they came).")
         if not asked.yes and not agreed(f"Bring it up to {to}? Your own settings and files stay. [Y/n] "):
-            print("Nothing was changed.")
+            print("Nothing was changed. If it isn't right, write it down yourself and run this again:\n\n"
+                  f"sudo tee {ku.RELEASE} <<'END'\nVERSION={version}\nEDITION={edition}\nKHIONE_USER={user}\nEND")
             return 1
         ku.write_release(version, edition, user)
     with ku.hold() as lock:
@@ -271,24 +274,27 @@ def agreed(question):
 
 
 def recognise(folder):
-    """The edition, version and person whose files fit best. If two versions fit as well, it's the
-    older: then nothing that came after it is taken for done."""
-    found = []
-    for edition in ku.EDITIONS:
-        lists = ku.Lists.read(folder / f"{edition}.json")
-        for person in people():
-            there = {}
-            for path in lists.lists["files"]:
-                there[path] = codes(path, person)
-            for version in lists.versions[:-1]:
-                files = lists.at(version)
-                right = sum(1 for path, ones in files.items() if there[path] and ("*" in ones or there[path] & set(ones)))
-                found.append((right / max(1, len(files)), -len(files), [-part for part in ku.number(version)], edition, version, person.pw_name))
+    """The edition, version and person whose files fit best. What's here of another edition counts
+    against it: a Server has nearly all that a Node has. If two versions fit as well, it's the older:
+    then nothing that came after it is taken for done."""
+    lists, found = {edition: ku.Lists.read(folder / f"{edition}.json") for edition in ku.EDITIONS}, []
+
+    def right(files, person):
+        return {path for path, ones in files.items() if (there := codes(path, person)) and ("*" in ones or there & set(ones))}
+
+    for person in people():
+        for version in lists["node"].versions[:-1]:
+            files = {edition: each.at(version) for edition, each in lists.items()}
+            fits = {edition: right(each, person) for edition, each in files.items()}
+            for edition in ku.EDITIONS:
+                others = set().union(*(each for other, each in fits.items() if other != edition)) - set(files[edition])
+                share = len(fits[edition]) / (len(files[edition]) + len(others))
+                found.append((share, [-part for part in ku.number(version)], edition, version, person.pw_name))
     best = max(found, default=None)
     if not best or best[0] < 0.4:
         raise ku.Refused("This doesn't look like Khione 3.4.0 or newer, which is what can be updated. "
                          "For an older one, make a backup and install the newest from its ISO.")
-    share, _, _, edition, version, user = best
+    share, _, edition, version, user = best
     return edition, version, user, share
 
 
@@ -299,6 +305,7 @@ def people():
     return [person for person in everybody if person.pw_uid == asking] or everybody
 
 
+@lru_cache(None)  # the editions have a lot in common
 def codes(path, person):
     file = Path(person.pw_dir, path[2:]) if path.startswith("~/") else Path("/", path)
     try:
