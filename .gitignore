@@ -34,6 +34,8 @@ iso-*/airootfs/root/installer-src/
 # OBS websocket config holds the remote-control password — never track it
 # (generalized: this leaked under payload/themes/... too, not just editions/...)
 **/dotfiles/config/obs-studio/plugin_config/obs-websocket/
+# OBS downloads its list of streaming services
+payload/editions/desktop/dotfiles/config/obs-studio/plugin_config/
 # OBS session logs churn every recording/stream — not config, don't track
 payload/editions/desktop/dotfiles/config/obs-studio/logs/
 # Same churn as logs/ — a new profiler dump per OBS session, not config
@@ -44,14 +46,15 @@ payload/editions/desktop/dotfiles/config/obs-studio/plugins/
 # konsave's own local snapshot state — the real restore path uses
 # desktopSetup.knsv into ~/.local/share/konsave-profiles, not this
 payload/editions/desktop/dotfiles/config/konsave/profiles/
-# Krita's resource cache — regenerated automatically, grows every session,
-# pure binary bloat (tens of MB per commit)
-payload/editions/desktop/dotfiles/local/share/krita/resourcecache.sqlite*
+# Krita copies its own brushes and bundles here when it first starts, and
+# Audacity and Blender keep lists of what's installed. Only Khione's own go in.
+payload/editions/desktop/dotfiles/local/share/krita/*
+!payload/editions/desktop/dotfiles/local/share/krita/paintoppresets/
+payload/editions/desktop/dotfiles/config/audacity/pluginregistry.cfg
+payload/editions/desktop/dotfiles/config/blender/*/extensions/
 # Subagent-driven-development scratch state (progress ledger, review packages)
 .superpowers/
-# AI-assisted planning artifacts (specs/plans) stay local on this public repo,
-# going forward — see memory planning-docs-stay-local. Pre-existing committed
-# ones (e.g. the 2026-11-02 theming-automation docs) are left as-is.
+# Planning notes stay on the computer they were written on
 docs/superpowers/specs/
 docs/superpowers/plans/
 docs/superpowers/BACKLOG.md

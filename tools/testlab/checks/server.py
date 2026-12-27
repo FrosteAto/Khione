@@ -162,6 +162,16 @@ def internet(m):
     return f"{len(ports)} ports tried"
 
 
+@check("The containers' ports are closed to strangers before Docker opens them", *BOTH_TIMES, only=ONLY)
+def closed_first(m):
+    closed = int(m.text("systemctl show khione-docker-user-lockdown -p ExecMainExitTimestampMonotonic --value"))
+    opened = int(m.text("systemctl show docker -p ActiveEnterTimestampMonotonic --value"))
+    if not closed or m.run("iptables -S DOCKER-USER | grep KHIONE-DOCKER-LAN")[0]:
+        raise Wrong("They aren't closed")
+    if closed > opened:
+        raise Wrong(f"Docker was up {(closed - opened) / 1e6:.1f} seconds earlier")
+
+
 @check("From the house, every service can be reached", *BOTH_TIMES, only=ONLY)
 def house(m):
     wanted = {rule.split("/")[0] for rule in m.settings["FIREWALL_RULES_LAN"] if rule.endswith("/tcp")} | {"22"}

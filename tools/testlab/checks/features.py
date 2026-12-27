@@ -124,6 +124,20 @@ def every_app(m):
     return f"{len(entries)} apps" + (f", but only at the second try: {', '.join(slow)}" if slow else "")
 
 
+@check("Krita has its own brushes, and Khione's", "features", only=("desktop",))
+def krita(m):
+    there = m.lines(f"cd {HOME}/.local/share/krita && ls; ls paintoppresets")
+    wrong_if([name for name in ("KRITA_RESOURCE_VERSION", "Krita_4_Default_Resources.bundle",
+                                "b)_Basic-2_Opacity_Copy.kpp") if name not in there], "Not there after opening it")
+
+
+@check("Something can be printed", "features", only=("desktop",))
+def printing(m):
+    said = m.as_user("lpstat -r")[1]
+    if "scheduler is running" not in said:
+        raise Wrong(said)
+
+
 @check("Feishin is in Khione Mocha without anyone choosing it", "features", only=("desktop",))
 def feishin(m):
     said = m.as_user("journalctl --user -b -u khione-feishin-theme.service -o cat --no-pager")[1]

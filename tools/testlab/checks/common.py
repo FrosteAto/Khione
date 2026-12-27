@@ -78,6 +78,12 @@ def dns(m):
         raise Wrong("Names don't resolve at all")
 
 
+@check("Computers at home are found by name", *BOTH_TIMES)
+def names(m):
+    if m.run("getent ahostsv4 $(uname -n).local")[0]:
+        raise Wrong("Not even its own name.local")
+
+
 @check("The kernel's hardening settings are in force", *BOTH_TIMES)
 def hardening(m):
     wrong_if(m.lines(r"""
