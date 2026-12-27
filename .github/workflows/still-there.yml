@@ -1,0 +1,27 @@
+name: Still there?
+
+# Packages get renamed, containers move and pages disappear without anything
+# changing here. Asked once a week, so that it isn't an install that finds out.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  online:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: archlinux:base-devel
+    steps:
+      - run: pacman -Syu --noconfirm --needed git python
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - run: |
+          git config --global --add safe.directory "$PWD"
+          python3 -I tools/tests/online/test_still_there.py -v

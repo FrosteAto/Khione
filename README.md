@@ -513,6 +513,14 @@ python3 tools/test-lab.py
 
 It shows the four editions side by side. Press Build to make an edition's ISO and install it in a virtual machine, click its picture to use it, and press Test to have every feature tried out for you. Each edition takes about 10 to 45 minutes to build and up to 30 GB of disk space. **Remove All** cleans everything up again.
 
+To check a change in a few minutes, without virtual machines, run the quick tests. They install all four editions into a folder that pretends to be a computer, and use every window and dashboard page without a screen:
+
+```
+python3 -m unittest discover -s tools/tests
+```
+
+GitHub runs the same ones for every pull request and every change to main, and asks once a week whether everything Khione downloads is still there.
+
 ---
 
 <h2 align="center">Credit where credit is due</h2>

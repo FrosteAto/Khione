@@ -1,0 +1,61 @@
+name: Checks
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  # Everything that can be tested without installing Khione for real. The rest
+  # needs virtual machines, on a computer of your own: python3 tools/test-lab.py
+  quick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # What Khione itself runs on, so the same Python, Qt and Bash.
+    container:
+      image: archlinux:base-devel
+      # Installs are tried out in a folder that pretends to be a computer, which
+      # takes mounting things.
+      options: --privileged
+    steps:
+      - name: Install what the tests use
+        run: >-
+          pacman -Syu --noconfirm --needed
+          7zip desktop-file-utils docker docker-compose git gtk4 libadwaita nodejs openssh
+          pyside6 python-gobject python-jinja python-pyflakes python-yaml
+          qt6-webengine shellcheck ttf-dejavu wireguard-tools
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The tests run as an ordinary user, like the ones who install Khione.
+      # Ubuntu doesn't let those have a namespace of their own; Arch does. In Arch's
+      # image, newuidmap has lost its permission to help, and a fresh copy has it.
+      - name: Make a user for them
+        run: |
+          pacman -S --noconfirm shadow
+          useradd --create-home tester
+          chown -R tester: .
+          restriction=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          if [ -e "$restriction" ]; then echo 0 > "$restriction"; fi
+
+      - name: Tests
+        shell: bash
+        run: >-
+          runuser -u tester -- env HOME=/home/tester QT_QPA_PLATFORM=offscreen KHIONE_TESTS=all
+          python3 -m unittest discover -v -s tools/tests 2>&1 | tee /tmp/tests.txt
+
+      # Tests skip themselves where a program they need is missing. Here that would go
+      # unnoticed. One of them needs the modules of the running kernel, which is Ubuntu's.
+      - name: None were skipped
+        run: |
+          if grep -E "\.\.\. skipped " /tmp/tests.txt | grep -v "kernel was just updated"; then
+            echo "Install what these need, in the first step."
+            exit 1
+          fi
