@@ -38,6 +38,7 @@ LEFT_OVER = 2  # for whoever is using this PC
 AGENT = r"""
 port=${1:-/dev/virtio-ports/khione.test}
 work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
 while true; do
   exec 3<>"$port" || exit 1
   while IFS=' ' read -r id seconds command <&3; do
