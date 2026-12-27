@@ -20,8 +20,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pretend_server import (BUSY, COLLECTORS, LATELY, QUIET, REPO, SOON, Server, ban, blocked, entity, jail, sensors,  # noqa: E402
-                            settings, systemd_time)
+from pretend_server import (BUSY, COLLECTORS, LATELY, QUIET, REPO, SOON, Server, ban, blocked, entity, firewall, jail,  # noqa: E402
+                            sensors, settings, systemd_time)
 
 SECURITY = REPO / "payload/common/lib/security.sh"
 sys.dont_write_bytecode = True
@@ -243,7 +243,49 @@ class Noise(Case):
         server.snapshot("netnoise", {})
         (server.root / "var/lib/hass/snapshots/netnoise.json").write_text('{"events": [{"ti')
         server.run("khione-netnoise")
-        self.assertEqual(server.snapshot("netnoise"), {"events": []})
+        self.assertEqual(server.snapshot("netnoise")["events"], [])
+
+    def refused(self, server, *counted):
+        server.says.update(firewall(*counted) if counted else {})
+        server.run("khione-netnoise")
+        refused = server.snapshot("netnoise")["refused"]
+        self.assertAlmostEqual(refused["since"], time.time(), delta=60)
+        return refused["day"], refused["total"]
+
+    def test_how_many_were_refused(self):
+        """The log leaves most of them out, so it's the firewall's own count."""
+        server = self.server(BUSY)
+        self.assertEqual(self.refused(server, 1200, 30, 4), (0, 0), "it starts now")
+        self.assertEqual(self.refused(server, 1200, 30, 4), (0, 0))
+        self.assertEqual(self.refused(server, 1700, 31, 6), (503, 503))
+        self.assertEqual(self.refused(server, 90, 0, 0), (593, 593), "it counts from nothing again after a restart")
+        self.assertEqual(self.refused(server, 90, 32, 0), (625, 625))
+
+    def test_only_the_last_day_is_shown(self):
+        server = self.server(BUSY)
+        self.refused(server, 0)
+        self.refused(server, 100)
+        state = server.root / "var/lib/hass/snapshots/.netnoise_refused"
+        kept = json.loads(state.read_text())
+        (hour, count), = kept["hours"].items()
+        kept["hours"] = {str(int(hour) - 23): 5, str(int(hour) - 30): 7, hour: count}
+        state.write_text(json.dumps({**kept, "total": 112}))
+        self.assertEqual(self.refused(server, 103), (108, 115))
+        self.assertEqual(len(json.loads(state.read_text())["hours"]), 2)
+
+    def test_a_broken_count_starts_again(self):
+        server = self.server(BUSY)
+        self.refused(server, 50)
+        (server.root / "var/lib/hass/snapshots/.netnoise_refused").write_text('{"hours": {"1')
+        self.assertEqual(self.refused(server, 60), (0, 0))
+        self.assertEqual(self.refused(server, 61), (1, 1))
+
+    def test_with_the_firewall_off(self):
+        server = self.server(BUSY)
+        self.refused(server, 50)
+        for family in ("iptables", "ip6tables"):
+            server.says[f"{family}-save -c -t filter"] = ["", 1]
+        self.assertEqual(self.refused(server), (0, 0))
 
 
 class News(Case):

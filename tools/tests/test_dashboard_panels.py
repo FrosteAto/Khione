@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from browser import MISSING, UNREADABLE, WRONG, Browser  # noqa: E402
-from pretend_server import BUSY, DASHBOARD, LATELY, Pyscript, Server, sensors, settings  # noqa: E402
+from pretend_server import BUSY, DASHBOARD, LATELY, Pyscript, Server, firewall, sensors, settings  # noqa: E402
 
 sys.dont_write_bytecode = True
 PANELS = ("home", "meals", "plants", "recipes", "security", "todo", "weather")
@@ -79,6 +79,8 @@ def busy():
         server.snapshot("aur-crowdsec", {"package": "crowdsec", "update_available": True, "detail": None})
         for script in ("system", "disks", "temps", "security", "netwatch", "patching", "netnoise"):
             server.run(f"khione-{script}")
+        server.says.update(firewall(13234, 30, 4))
+        server.run("khione-netnoise")
         server.snapshot("backup", {"configured": True, "success": False, "last_run_started": LATELY - 60, "last_run_finished": LATELY,
                                    "total_snapshots": 12, "data_added_mb": 104.6, "output_tail": "Fatal: unable to open repository"})
         server.snapshot("downloads", {"state": "down", "checked_at": int(time.time()), "down": ["lidarr"],
@@ -282,6 +284,8 @@ class Home(Case):
         self.assertEqual(self.text("sec-headline"), "AIDE detected file changes; 3 unusual outbound connections; 2 known CVEs on installed packages; "
                                                     "2 unread Arch News items blocking auto-updates")
         self.assertEqual((self.text("sec-fail2ban"), self.text("sec-auditd"), self.text("sec-aide-next")), ("2", "locked", "review"))
+        self.assertEqual(self.text("sec-refused"), "12,034")
+        self.assertRegex(self.js("return at('sec-refused-stat').title"), r"^12,034 since \d+ \w+ 2\d\d\d")
         self.assertEqual(self.text("pat-detail"), "openssl, lib32-openssl: High risk (CVE-2026-1111) — +1 more")
         self.assertEqual((self.text("bak-headline"), self.text("bak-detail")), ("failed", "Fatal: unable to open repository"))
         self.assertEqual((self.text("pat-containers"), self.js("return at('pat-containers-stat').title.split('\\n').slice(1)")),

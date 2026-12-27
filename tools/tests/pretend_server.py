@@ -72,6 +72,17 @@ def jail(name, *ips):
             f"   |- Currently banned:\t{len(ips)}\n   |- Total banned:\t12\n   `- Banned IP list:\t{' '.join(ips)}\n")
 
 
+def firewall(refused, limited=0, over_ipv6=0):
+    """What the firewall has counted since it started: at the end of its rules, by one of them, and over IPv6."""
+    return {
+        "iptables-save -c -t filter": (
+            f"*filter\n:INPUT DROP [{refused}:99999]\n:FORWARD DROP [0:0]\n:OUTPUT ACCEPT [7000:99999]\n:ufw-user-limit - [0:0]\n"
+            "[8000:99999] -A ufw-user-input -p tcp -m tcp --dport 22 -j ACCEPT\n"
+            f"[{limited}:99] -A ufw-user-limit -j REJECT --reject-with icmp-port-unreachable\n"
+            "[9000:99999] -A DOCKER ! -i docker0 -o docker0 -j DROP\nCOMMIT\n"),
+        "ip6tables-save -c -t filter": f"*filter\n:INPUT DROP [{over_ipv6}:99]\n:FORWARD DROP [0:0]\n:OUTPUT ACCEPT [6:9]\nCOMMIT\n"}
+
+
 RUNNING = {f"systemctl is-active --quiet {unit}.service": "" for unit in ("fail2ban", "crowdsec", "auditd")}
 # A server where everything is happening at once.
 BUSY = {
@@ -113,6 +124,7 @@ BUSY = {
     "journalctl -k -g UFW BLOCK *": "\n".join([
         blocked("192.168.1.1", 1900, 50, "UDP"), blocked("203.0.113.50", 22, 40), blocked("198.51.100.4", 22, 30),
         blocked("198.51.100.5", 8080, 25), blocked("203.0.113.51", 31337, 20), blocked("203.0.113.52", None, 10, "ICMP")]) + "\n",
+    **firewall(1200, 30, 4),
     "findmnt -no SOURCE *": "/dev/sdb1\n",
     "lsblk -P -o NAME,TYPE -s /dev/sdb1": 'NAME="sdb1" TYPE="part"\nNAME="sdb" TYPE="disk"\n',
     "smartctl -H /dev/sdb": "=== START ===\nSMART overall-health self-assessment test result: PASSED\n",

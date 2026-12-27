@@ -3,6 +3,7 @@ set -euo pipefail
 
 out=/var/lib/hass/snapshots/netnoise.json
 state=/var/lib/hass/snapshots/.netnoise_last_run
+refused_state=/var/lib/hass/snapshots/.netnoise_refused
 mkdir -p "$(dirname "$out")"
 
 now_epoch=$(date +%s)
@@ -33,10 +34,21 @@ trap 'rm -rf "$tmpdir"' EXIT
 printf '%s' "$new_events_json" > "$tmpdir/events.ndjson"
 printf '%s' "$cs_json" > "$tmpdir/cs.json"
 
-python3 - "$tmpdir/events.ndjson" "$tmpdir/cs.json" "$out" <<'PYEOF' > "$out.tmp"
-import json, re, sys
+# How many it refused comes from the firewall's own counters: ufw logs three
+# a minute at most, which on a busy network is one in ten. That's what
+# reached the end of its rules (the policy), and what one of them turned
+# away. A line each: the count, then which rule it's for.
+counted() {
+  "$1-save" -c -t filter 2>/dev/null | sed -nE \
+    -e "s/^:(INPUT|FORWARD) DROP \[([0-9]+):.*/\2 $1 \1/p" \
+    -e "s/^\[([0-9]+):[0-9]+\] (-A ufw.* -j (DROP|REJECT).*)/\1 $1 \2/p" || true
+}
+{ counted iptables; counted ip6tables; } > "$tmpdir/counters"
 
-events_path, cs_path, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+python3 - "$tmpdir/events.ndjson" "$tmpdir/cs.json" "$out" "$tmpdir/counters" "$refused_state" <<'PYEOF' > "$out.tmp"
+import json, os, re, sys, time
+
+events_path, cs_path, out_path, counters_path, refused_path = sys.argv[1:6]
 with open(events_path) as f:
     new_events_json = f.read()
 with open(cs_path) as f:
@@ -165,7 +177,33 @@ merged.sort(key=lambda e: e["time"] or 0, reverse=True)
 non_local = [e for e in merged if not is_private(e.get("src_ip"))][:100]
 local = [e for e in merged if is_private(e.get("src_ip"))][:100]
 kept = sorted(non_local + local, key=lambda e: e["time"] or 0, reverse=True)
-print(json.dumps({"events": kept}))
+
+# The counters start from nothing whenever the firewall does, so what they
+# went up by is added to what's kept here, by the hour.
+counters = {}
+with open(counters_path) as f:
+    for line in f:
+        count, rule = line.rstrip("\n").split(" ", 1)
+        counters[rule] = counters.get(rule, 0) + int(count)
+hour = int(time.time()) // 3600
+try:
+    with open(refused_path) as f:
+        refused = json.load(f)
+    new = sum(count - before if count >= before else count
+              for rule, count in counters.items() for before in [refused["counters"].get(rule, 0)])
+    hours = {then: count for then, count in refused["hours"].items() if int(then) > hour - 24}
+    refused = {"since": refused["since"], "total": refused["total"] + new, "hours": hours}
+except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    new = 0  # the first time: whatever they say happened before now
+    refused = {"since": int(time.time()), "total": 0, "hours": {}}
+if new:
+    refused["hours"][str(hour)] = refused["hours"].get(str(hour), 0) + new
+with open(refused_path + ".tmp", "w") as f:
+    json.dump({**refused, "counters": counters}, f)
+os.replace(refused_path + ".tmp", refused_path)
+
+print(json.dumps({"events": kept, "refused": {
+    "day": sum(refused["hours"].values()), "total": refused["total"], "since": refused["since"]}}))
 PYEOF
 mv "$out.tmp" "$out"
 

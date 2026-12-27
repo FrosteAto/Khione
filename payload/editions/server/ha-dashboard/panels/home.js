@@ -584,6 +584,7 @@ const PAGE_SHELL_HTML = `
           </div>
           <div class="mini-stats">
             <div class="mini-stat" id="sec-quad9-stat"><b class="tabular" id="sec-quad9">&mdash;</b><span>DNS filtering</span></div>
+            <div class="mini-stat" id="sec-refused-stat"><b class="tabular" id="sec-refused">&mdash;</b><span>ufw refused · 24h</span></div>
             <div class="mini-stat"><b class="tabular" id="sec-sessions">&mdash;</b><span>active sessions</span></div>
           </div>
           <p class="rail-history" id="sec-history">&nbsp;</p>
@@ -1227,6 +1228,13 @@ class KhioneHomePanel extends HTMLElement {
     root.getElementById("sec-aide-stat").className = "mini-stat" + (aideStatus === "changes_detected" ? " warn" : "");
     root.getElementById("sec-quad9").textContent = secAttrs.quad9_active === true ? "Quad9" : "off";
     root.getElementById("sec-quad9-stat").className = "mini-stat" + (secAttrs.quad9_active === true ? "" : " warn");
+    const refused = ((hass.states["sensor.khione_netnoise"] || {}).attributes || {}).refused;
+    root.getElementById("sec-refused").textContent = refused ? refused.day.toLocaleString("en-GB") : "—";
+    root.getElementById("sec-refused-stat").title = refused
+      ? refused.total.toLocaleString("en-GB") + " since " +
+        new Date(refused.since * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) +
+        ". Your own network's chatter counts too."
+      : "";
     root.getElementById("sec-sessions").textContent = secAttrs.active_sessions ?? "—";
 
     const secHistoryEl = root.getElementById("sec-history");

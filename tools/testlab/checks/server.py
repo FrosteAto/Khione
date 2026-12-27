@@ -169,6 +169,29 @@ def house(m):
     return f"{len(wanted)} ports"
 
 
+@check("The dashboard counts what the firewall turns away", "features", only=ONLY)
+def refused(m):
+    """Far more than it writes in its log."""
+    def count():
+        m.ok("/usr/local/bin/khione-netnoise")
+        return json.loads(m.text("cat /var/lib/hass/snapshots/netnoise.json"))["refused"]["day"]
+
+    m.ok(NETWORKS)
+    before = count()
+    m.ok(f"""ip netns exec outside python3 -I -c '
+import socket
+sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+sender.bind(("{STRANGER}", 0))
+for n in range(200): sender.sendto(b"hello", ("{SERVER}", 9999))'""")
+    counted = count() - before
+    if not 200 <= counted < 400:
+        raise Wrong(f"200 were sent, and it counted {counted}")
+    m.ok("ufw reload")  # its counters start again
+    if count() < before + counted:
+        raise Wrong("It forgot them when the firewall was reloaded")
+    return "200 sent, all counted, and remembered"
+
+
 @check("SSH takes the right password, and never root's", "features", only=ONLY)
 def ssh(m):
     m.ok(NETWORKS)
