@@ -515,6 +515,11 @@ main() {
   fi
 
   echo ":: Unpacking $selected_name…"
+  # konsave doesn't unpack a theme it already has, so an update's new one needs the old one gone.
+  local unpacked="$HOME/.config/konsave/profiles/${selected_profile_name:?}"
+  if [ "$selected_file" -nt "$unpacked/conf.yaml" ]; then
+    rm -rf -- "$unpacked"
+  fi
   "$konsave_bin" -i "$selected_file" >/dev/null 2>&1
   echo ":: Changing colours, icons and panels…"
   "$konsave_bin" -a "$selected_profile_name"

@@ -5,3 +5,6 @@ ConditionPathExists=/var/lib/hass/snapshots
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/khione-netnoise
+
+[Install]
+WantedBy=multi-user.target

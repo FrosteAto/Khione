@@ -15,8 +15,14 @@ EDITIONS = REPO / "payload/editions"
 THEMES = ("desktop", "server", "node")
 
 # konsave -a puts the profile's own kwinrc in place; the Desktop one was saved with Force Blur on.
+# It doesn't unpack a profile it already has.
 KONSAVE = """#!/bin/bash
-if [ "$1" = -a ]; then echo "$2" > "$HOME/.config/kwinrc"; fi
+have="$HOME/.config/konsave/profiles"
+if [ "$1" = -a ]; then echo "$2" > "$HOME/.config/kwinrc"; exit; fi
+name="$(basename "$2" .knsv)"
+[ ! -e "$have/$name" ] || exit 0
+mkdir -p "$have/$name"
+cp "$2" "$have/$name/conf.yaml"
 """
 KREAD = """#!/bin/bash
 grep -q desktopSetup "$HOME/.config/kwinrc" && echo true
@@ -87,6 +93,18 @@ class Switching(unittest.TestCase):
                 self.assertEqual((self.home / ".config" / name).read_bytes(), self.shipped(theme, name), name)
         self.assertTrue((self.home / ".config/btop/themes/kon.theme").exists())
         self.assertFalse((self.home / ".config/btop/themes/miku.theme").exists())
+
+    def test_an_updated_theme_replaces_the_one_unpacked_before(self):
+        packed = self.data / "konsave-profiles/serverSetup.knsv"
+        unpacked = self.home / ".config/konsave/profiles/serverSetup/conf.yaml"
+        self.switch("server")
+        unpacked.write_text("changed with konsave")
+        self.switch("server")
+        self.assertEqual(unpacked.read_text(), "changed with konsave")
+        packed.write_text("newer")
+        os.utime(packed, (unpacked.stat().st_mtime + 5,) * 2)
+        self.switch("server")
+        self.assertEqual(unpacked.read_text(), "newer")
 
     def test_the_desktop_theme_turns_on_the_blur_that_is_installed(self):
         self.switch("server")

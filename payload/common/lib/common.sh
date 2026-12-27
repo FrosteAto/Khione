@@ -1112,41 +1112,32 @@ command = "tuigreet --remember --remember-session --time --time-format '%Y-%m-%d
 EOF
 }
 
-configure_pam_kwallet() {
-  echo "Configuring PAM..."
-  sudo tee /etc/pam.d/greetd >/dev/null <<'EOF'
-#%PAM-1.0
-auth       required     pam_securetty.so
-auth       requisite    pam_nologin.so
-auth       include      system-local-login
-auth       optional     pam_kwallet5.so
-account    include      system-local-login
-session    include      system-local-login
-session    optional     pam_kwallet5.so auto_start force_run
-EOF
-
-  sudo tee /etc/pam.d/login >/dev/null <<'EOF'
-auth            optional        pam_kwallet5.so
-session         optional        pam_kwallet5.so auto_start force_run
-EOF
-}
-
+# Has the password typed at sign-in, on the login screen or a text console, open the wallet as
+# well: KWallet, or GNOME Keyring on Xfce. These files are complete ones, because whatever kind
+# of rule one leaves out comes from pam.d/other, which refuses everyone.
 configure_pam() {
+  local module="$1" options="$2"
   echo "Configuring PAM..."
-  sudo tee /etc/pam.d/greetd >/dev/null <<'EOF'
+  sudo tee /etc/pam.d/greetd >/dev/null <<EOF
 #%PAM-1.0
 auth       required     pam_securetty.so
 auth       requisite    pam_nologin.so
 auth       include      system-local-login
-auth       optional     pam_gnome_keyring.so
+auth       optional     $module
 account    include      system-local-login
 session    include      system-local-login
-session    optional     pam_gnome_keyring.so auto_start
+session    optional     $module $options
 EOF
 
-  sudo tee /etc/pam.d/login >/dev/null <<'EOF'
-auth            optional        pam_gnome_keyring.so
-session         optional        pam_gnome_keyring.so auto_start
+  sudo tee /etc/pam.d/login >/dev/null <<EOF
+#%PAM-1.0
+auth       requisite    pam_nologin.so
+auth       include      system-local-login
+auth       optional     $module
+account    include      system-local-login
+session    include      system-local-login
+session    optional     $module $options
+password   include      system-local-login
 EOF
 }
 
@@ -1282,7 +1273,8 @@ install_icon_theme() {
   fi
   echo "Installing icon theme..."
   sudo mkdir -p /usr/share/icons
-  sudo tar -xzf "$archive" -C /usr/share/icons/
+  # Root's own, not whoever's number the archive was packed with: that's usually the user's.
+  sudo tar -xzf "$archive" --no-same-owner -C /usr/share/icons/
 }
 
 configure_cursor_theme() {

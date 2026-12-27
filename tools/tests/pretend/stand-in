@@ -1,0 +1,173 @@
+#!/bin/bash
+# Stands in for the programs an install uses and a test can't: package managers, services,
+# downloads. Linked under each of their names. It notes every call in /pretend/calls and
+# refuses what the real program would refuse.
+name="${0##*/}"
+printf '%s\t%s\n' "$EUID" "$name ${*//$'\n'/ }" >>/pretend/calls
+
+fail() { echo "$name: $*" >&2; exit 1; }
+as_root() { ((EUID == 0)) || fail "you cannot perform this operation unless you are root."; }
+as_user() { ((EUID != 0)) || fail "refusing to run as root."; }
+
+# Everything a pretend package brings is in /pretend/packages/<name>.
+install_package() {
+  local from="/pretend/packages/$1"
+  [[ -d "$from" ]] && cp -r --update=none "$from/." /
+  if [[ -f "/pretend/users/$1" ]]; then
+    local user folders
+    read -r user folders <"/pretend/users/$1"
+    id "$user" &>/dev/null || useradd -r "$user" 2>/dev/null
+    chown "$user:$user" $folders
+  fi
+  touch "/pretend/installed/$1"
+}
+
+case "$name" in
+  sudo)
+    user=root
+    while (($#)); do
+      case "$1" in
+        -v) exit 0 ;;
+        -n | -H | -E) shift ;;
+        -u) user="$2"; shift 2 ;;
+        -*) fail "the tests don't know the option $1" ;;
+        *) break ;;
+      esac
+    done
+    if ((EUID != 0)); then
+      [[ "$user" == "$(id -un)" ]] || fail "a password is required"
+      exec "$@"
+    fi
+    [[ "$user" != root ]] || HOME=/root exec "$@"
+    drop=(setpriv --reuid "$user" --regid "$user" --init-groups env HOME="/home/$user" USER="$user" LOGNAME="$user")
+    if [[ "$1" == yay && "$2" == -S* ]]; then
+      # yay itself asks sudo for pacman, which only works with the installer's temporary rule.
+      grep -qs "^$user ALL=(ALL) NOPASSWD: /usr/bin/pacman$" /etc/sudoers.d/* || fail "a password is required"
+      "${drop[@]}" "$@" || exit
+      for package in "${@:3}"; do [[ "$package" == -* ]] || install_package "$package"; done
+      exit 0
+    fi
+    exec "${drop[@]}" "$@"
+    ;;
+
+  pacman)
+    action="$1"; shift
+    packages=()
+    for word in "$@"; do [[ "$word" == -* ]] || packages+=("$word"); done
+    case "$action" in
+      -S | -Syu | -Rdd | -U)
+        as_root
+        for package in "${packages[@]}"; do
+          if [[ "$action" == -U ]]; then
+            [[ -f "$package" ]] || fail "'$package': could not find or read package"
+            package="${package##*/}"; package="${package%%-[0-9]*}"
+          fi
+          if [[ "$action" == -Rdd ]]; then rm -f "/pretend/installed/$package"; else install_package "$package"; fi
+        done
+        ;;
+      -Q | -Qq)
+        for package in "${packages[@]}"; do
+          [[ -e "/pretend/installed/$package" ]] || { echo "error: package '$package' was not found" >&2; exit 1; }
+          if [[ "$action" == -Q ]]; then echo "$package 1.0-1"; else echo "$package"; fi
+        done
+        ;;
+      -Si) printf 'Name            : %s\nVersion         : 0.1-1\n' "${packages[0]}" ;;
+      *) fail "the tests don't know $action" ;;
+    esac
+    ;;
+
+  yay) as_user ;;
+
+  makepkg)
+    as_user
+    [[ -f PKGBUILD ]] || fail "PKGBUILD does not exist."
+    package="$(sed -n 's/^pkgname=//p' PKGBUILD)"
+    touch "$package-1.0-1-x86_64.pkg.tar.zst" "$package-1.0-1-x86_64.pkg.tar.zst.sig"
+    ;;
+
+  git)
+    case "$1" in
+      clone)
+        [[ -e "$3" ]] && fail "destination path '$3' already exists and is not an empty directory."
+        mkdir -p "$3/.git"
+        cp /pretend/sources/"$(basename "$2" .git)"/* "$3/"
+        ;;
+      -C) [[ -d "$2/.git" ]] || fail "not a git repository: $2" ;;
+    esac
+    ;;
+
+  systemctl)
+    # The real one does enable, disable and mask, since those only change files.
+    case "$1" in
+      enable | disable | mask | list-unit-files) exec /host/bin/systemctl --root=/ "$@" ;;
+      reboot | poweroff) ;;
+      *) [[ -e /pretend/running ]] || fail "System has not been booted with systemd as init system (PID 1). Can't operate." ;;
+    esac
+    ;;
+
+  systemd-detect-virt) [[ ! -e /pretend/running ]] ;;
+
+  curl)
+    while (($#)); do
+      [[ "$1" != -o ]] || { echo "/* downloaded */" >"$2"; exit; }
+      shift
+    done
+    ;;
+
+  pipx)
+    as_user
+    [[ "$HOME" == "$(getent passwd "$EUID" | cut -d: -f6)" ]] || fail "HOME belongs to someone else: $HOME"
+    mkdir -p "$HOME/.local/bin"
+    cp /pretend/konsave "$HOME/.local/bin/konsave"
+    ;;
+
+  etckeeper) [[ "$1" != init ]] || mkdir -p /etc/.git ;;
+
+  aide)
+    as_root
+    [[ -f /etc/aide.conf ]] || fail "missing configuration"
+    [[ "$1" != --init ]] || { mkdir -p /var/lib/aide && echo picture >/var/lib/aide/aide.db.new.gz; }
+    ;;
+
+  cscli)
+    as_root
+    case "$1 $2" in
+      "bouncers add") echo pretend-bouncer-key ;;
+      "capi register") echo "login: pretend" >/etc/crowdsec/online_api_credentials.yaml ;;
+    esac
+    ;;
+
+  auditctl)
+    case "$1" in
+      -l) echo "-w /tmp -p x -k khione_exec_from_tmp" ;;
+      -s) echo "enabled 2" ;;
+    esac
+    ;;
+
+  wg) [[ "$1" != genkey ]] || head -c 32 /dev/urandom | base64 ;;
+
+  ufw)
+    as_root
+    case "$*" in *[!0-9]0/tcp* | *"port  "*) fail "Bad port" ;; esac
+    ;;
+
+  ip)
+    case "$*" in
+      *"show default"*) echo "default via 192.168.7.1 dev enp3s0 proto dhcp src 192.168.7.20 metric 100" ;;
+      *"dev enp3s0"*) echo "192.168.7.0/24 proto kernel src 192.168.7.20 metric 100" ;;
+      *) echo "172.17.0.0/16 dev docker0 proto kernel src 172.17.0.1" ;;
+    esac
+    ;;
+
+  gcc)
+    while (($#)); do
+      [[ "$1" != -o ]] || { echo built >"$2"; exit; }
+      shift
+    done
+    ;;
+
+  sleep | reboot | udevadm | sysctl | flatpak | informant | augenrules | kwriteconfig6 | kreadconfig6 | \
+    kbuildsycoca6 | update-desktop-database | sshd | ssh-keygen | systemd-tmpfiles) ;;
+
+  *) fail "the tests have no stand-in for this" ;;
+esac

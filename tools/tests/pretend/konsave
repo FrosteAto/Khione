@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Stands in for konsave: puts a profile's files where the real one does. When something's wrong it
+only says so, like the real one, and still counts as a success."""
+import shutil
+import sys
+import zipfile
+from pathlib import Path
+
+import yaml
+
+HOME = Path.home()
+PROFILES = HOME / ".config/konsave/profiles"
+
+
+def where(text):
+    for name, path in {"$HOME": HOME, "$CONFIG_DIR": HOME / ".config", "$SHARE_DIR": HOME / ".local/share",
+                       "$BIN_DIR": HOME / ".local/bin"}.items():
+        text = text.replace(name, str(path))
+    return Path(text)
+
+
+def copy(source, target):
+    if source.is_dir():
+        shutil.copytree(source, target, dirs_exist_ok=True)
+    elif source.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(source, target)
+
+
+def sections(profile, kind):
+    return (yaml.safe_load((profile / "conf.yaml").read_text())[kind] or {}).items()
+
+
+args = sys.argv[1:]
+if args[0] in ("-i", "--import-knsv"):
+    name = Path(args[1]).stem
+    if (PROFILES / name).exists() and not {"-f", "--force"} & set(args):
+        print("Konsave: A profile with this name already exists")
+        sys.exit()
+    with zipfile.ZipFile(args[1]) as archive:
+        archive.extractall(PROFILES / name)
+    for section, entry in sections(PROFILES / name, "export"):
+        for item in entry["entries"]:
+            copy(PROFILES / name / "export" / section / item, where(entry["location"]) / item)
+elif args[0] in ("-a", "--apply"):
+    if not (PROFILES / args[1]).exists():
+        print("Konsave: Profile not found :(")
+        sys.exit()
+    for section, entry in sections(PROFILES / args[1], "save"):
+        copy(PROFILES / args[1] / "save" / section, where(entry["location"]))
+elif args[0] in ("-r", "--remove"):
+    shutil.rmtree(PROFILES / args[1])
+elif args[0] in ("-l", "--list"):
+    print("ID    NAME", *(f"1     {path.name}" for path in sorted(PROFILES.glob("*"))), sep="\n")
+else:
+    sys.exit(f"konsave: the tests don't know {args}")

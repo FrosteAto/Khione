@@ -1,5 +1,6 @@
 #!/bin/bash
-set -euo pipefail
+# -E: on_error below also has to run for what goes wrong inside a function, which is nearly everything.
+set -Eeuo pipefail
 
 timestamp() { date "+%Y-%m-%d %H:%M:%S"; }
 log() { echo "[$(timestamp)] $*"; }
@@ -281,9 +282,9 @@ fi
 section "Configuring greetd and PAM"
 configure_greetd "$GREETD_SESSION_CMD"
 if [[ "$DESKTOP_ENVIRONMENT" == "plasma" ]]; then
-  configure_pam_kwallet
+  configure_pam pam_kwallet5.so "auto_start force_run"
 else
-  configure_pam
+  configure_pam pam_gnome_keyring.so auto_start
 fi
 
 section "Installing rootfs overlay and icon theme"

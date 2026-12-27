@@ -1,0 +1,223 @@
+"""Installs every edition from start to finish on a pretend computer (pretend_machine.py), and looks
+at what that leaves behind. Then installs it again, as an update of a computer that's in use.
+
+    python3 -I tools/tests/test_whole_install.py -v
+"""
+import configparser
+import json
+import os
+import re
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pretend_machine as pretend  # noqa: E402
+
+REPO = pretend.REPO
+CANT = pretend.missing()
+HOME = f"home/{pretend.USER}"
+# Said by programs that went wrong without stopping the install.
+TROUBLE = re.compile(r"command not found|No such file|not found:|syntax error|unbound variable|[Pp]ermission denied|Traceback"
+                     r"|cannot |can't |couldn't|ERROR|[Ww]arning|WARNING|[Mm]issing|[Ii]nvalid|has no stand-in|don't know", re.M)
+# Paths that files name and that only exist once something is set up or running.
+LATER = {"/etc/khione/local-news", "/etc/systemd/system/arr.service.d/khione-media.conf",
+         "/etc/systemd/system/multi-user.target.wants/arr.service"}
+
+
+def lists(edition):
+    """An edition's own lists, from its mode.sh."""
+    names = ("OFFICIAL_PACKAGES", "AUR_PACKAGES", "FLATPAK_PACKAGES", "SERVICES_ENABLE", "SERVICES_MASK")
+    script = f'source "$1"; ' + " ".join(f'printf "%s " "${{{name}[@]-}}"; echo;' for name in names)
+    out = subprocess.run(["bash", "-c", script, "_", REPO / "payload/editions" / edition / "mode.sh"],
+                         capture_output=True, text=True, check=True).stdout
+    return {name: line.split() for name, line in zip(names, out.splitlines())}
+
+
+@unittest.skipIf(CANT, f"this computer can't pretend: {CANT}")
+class Installed:
+    """The checks every edition gets. machine, output and files are its first install; again and later its second."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.machine = pretend.Machine(cls.edition)
+        cls.addClassCleanup(cls.machine.remove)
+        done = cls.machine.install()
+        cls.output = done.stdout + done.stderr
+        cls.calls = cls.machine.calls()
+        cls.files = cls.machine.files()
+        cls.lists = lists(cls.edition)
+
+    def texts(self, *folders):
+        """Installed files that are text, with what's in them."""
+        for path, (mode, _, _) in self.files.items():
+            if mode[0] == "f" and path.startswith(folders) and "icons/" not in path:
+                try:
+                    data = self.machine.path(path).read_bytes()
+                except PermissionError:
+                    continue
+                if b"\0" not in data[:4096]:
+                    yield path, data.decode(errors="replace")
+
+    def entries(self):
+        """The menu and start-up entries Khione made."""
+        for path, text in self.texts("usr/share/applications/", "etc/xdg/autostart/", f"{HOME}/.config/autostart/",
+                                     f"{HOME}/.local/share/applications/"):
+            if path.endswith(".desktop") and "Hidden=true" not in text and path not in pretend.PACKAGES["kitty"]:
+                yield path, text
+
+    def test_it_finishes_without_trouble(self):
+        self.assertIn("Installation complete.", self.output)
+        self.assertEqual(self.calls[-1][1].split()[0], "reboot")
+        expected = ("authorized_keys is empty",) if self.edition == "server" else ()
+        trouble = [line for line in self.output.splitlines() if TROUBLE.search(line) and not any(e in line for e in expected)]
+        self.assertEqual(trouble, [])
+
+    def test_everything_on_the_lists_is_installed(self):
+        there = {path.name for path in self.machine.path("pretend/installed").iterdir()}
+        self.assertEqual(set(self.lists["OFFICIAL_PACKAGES"] + self.lists["AUR_PACKAGES"]) - there, set())
+        asked = " ".join(what for _, what in self.calls if what.startswith("flatpak install"))
+        for app in self.lists["FLATPAK_PACKAGES"]:
+            self.assertIn(app, asked)
+
+    def test_services_are_on_or_off_as_listed(self):
+        links = {path: target for path, (mode, _, target) in self.files.items()
+                 if mode[0] == "l" and path.startswith("etc/systemd/system/")}
+        for unit in self.lists["SERVICES_ENABLE"]:
+            self.assertTrue([path for path in links if path.endswith((f".wants/{unit}", f".requires/{unit}"))], unit)
+        for unit in self.lists["SERVICES_MASK"]:
+            self.assertEqual(links.get(f"etc/systemd/system/{unit}"), "/dev/null", unit)
+
+    def test_systemd_accepts_every_unit_and_finds_its_program(self):
+        for folder, scope in (("etc/systemd/system/", "--system"), (f"{HOME}/.config/systemd/user/", "--user")):
+            units = [f"/{path}" for path, (mode, _, _) in self.files.items() if mode[0] == "f" and path.startswith(folder)
+                     and path.count("/") == folder.count("/") and path.endswith((".service", ".timer", ".path", ".socket"))]
+            if units:
+                done = self.machine.run(["env", f"HOME=/{HOME}", "XDG_RUNTIME_DIR=/run", "/host/bin/systemd-analyze", scope,
+                                         "verify", "--man=no", "--recursive-errors=no", *units], check=False)
+                self.assertEqual(done.stderr.strip(), "")
+
+    def test_menu_entries_are_valid_and_start_something(self):
+        found = dict(self.entries())
+        self.assertGreater(len(found), 2)
+        done = self.machine.run(["/host/bin/desktop-file-validate", *(f"/{path}" for path in found)], check=False)
+        self.assertNotIn("error", done.stdout)
+        for path, text in found.items():
+            entry = configparser.RawConfigParser(strict=False)
+            entry.optionxform = str
+            entry.read_string(text)
+            entry = entry["Desktop Entry"]
+            program = entry["Exec"].split()[0]
+            place = program.lstrip("/") if program.startswith("/") else f"usr/bin/{program}"
+            if program.startswith("/"):
+                self.assertIn(place, self.files, path)
+                self.assertTrue(int(self.files[place][0][1:], 8) & 0o111, f"{path}: {program} can't be run")
+            if entry.get("Icon", "").startswith("/"):
+                self.assertIn(entry["Icon"].lstrip("/"), self.files, path)
+
+    def test_every_program_can_run_and_is_whole(self):
+        for path, text in self.texts("usr/local/bin/", f"{HOME}/.local/bin/", f"{HOME}/.local/lib/"):
+            first = text.partition("\n")[0]
+            if not first.startswith("#!"):
+                continue
+            with self.subTest(program=path):
+                self.assertTrue(int(self.files[path][0][1:], 8) & 0o111, "can't be run")
+                self.assertIn(first.split()[0][2:], ("/bin/bash", "/usr/bin/bash", "/bin/sh", "/usr/bin/env", "/usr/bin/python3"))
+                if "python" in first:
+                    compile(text, path, "exec")
+                else:
+                    checked = subprocess.run(["bash", "-n"], input=text, capture_output=True, text=True)
+                    self.assertEqual(checked.stderr, "")
+
+    def test_files_only_name_files_that_exist(self):
+        dead = {}
+        for path, text in self.texts("etc/", "usr/local/", "usr/share/applications/", "usr/share/khione-home/",
+                                     "usr/share/polkit-1/", f"{HOME}/.config/autostart/", f"{HOME}/.config/systemd/",
+                                     f"{HOME}/.local/bin/"):
+            for named in re.findall(r"/(?:usr/local|etc/systemd/system|etc/khione[\w-]*|etc/arr|etc/immich)/[\w@./-]*\w", text):
+                if named.lstrip("/") not in self.files and named not in LATER:
+                    dead.setdefault(named, []).append(path)
+        self.assertEqual(dead, {})
+
+    def test_nothing_is_left_to_fill_in(self):
+        for path, text in self.texts("etc/", "usr/share/", "usr/local/bin/", HOME):
+            if path == "usr/local/bin/khione-jellyfin-theme":  # fills in its own style sheet as it runs
+                continue
+            self.assertIsNone(re.search(r"@@?[A-Z_]{3,}@@?|/opt/khione|KHIONE_PANELS", text), path)
+
+    def test_the_home_folder_is_the_users_and_nothing_else_is(self):
+        theirs = {path for path, (_, owner, _) in self.files.items() if owner == pretend.USER}
+        self.assertEqual({path for path in self.files if path.startswith(f"{HOME}/")} - theirs, set())
+        outside = {path for path in theirs if not path.startswith((HOME, "var/lib/arr/"))}
+        self.assertEqual(outside, set())
+
+    def test_nothing_shows_up_in_the_home_folder(self):
+        self.assertEqual([path for path in self.files if re.fullmatch(rf"{HOME}/[^./][^/]*", path)], [])
+
+    def test_no_file_can_be_changed_by_just_anyone(self):
+        loose = {path: mode for path, (mode, _, _) in self.files.items()
+                 if mode[0] in "fd" and int(mode[1:], 8) & 0o022 and path not in ("tmp", "var/tmp")}
+        self.assertEqual(loose, {})
+
+    def test_the_installers_own_leftovers_are_gone(self):
+        self.assertEqual([path for path in self.files if path.startswith(("etc/sudoers.d/", "tmp/", "var/tmp/"))], [])
+
+    def test_signing_in_checks_the_password_and_the_account(self):
+        # What a sign-in file leaves out goes to pam.d/other, which refuses everyone.
+        for name in ("login", "greetd"):
+            rules = [line.split() for line in self.machine.path(f"etc/pam.d/{name}").read_text().splitlines()
+                     if line and not line.startswith("#")]
+            for kind in ("auth", "account", "session"):
+                self.assertIn([kind, "include", "system-local-login"], rules, name)
+
+    def test_the_firewall_comes_on_and_lets_in_only_whats_listed(self):
+        self.assertIn("ENABLED=yes", self.machine.path("etc/ufw/ufw.conf").read_text())
+        rules = [what.removeprefix("ufw ") for _, what in self.calls if what.startswith("ufw ")]
+        self.assertIn("default deny incoming", rules)
+        self.assertEqual([rule for rule in rules if not rule.startswith(("allow from ", "default "))],
+                         ["limit 22/tcp", "allow 1900/udp", "allow 5353/udp", "allow 51820/udp"] if self.edition == "server" else [])
+
+    def test_graphics_and_multilib(self):
+        conf = self.machine.path("etc/pacman.conf").read_text()
+        self.assertIn("\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n", conf)
+
+
+@unittest.skipIf(CANT, f"this computer can't pretend: {CANT}")
+class Again:
+    """Installing over an install that's in use: an update, which has to keep what's there."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.machine = pretend.Machine(cls.edition)
+        cls.addClassCleanup(cls.machine.remove)
+        cls.machine.install()
+        cls.before = cls.machine.files()
+        cls.machine.started()
+        cls.machine.path("pretend/calls").write_text("")
+        done = cls.machine.install()
+        cls.output = done.stdout + done.stderr
+        cls.after = cls.machine.files()
+
+    def test_it_changes_nothing(self):
+        def settled(files):
+            return {path: what for path, what in files.items() if not path.startswith(("var/log/khione", "var/lib/aide", "etc/.git"))
+                    and not re.match(r"etc/(passwd|shadow|group|gshadow)-$|etc/ld\.so", path)}
+        before, after = settled(self.before), settled(self.after)
+        self.assertEqual({path: (before.get(path), after.get(path)) for path in {*before, *after}
+                          if before.get(path) != after.get(path)}, {})
+
+
+def editions(checks):
+    """A test class per edition, so that each shows up under its own name."""
+    for edition in pretend.EDITIONS:
+        name = f"{checks.__name__}{edition.capitalize()}"
+        globals()[name] = type(name, (checks, unittest.TestCase), {"edition": edition, "__module__": __name__})
+
+
+editions(Installed)
+editions(Again)
+
+
+if __name__ == "__main__":
+    unittest.main()
