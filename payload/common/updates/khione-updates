@@ -228,9 +228,10 @@ class Updates:
         return None
 
 
-def compare(one, other):
+def compare(yours, khiones):
     """What differs between two files, coloured, in a terminal."""
-    return ["kitty", "sh", "-c", 'diff -u --color=always -- "$1" "$2" | less -R', "compare", one, other]
+    return ["kitty", "--title", "What's different", "sh", "-c", 'diff -u --color=always --label "$1" --label "$2" -- "$3" "$4" | less -R',
+            "compare", "Yours, in red", "Khione's, in green", yours, khiones]
 
 
 def qt_window(updates):
