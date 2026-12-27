@@ -34,7 +34,7 @@ def groups(folder):
 
 
 def qt_window(folder, groups):
-    from khione_ui import Tile, application, column, heading, holding, paragraph, row, scrolling
+    from khione_ui import Tile, application, banner, column, heading, holding, paragraph, row, scrolling
     from PySide6.QtCore import QObject, Signal
     from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QGridLayout, QPushButton, QWidget
@@ -90,7 +90,7 @@ def qt_window(folder, groups):
     inside.setContentsMargins(4, 4, 16, 4)
     bottom = row(status, why)
     bottom.setStretch(0, 1)
-    layout = column(scrolling(holding(inside)), bottom)
+    layout = column(banner(f"{folder}/hub.png", "Khione Hub"), scrolling(holding(inside)), bottom)
     layout.setContentsMargins(16, 16, 16, 16)
     window.setLayout(layout)
     window.resize(900, 720)
@@ -118,13 +118,19 @@ def gtk_window(folder, groups):
         return made
 
     def build(app):
+        logo = Gtk.Picture.new_for_filename(f"{folder}/hub.png")
+        logo.set_alternative_text("Khione Hub")
         page = Adw.PreferencesPage()
         for title, tools in groups:
             group = Adw.PreferencesGroup(title=GLib.markup_escape_text(title))
             for tool in tools:
                 group.add(line(tool))
             page.add(group)
-        view = Adw.ToolbarView(content=page)
+        page.set_vexpand(True)
+        inside = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        inside.append(Adw.Clamp(child=logo, orientation=Gtk.Orientation.VERTICAL, maximum_size=64))
+        inside.append(page)
+        view = Adw.ToolbarView(content=inside)
         view.add_top_bar(Adw.HeaderBar())
         Adw.ApplicationWindow(application=app, title="Khione Hub", content=view,
                               default_width=640, default_height=560).present()

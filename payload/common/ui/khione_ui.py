@@ -7,7 +7,7 @@ import html
 import re
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon, QPalette
+from PySide6.QtGui import QIcon, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
@@ -113,6 +113,18 @@ def icon(name, size=16):
     """An icon from the theme, or from a file."""
     label = QLabel()
     label.setPixmap(QIcon.fromTheme(name, QIcon(name)).pixmap(size, size))
+    return label
+
+
+def banner(path, name, height=64):
+    """A wide picture in the middle at the top, in place of the name it spells out."""
+    label = QLabel()
+    sharp = label.devicePixelRatioF()
+    picture = QPixmap(path).scaledToHeight(round(height * sharp), Qt.TransformationMode.SmoothTransformation)
+    picture.setDevicePixelRatio(sharp)
+    label.setPixmap(picture)
+    label.setAccessibleName(name)
+    label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
     return label
 
 

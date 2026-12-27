@@ -174,10 +174,16 @@ class Buttons(Installed):
             for title, text in pages:
                 self.assertTrue(title and text)
 
+    def test_every_edition_has_the_hubs_logo_in_its_own_colour(self):
+        logos = {edition: (content / "hub.png").read_bytes() for edition, _, content in self.each()}
+        self.assertEqual(len(set(logos.values())), len(EDITIONS))
+        for logo in logos.values():
+            self.assertEqual((logo[1:4], logo[16:24]), (b"PNG", (713).to_bytes(4, "big") + (172).to_bytes(4, "big")))
+
     @unittest.skipUnless(PySide6, "PySide6 isn't installed")
     def test_both_windows_open_with_all_their_buttons(self):
         from PySide6.QtCore import QTimer
-        from PySide6.QtWidgets import QApplication, QPushButton
+        from PySide6.QtWidgets import QApplication, QLabel, QPushButton
         app = QApplication.instance() or QApplication([])
         seen = {}
 
@@ -185,6 +191,7 @@ class Buttons(Installed):
             window = next(w for w in app.topLevelWidgets() if w.isVisible())
             seen["buttons"] = [b.accessibleName() or b.text().replace("&", "")
                                for b in window.findChildren(QPushButton) if b.isEnabled()]
+            seen["logo"] = [label.pixmap().height() for label in window.findChildren(QLabel) if label.accessibleName() == "Khione Hub"]
             window.close()
 
         import khione_ui
@@ -194,6 +201,7 @@ class Buttons(Installed):
             with mock.patch.object(khione_ui, "application", lambda *_: app):
                 QTimer.singleShot(0, look)
                 hub.qt_window(content, hub.groups(content))
+                self.assertEqual(seen["logo"], [64])
                 for _, tools in hub.groups(content):
                     for tool in tools:
                         self.assertIn(tool["label"], seen["buttons"])
