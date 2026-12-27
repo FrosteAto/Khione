@@ -147,7 +147,7 @@ def owner(m):
     wrong_if(m.lines(f"find /home/{USER} ! -user {USER} | head -20"), "Not theirs")
 
 
-@check("The daily look at system files notices a stranger, and nothing much else on a new install", "start")
+@check("The daily look at system files notices a stranger, and nothing much else on a new install", "start", new=True)
 def file_check(m):
     stranger = "/usr/local/bin/khione-test-stranger"
     m.ok(f"touch {stranger}")

@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 import zlib
 from pathlib import Path
 from unittest import mock
@@ -18,8 +19,9 @@ SCRATCH = tempfile.TemporaryDirectory()
 os.environ["KHIONE_TEST_LAB"] = SCRATCH.name  # never the real machines
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(REPO / "tools"))
-from testlab import DATA, EDITIONS, Failed, checks, commands, installs, jobs, machine, window
+from testlab import DATA, EDITIONS, PASSWORD, Failed, checks, commands, installs, jobs, machine, updates, window
 from testlab.checks import common, server
+from testlab.checks import updates as update_checks
 
 checks.load()
 
@@ -241,7 +243,7 @@ class Inside:
 
     def __init__(self, edition, said):
         self.edition, self.said = edition, said
-        self.settings = checks.settings(edition)
+        self.settings = checks.settings(edition, "now")
 
     def text(self, command, timeout=60):
         return next((answer for start, answer in self.said.items() if command.strip().startswith(start)), "")
@@ -253,21 +255,56 @@ class Inside:
         return True
 
 
+class Updating(unittest.TestCase):
+    def test_a_machine_gets_the_files_as_from_github_and_can_be_told_of_a_later_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "later").mkdir()
+            for name in ("khione-update.json", "later/khione-update.json", "test-lab.pub"):
+                Path(folder, name).write_text(name)
+            with mock.patch.object(updates, "packed", return_value=Path(folder)), updates.site(None) as site:
+                here = site.address.replace(updates.FROM_INSIDE, "127.0.0.1")
+                for path, said in (("latest/download/khione-update.json", "khione-update.json"),
+                                   ("now/99.0.0/khione-update.json", "khione-update.json"),
+                                   ("later/latest/khione-update.json", "later/khione-update.json")):
+                    with urllib.request.urlopen(f"{here}/{path}") as page:
+                        self.assertEqual(page.read().decode(), said, path)
+        self.assertEqual(site.key, "test-lab.pub")
+
+    def test_somebody_types_a_password_and_then_yes(self):
+        line = 'read -r one </dev/tty; read -r two </dev/tty; echo "it got $one and $two"; exit 3'
+        quick = update_checks.TERMINAL.replace("sleep 4", "sleep 0.5").replace("sleep 2", "sleep 0")
+        with tempfile.TemporaryDirectory() as folder:
+            done = subprocess.run(["bash", "-c", quick.format(line=machine.quoted(line))], capture_output=True, text=True,
+                                  env=os.environ | {"TMPDIR": folder})
+        self.assertEqual(done.returncode, 3)
+        self.assertIn(f"it got {PASSWORD} and y", done.stdout)
+
+    def test_it_needs_an_older_install(self):
+        with mock.patch.object(commands, "ready"), mock.patch.object(commands, "awake"), \
+                mock.patch.object(commands, "installed", lambda _: jobs.latest()), \
+                mock.patch.object(commands.jobs, "read", return_value={}) as read:
+            self.assertEqual(commands.main(["update", "node"], ""), "Didn't work: Node isn't installed yet")
+            read.return_value = {"commit": "one"}
+            with mock.patch.object(commands, "Machine"):
+                self.assertIn("build node <version>", commands.main(["update", "node"], ""))
+            self.assertIn("there's no version 1.2.3 here", commands.main(["build", "node", "1.2.3"], ""))
+
+
 class Checks(unittest.TestCase):
     def setUp(self):
         def now(_, path):
             return (REPO / path).read_text()
         for module in ("testlab.checks", "testlab.checks.features"):
-            patch = mock.patch(f"{module}.built_file", now)
+            patch = mock.patch(f"{module}.file_at", now)
             patch.start()
             self.addCleanup(patch.stop)
 
     def test_the_lists_come_from_the_edition(self):
-        found = checks.settings("server")
+        found = checks.settings("server", "now")
         self.assertIn("jellyfin-server", found["OFFICIAL_PACKAGES"])
         self.assertIn("22/tcp", found["FIREWALL_RULES"])
-        self.assertEqual(checks.settings("node")["FIREWALL_RULES"], [])
-        self.assertEqual(checks.settings("desktop")["FLATPAK_PACKAGES"], ["com.usebottles.bottles"])
+        self.assertEqual(checks.settings("node", "now")["FIREWALL_RULES"], [])
+        self.assertEqual(checks.settings("desktop", "now")["FLATPAK_PACKAGES"], ["com.usebottles.bottles"])
 
     def test_every_edition_has_checks_in_every_stage_and_no_two_say_the_same(self):
         for edition in EDITIONS:

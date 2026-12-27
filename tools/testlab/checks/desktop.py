@@ -77,7 +77,7 @@ def signs_in(m):
     return f"after {m.signed_in_after:.0f} seconds"
 
 
-@check("Khione Welcome opens by itself the first time", "desktop")
+@check("Khione Welcome opens by itself the first time", "desktop", new=True)
 def welcome(m):
     until = time.monotonic() + 40
     while not any("Welcome to Khione" in title for title in windows(m)):

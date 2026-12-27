@@ -7,7 +7,7 @@ import sys
 import time
 
 from . import DATA, EDITIONS, PASSWORD, REPO, USER, Failed, jobs, minutes
-from .installs import build, install, iso, missing
+from .installs import build, install, installed, iso, missing
 from .machine import INSTALL_MEMORY, Machine
 
 MENU = DATA.parents[1] / "applications/khione-test-lab.desktop"
@@ -26,11 +26,13 @@ def main(arguments, usage):
             return remove()
         if action == "all" and editions == rest:
             return everything(editions or list(EDITIONS))
-        if action == "test" and editions == rest[:1]:
-            return test(editions[0], " ".join(rest[1:]))
+        if action in ("test", "update") and editions == rest[:1]:
+            return globals()[action](editions[0], " ".join(rest[1:]))
+        if action == "build" and editions == rest[:1] and len(rest) <= 2:
+            return build_one(*rest)
         if action == "run" and editions == rest[:1] and rest[1:]:
             return run(editions[0], " ".join(rest[1:]))
-        if action in ("build", "open", "fresh", "installer") and len(rest) == 1 and editions:
+        if action in ("open", "fresh", "installer") and len(rest) == 1 and editions:
             return globals()[action + "_one"](editions[0])
     except Failed as problem:
         return f"Didn't work: {problem}"
@@ -55,11 +57,15 @@ def awake():
                      stderr=subprocess.DEVNULL, start_new_session=True)
 
 
-def build_one(edition):
+def build_one(edition, version=None):
     ready()
     awake()
+    try:
+        commit = version and jobs.git("rev-parse", "--verify", "--quiet", f"v{version}^{{commit}}")
+    except subprocess.CalledProcessError:
+        raise Failed(f"there's no version {version} here. If it's out: git fetch --tags") from None
     with jobs.Job(edition) as job:
-        took = install(edition, job, build(edition, job))
+        took = install(edition, job, build(edition, job, commit))
     print(f"{EDITIONS[edition]} is installed. It took {minutes(took)}.")
 
 
@@ -71,6 +77,21 @@ def test(edition, wanted=""):
         if not Machine(edition).base.exists() or not jobs.read(edition, "installed"):
             raise Failed(f"{EDITIONS[edition]} isn't installed yet")
         results = checks.run(edition, job, wanted=wanted)
+    return report(edition, results)
+
+
+def update(edition, wanted=""):
+    """Tests the last commit as an update to the install there is."""
+    from . import checks, updates
+    ready()
+    awake()
+    with jobs.Job(edition) as job:
+        if not Machine(edition).base.exists() or not jobs.read(edition, "installed"):
+            raise Failed(f"{EDITIONS[edition]} isn't installed yet")
+        if jobs.latest() == installed(edition):
+            raise Failed(f"this is the last commit already. For an older one: tools/test-lab.py build {edition} <version>")
+        with updates.site(job) as site:
+            results = checks.run(edition, job, wanted=wanted, site=site)
     return report(edition, results)
 
 

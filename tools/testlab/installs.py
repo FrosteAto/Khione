@@ -55,14 +55,15 @@ def iso(edition):
     return DATA / "iso" / f"Khione_{EDITIONS[edition]}.iso"
 
 
-def build(edition, job):
-    """Builds from the last commit, so files being edited meanwhile don't end up in an ISO."""
+def build(edition, job, commit=None):
+    """Builds from the last commit, so files being edited meanwhile don't end up in an ISO. Or from an
+    older one."""
+    commit = commit or latest()
     (DATA / "iso").mkdir(parents=True, exist_ok=True)
     note = DATA / "iso" / f"{edition}.commit"
     with open(DATA / "iso" / "lock", "w") as lock:
         job.stage_is("Waiting for another ISO")
         fcntl.flock(lock, fcntl.LOCK_EX)  # one at a time: each of them uses the whole processor
-        commit = latest()
         if iso(edition).exists() and note.exists() and note.read_text() == commit:
             return commit
         job.stage_is("Building the ISO", USUAL_BUILD)
@@ -172,6 +173,11 @@ def watch(machine, job):
         raise Failed(f"the install {why}. See {machine.folder}/install.log")
 
 
-def built_file(edition, path):
-    """A file from the repo as it was when this edition was installed."""
-    return git("show", f"{read(edition, 'installed').get('commit') or latest()}:{path}")
+def installed(edition):
+    """The commit it was installed from."""
+    return read(edition, "installed").get("commit") or latest()
+
+
+def file_at(commit, path):
+    """A file from the repo as it was then."""
+    return git("show", f"{commit}:{path}")

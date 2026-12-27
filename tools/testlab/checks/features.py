@@ -3,7 +3,7 @@ import json
 import time
 
 from .. import PASSWORD, USER
-from ..installs import built_file
+from ..installs import file_at
 from . import Wrong, check, wrong_if
 from .desktop import PLASMA, close, in_desktop, opens, start, windows
 
@@ -52,7 +52,7 @@ def lock(m):
 
 @check("Every theme can be put on, and the edition's own put back", "features", only=PLASMA)
 def themes(m):
-    profiles = json.loads(built_file(m.edition, "payload/common/theme-switcher/theme-profiles.json"))["profiles"]
+    profiles = json.loads(file_at(m.commit, "payload/common/theme-switcher/theme-profiles.json"))["profiles"]
     for theme in sorted(profiles, key=lambda theme: theme["id"] == m.edition):
         code, said = in_desktop(m, f"khione-theme-switcher --apply-id {theme['id']}", 180)
         if code:
