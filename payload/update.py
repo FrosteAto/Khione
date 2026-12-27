@@ -162,6 +162,10 @@ class Files:
     def remove(self, path):
         self._do(path, _remove)
 
+    def tidy(self, path):
+        """What was going to be put there when it stopped."""
+        self._do(path, _tidy)
+
 
 def _read(real):
     try:
@@ -178,10 +182,15 @@ def _read(real):
             "owner": [about.st_uid, about.st_gid], "time": about.st_mtime_ns}
 
 
+def _new(real):
+    """What a file is called until it's all there. install_whole in common.sh does the same."""
+    return real.with_name(f".{real.name}.khione-new")
+
+
 def _write(real, found):
     """In one go, so there's never half a file."""
     real.parent.mkdir(parents=True, exist_ok=True)
-    new = real.with_name(f".{real.name}.khione-new")
+    new = _new(real)
     new.unlink(missing_ok=True)
     if found["link"]:
         new.symlink_to(found["content"].decode())
@@ -205,6 +214,10 @@ def _remove(real):
         real.unlink()
     except (FileNotFoundError, NotADirectoryError):
         pass
+
+
+def _tidy(real):
+    _remove(_new(real))
 
 
 def discard(folder):
@@ -384,6 +397,7 @@ class Update:
             self.log(f"Carrying on with the update to {plan['to']} that stopped.")
             folder = BEFORE
             for path, state in plan["states"].items():
+                self.files.tidy(path)
                 here = self.files.read(path)
                 if self.lost(here, self.copied(path)):
                     self.go_back(path, self.copied(path))
@@ -645,6 +659,7 @@ class Update:
         for path, state in plan["states"].items():
             here, before = self.files.read(path), self.copied(path)
             if after is None:
+                self.files.tidy(path)
                 if before is None and state != "missing" or same(here, before):
                     continue
             elif path not in after:

@@ -337,8 +337,9 @@ class CutOff(unittest.TestCase):
         last = len(calls)
         if EVERY_STEP:
             return range(first, last + 1)
-        # Spread out, and the last few: that's where it's written down that all of it is done.
-        return [*(first + (last - first) * part // 7 for part in range(1, 7)), last - 3, last - 2, last - 1, last]
+        # Spread out, one with a program half in place, and the last few: that's where it's written down that it's done.
+        halfway = next(number for number, what in enumerate(calls, 1) if what.startswith("sudo sync"))
+        return [*(first + (last - first) * part // 7 for part in range(1, 7)), halfway, halfway + 1, last - 3, last - 2, last - 1, last]
 
     def stopped_everywhere(self, edition, how):
         before, usual = self.lived_in(edition)
@@ -367,7 +368,8 @@ class CutOff(unittest.TestCase):
                     done = machine.run([*UPDATE, "undo"], check=False)
                     if "no update to undo" not in done.stderr:
                         self.assertEqual(done.returncode, 0, f"{what}\n{done.stdout[-3000:]}{done.stderr[-3000:]}")
-                        self.assertEqual(differences(was, steady(machine.files()), old), {}, f"undone after: {what}")
+                        have = steady(machine.files())
+                        self.assertEqual(differences(was, have, old | {path for path in have if path.endswith(".khione-new")}), {}, f"undone after: {what}")
                     return "undone"
                 if halfway:
                     done, status = update(machine, check=False)
@@ -375,6 +377,7 @@ class CutOff(unittest.TestCase):
                     self.assertEqual([each["path"] for each in status["replaced"]], ["/usr/local/bin/khione-welcome"], what)
                 have = steady(machine.files())
                 self.assertEqual(differences(want, have, paths | {*have} - {*want}), {}, what)
+                self.assertEqual([path for path in have if path.endswith(".khione-new")], [], what)
                 return "finished" if halfway else "went on"
             finally:
                 machine.remove()
