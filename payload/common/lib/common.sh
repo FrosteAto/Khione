@@ -816,18 +816,17 @@ EOF
 }
 
 # ---------------------------------------------------------------------
-# Docker publishes container ports through its own iptables chains, so
-# ufw's LAN-only rules never see that traffic. Confirmed live with Immich:
-# Docker's DOCKER chain ACCEPTs forwarded traffic from 0.0.0.0/0, and
-# DOCKER-USER -- the chain Docker leaves for user rules, checked before
-# its own -- ships empty, so a published port is reachable from the
-# internet whatever ufw says. This sends every Docker-published web port
-# (ports_array) through one chain that lets in the LAN, WireGuard devices
-# and containers talking to each other (they arrive on Docker's bridges:
-# Sonarr reaches qBittorrent on 8090 that way), and drops the rest.
-# Docker recreates DOCKER-USER on every boot, so a oneshot service
-# re-applies it. Replaces khione-immich-docker-user-lockdown, which
-# covered Immich's 2283 only.
+# Docker opens the ports it publishes in iptables chains of its own, past
+# ufw, so by itself every one of them is open to whoever can reach the
+# server. DOCKER-USER is the chain it leaves for rules like these, checked
+# before its own. They let in the LAN, the VPN's devices, and containers
+# talking to each other (over Docker's bridges: Sonarr reaches qBittorrent
+# on 8090 that way), and drop the rest.
+#
+# They go in before Docker starts, so there's no moment without them:
+# Docker makes the chain only if it isn't there, and leaves what's in it.
+# With no network to look at, which is how a start after a power cut can
+# go, they let in every private address, but never the internet.
 # ---------------------------------------------------------------------
 configure_docker_port_lockdown() {
   local -n lockdown_ports="$1"
@@ -843,28 +842,35 @@ configure_docker_port_lockdown() {
 # Usage: khione-docker-user-lockdown PORT[,PORT...]  (up to 15 ports)
 set -euo pipefail
 ports="$1"
-iface="$(ip -4 route show default 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="dev") print $(i+1)}' | head -1)"
-subnet="$(ip -4 route list scope link dev "$iface" 2>/dev/null | awk '{print $1; exit}')"
-if [[ -z "$subnet" ]]; then
-  echo "khione-docker-user-lockdown: couldn't detect a LAN subnet, not touching DOCKER-USER." >&2
-  exit 1
+iface="$(ip -4 route show default | awk '{for (i=1;i<=NF;i++) if ($i=="dev") print $(i+1)}' | head -1)" || true
+subnet=""
+if [[ -n "$iface" ]]; then
+  subnet="$(ip -4 route list scope link dev "$iface" | awk '{print $1; exit}')" || true
+fi
+if [[ -n "$subnet" ]]; then
+  lan=("$subnet")
+else
+  echo "Couldn't tell which network is the LAN, so every private address is let in until this runs again." >&2
+  lan=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16)
 fi
 iptables -N KHIONE-DOCKER-LAN 2>/dev/null || iptables -F KHIONE-DOCKER-LAN
 iptables -A KHIONE-DOCKER-LAN -i wg0 -j RETURN       # VPN devices: only known keys get in
 iptables -A KHIONE-DOCKER-LAN -i docker0 -j RETURN   # containers talking to each other
-iptables -A KHIONE-DOCKER-LAN -i br-+ -j RETURN  # (Docker names its networks br-<id>)
-iptables -A KHIONE-DOCKER-LAN -s "$subnet" -j RETURN # the LAN
+iptables -A KHIONE-DOCKER-LAN -i br-+ -j RETURN      # (Docker names its networks br-<id>)
+for source in "${lan[@]}"; do
+  iptables -A KHIONE-DOCKER-LAN -s "$source" -j RETURN
+done
 iptables -A KHIONE-DOCKER-LAN -j DROP
-iptables -C DOCKER-USER -p tcp -m multiport --dports "$ports" -j KHIONE-DOCKER-LAN 2>/dev/null || \
+iptables -N DOCKER-USER 2>/dev/null || true
+iptables -C DOCKER-USER -p tcp -m multiport --dports "$ports" -j KHIONE-DOCKER-LAN 2>/dev/null ||
   iptables -I DOCKER-USER -p tcp -m multiport --dports "$ports" -j KHIONE-DOCKER-LAN
-# The Immich-only rule this replaced, if it's still loaded from before.
-iptables -D DOCKER-USER ! -i wg0 -p tcp --dport 2283 ! -s "$subnet" -j DROP 2>/dev/null || true
 EOF
   sudo tee /etc/systemd/system/khione-docker-user-lockdown.service >/dev/null <<EOF
 [Unit]
 Description=Keep Docker-published web ports to the LAN and VPN (DOCKER-USER, not ufw)
-After=docker.service
-Requires=docker.service
+Wants=network-online.target
+After=network-online.target ufw.service
+Before=docker.service
 
 [Service]
 Type=oneshot

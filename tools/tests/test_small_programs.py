@@ -62,7 +62,7 @@ class VpnName(Case):
 # Enough of iptables to hold rules and say what happens to a visitor.
 IPTABLES = """
 path = os.environ["HOME"] + "/rules.json"
-chains = json.load(open(path)) if os.path.exists(path) else {"DOCKER-USER": []}
+chains = json.load(open(path)) if os.path.exists(path) else {}
 action, chain, rule = args[0], args[1], args[2:]
 if action == "-N":
     if chain in chains: sys.exit(1)
@@ -138,10 +138,19 @@ class ContainerPorts(Case):
             before = rules
         self.assertEqual(len(rules["DOCKER-USER"]), 1)
 
-    def test_with_no_network_it_says_so(self):
+    def test_with_no_network_the_internet_stays_out(self):
         self.at("")
-        out = subprocess.run(["bash", self.program, "2283"], capture_output=True, text=True, env=self.env)
-        self.assertEqual((out.returncode, "couldn't detect" in out.stderr, (self.folder / "rules.json").exists()), (1, True, False))
+        out = subprocess.run(["bash", self.program, "2283,8686"], capture_output=True, text=True, env=self.env)
+        self.assertEqual((out.returncode, "Couldn't tell" in out.stderr), (0, True), out.stderr)
+        for port in (2283, 8686):
+            self.assertFalse(self.lets_in("9.9.9.9", port))
+            for house in ("192.168.1.77", "10.0.0.5", "172.20.0.9"):
+                self.assertTrue(self.lets_in(house, port))
+            self.assertTrue(self.lets_in("10.73.0.2", port, "wg0"))
+        # Then the network turns up, and it runs again.
+        self.at("192.168.1.0/24")
+        self.run_it("bash", self.program, "2283,8686")
+        self.check()
 
 
 class HomeAssistantSettings(Case):

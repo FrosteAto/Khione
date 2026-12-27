@@ -251,10 +251,13 @@ class Lockdown(unittest.TestCase):
         ])
         self.assertIn("-I DOCKER-USER -p tcp -m multiport --dports 2283,8090,9696 -j KHIONE-DOCKER-LAN", log)
 
-    def test_no_lan_subnet_changes_nothing(self):
-        result, log = self.run_script("")
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(log, [])
+    def test_goes_in_before_docker_starts(self):
+        body = function_body("configure_docker_port_lockdown")
+        self.assertIn("\nBefore=docker.service\n", body)
+        self.assertNotIn("Requires=docker.service", body)
+        result, log = self.run_script("192.168.1.0/24")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(log.index("-N DOCKER-USER"), len(log) - 1)
 
 
 if __name__ == "__main__":
