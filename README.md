@@ -52,7 +52,7 @@ Role       Gaming + dev + creative
 DE         KDE Plasma
 Terminal   kitty
 Est. Size  ~25 GB
-Packages   91 (pacman)
+Packages   92 (pacman)
 ```
 
 Where it all began. After one too many rounds of distro-hopping and reinstalling everything from scratch, I scripted my way to a distro with EVERYTHING I need pre-installed - not a 'bloat is the enemy' minimal setup, though it's still light and efficient.
@@ -83,7 +83,7 @@ Role       Self-hosted services
 DE         KDE Plasma
 Terminal   kitty
 Est. Size  ~18.5 GB
-Packages   57 (pacman)
+Packages   58 (pacman)
 ```
 
 Using Arch Linux as a server is somewhat unconventional, but if you know what you're doing, it works just fine.
@@ -282,7 +282,7 @@ Role       Always-on kiosk
 DE         KDE Plasma
 Terminal   kitty
 Est. Size  ~7.5 GB
-Packages   38 (pacman)
+Packages   39 (pacman)
 ```
 
 Node is... minimal. Its entire job is to show the Server's dashboard on a dedicated screen. Its theme is pretty cute though.
@@ -310,7 +310,7 @@ Role       Ultra-Lightweight, build-it-yourself
 DE         Xfce
 Terminal   kitty
 Est. Size  ~5 GB
-Packages   52 (pacman)
+Packages   53 (pacman)
 ```
 
 Xfce instead of KDE Plasma, a file manager, a browser, and otherwise pretty much a blank slate.
@@ -421,9 +421,17 @@ Press Alt + Space and type a program's name.
 
 All in **Khione Hub**. Press Alt + Space, type Khione and open it.
 
-## How do I update my programs?
+## How do I update?
 
-Arch's own packages update by themselves every day. For everything else, press **Update Everything Now** in Khione Hub, or just type yay into the terminal. Very handy.
+- **Khione:** you get a notification when there's a new version. Press **Update Now** in Khione Updates. Your own settings stay, and you can undo it.
+- **Arch's packages** update by themselves every day.
+- **Everything else:** press **Update Everything Now** in Khione Hub, or just type yay into the terminal. Very handy.
+
+Still on 3.4.0 or 3.4.1? Paste this into a terminal, once:
+
+```
+sudo bash -c "$(curl -fsSL https://github.com/FrosteAto/Khione/releases/latest/download/get-khione-updates.sh)"
+```
 
 ## How do I get new programs?
 

@@ -34,6 +34,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # Updates are tried from every version that can have one.
+      - name: Get the earlier versions
+        run: |
+          for version in $(python3 -c 'import json; print(*json.load(open("payload/versions/node.json"))["versions"])'); do
+            git -c safe.directory='*' fetch --no-tags --depth 1 origin "refs/tags/v$version:refs/tags/v$version"
+          done
+
       # The tests run as an ordinary user, like the ones who install Khione.
       # Ubuntu doesn't let those have a namespace of their own; Arch does. In Arch's
       # image, newuidmap has lost its permission to help, and a fresh copy has it.
