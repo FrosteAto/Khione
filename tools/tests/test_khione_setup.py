@@ -222,6 +222,32 @@ class InTheWindow(unittest.TestCase):
         self.assertEqual(json.loads(self.talk(option="--about").stdout)["title"], "Test")
 
 
+class WaitingForJellyfin(unittest.TestCase):
+    """While it starts, a small server of its own answers for it, goes away again, and then the real one comes."""
+
+    def wait(self, *answers):
+        jf = mock.Mock(base="http://127.0.0.1:8096")
+        jf.call.side_effect = answers
+        with mock.patch.object(ks.time, "sleep"):
+            return ks.wait_until_up(jf, 60), jf.call.call_count
+
+    def test_the_stand_in_isnt_jellyfin(self):
+        stand_in = {"ServerName": "server", "Version": "12.4.0"}
+        real = stand_in | {"StartupWizardCompleted": True}
+        self.assertEqual(self.wait(stand_in, ConnectionRefusedError(), real), (real, 3))
+
+    def test_a_new_jellyfin_is_up_too(self):
+        new = {"StartupWizardCompleted": False}
+        self.assertEqual(self.wait(new), (new, 1))
+
+    def test_it_gives_up(self):
+        jf = mock.Mock(base="http://127.0.0.1:8096")
+        jf.call.return_value = {"ServerName": "server"}
+        with mock.patch.object(ks.time, "sleep"), mock.patch.object(ks.time, "monotonic", side_effect=[0, 30, 61]), \
+                self.assertRaisesRegex(ks.Stop, "isn't answering"):
+            ks.wait_until_up(jf, 60)
+
+
 class GuessAddress(unittest.TestCase):
     def guess(self, ip_script):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))

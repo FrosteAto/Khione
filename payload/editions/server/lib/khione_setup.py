@@ -346,13 +346,17 @@ def wait_until_up(jf, seconds):
     deadline = time.monotonic() + seconds
     while True:
         try:
-            return jf.call("GET", "/System/Info/Public", timeout=10)
+            info = jf.call("GET", "/System/Info/Public", timeout=10)
+            # While Jellyfin starts, a stand-in answers this, and is gone again for a few seconds before
+            # the real one comes. The stand-in doesn't know whether the setup wizard was finished.
+            if info and info.get("StartupWizardCompleted") is not None:
+                return info
         except (urllib.error.URLError, OSError, ValueError) as e:
             if isinstance(e, urllib.error.HTTPError):
                 e.close()
-            if time.monotonic() > deadline:
-                raise Stop(f"Jellyfin isn't answering at {jf.base}. Check: systemctl status jellyfin") from None
-            time.sleep(2)
+        if time.monotonic() > deadline:
+            raise Stop(f"Jellyfin isn't answering at {jf.base}. Check: systemctl status jellyfin")
+        time.sleep(2)
 
 
 def sign_in(jf):
