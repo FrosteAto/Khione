@@ -7,6 +7,7 @@ OFFICIAL_PACKAGES=(
   linux-lts linux-lts-headers linux-firmware
   xorg plasma plasma-workspace greetd greetd-tuigreet kwallet kwallet-pam libsecret
   ufw nano btop flatpak kitty dolphin ark fastfetch firefox sof-firmware git partitionmanager 7zip wget unzip
+  ffmpeg              # with 7zip: khione-failed-imports opens music downloads Lidarr can't
   python python-pip python-pipx
   openssh
   avahi nss-mdns
@@ -60,6 +61,7 @@ SERVICES_ENABLE=(
   khione-lidarr-search.service   # Lidarr's searches go through it
   khione-qbittorrent-tidy.timer   # unfinished downloads on the system drive: room, names, moving on
   khione-youtube-import.timer   # albums YouTube had only part of, if you switched it on
+  khione-failed-imports.timer   # music Lidarr downloaded but turned away
   khione-stalled-downloads.timer   # downloads that have stopped getting anywhere
   khione-home.service   # the start page, on port 80
   khione-home-status.timer khione-home-status.service

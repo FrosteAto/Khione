@@ -1,0 +1,29 @@
+[Unit]
+Description=Import the music Lidarr downloaded but turned away
+After=docker.service arr.service
+ConditionPathExists=/etc/arr/docker-compose.yml
+
+[Service]
+Type=oneshot
+# Nothing to do until Set Up Downloads has switched the download apps on.
+ExecCondition=/usr/bin/systemctl is-active --quiet arr.service
+ExecStart=/usr/local/bin/khione-failed-imports
+# Unpacking, cutting and copying hundreds of albums after a long time off takes hours.
+TimeoutStartSec=12h
+StateDirectory=khione-failed-imports
+Nice=10
+IOSchedulingPriority=7
+
+NoNewPrivileges=yes
+# No stricter, because the media folder can be anywhere. It gives up root before it touches a download.
+ProtectSystem=full
+PrivateTmp=yes
+PrivateDevices=yes
+# Lidarr on this machine, and systemd for the condition above.
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes

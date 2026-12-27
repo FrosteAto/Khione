@@ -88,6 +88,17 @@
         "skipped": "The download apps aren't running. Open Set Up Downloads first."
       },
       {
+        "label": "Fix Failed Imports",
+        "text": "Adds music that Lidarr downloaded but wouldn't import. It checks every half hour.",
+        "icon": "document-import",
+        "job": [
+          "systemctl",
+          "start",
+          "khione-failed-imports.service"
+        ],
+        "skipped": "The download apps aren't running. Open Set Up Downloads first."
+      },
+      {
         "label": "Add Music from YouTube",
         "text": "Adds what YouTube had of albums Lidarr couldn't finish. It checks every 10 minutes.",
         "icon": "download",

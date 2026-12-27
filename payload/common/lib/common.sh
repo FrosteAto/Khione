@@ -985,6 +985,9 @@ EOF
   # Imports what YouTube had from albums it didn't have in full. Run the same way, in its container.
   sudo install -Dm644 "$assets_dir/khione-youtube-import" /usr/local/lib/khione/khione-youtube-import
   sudo install -m644 "$assets_dir"/{khione-youtube-import.service,khione-youtube-import.timer} /etc/systemd/system/
+  # Imports the rest of what Lidarr turns away: packed, one file per disc, or another edition.
+  sudo install -Dm755 "$assets_dir/khione-failed-imports" /usr/local/bin/khione-failed-imports
+  sudo install -m644 "$assets_dir"/{khione-failed-imports.service,khione-failed-imports.timer} /etc/systemd/system/
   # Has Sonarr, Radarr and Lidarr replace torrents nobody has the rest of any more.
   sudo install -Dm755 "$assets_dir/khione-stalled-downloads" /usr/local/bin/khione-stalled-downloads
   sudo install -m644 "$assets_dir"/{khione-stalled-downloads.service,khione-stalled-downloads.timer} /etc/systemd/system/

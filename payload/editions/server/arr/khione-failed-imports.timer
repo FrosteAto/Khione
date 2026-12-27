@@ -1,0 +1,9 @@
+[Unit]
+Description=Look every 30 minutes for music that Lidarr downloaded but turned away
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=30min
+
+[Install]
+WantedBy=timers.target

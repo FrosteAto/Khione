@@ -26,7 +26,7 @@ jobs:
       - name: Install what the tests use
         run: >-
           pacman -Syu --noconfirm --needed
-          7zip desktop-file-utils docker docker-compose git gtk4 libadwaita nodejs openssh
+          7zip desktop-file-utils docker docker-compose ffmpeg git gtk4 libadwaita nodejs openssh
           pyside6 python-gobject python-jinja python-pyflakes python-yaml
           qt6-webengine shellcheck ttf-dejavu wireguard-tools
 

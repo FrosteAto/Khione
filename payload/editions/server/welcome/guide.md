@@ -91,6 +91,16 @@ Some torrents stop for good, because nobody has the rest of the files any more. 
 - **To see what it replaced:** `journalctl -u khione-stalled-downloads`. Blocked uploads are in the app under Activity → Blocklist, and you can remove one there to allow it again.
 - **To switch it off:** `sudo systemctl disable --now khione-stalled-downloads.timer`
 
+### Music that Lidarr won't import
+
+Lidarr turns down a whole album when it isn't laid out the way it expects, and leaves it under Activity → Queue. Every half hour, Khione compares those with every edition of the album by title, length and track number, and has Lidarr import what fits.
+
+- **What it can sort out:** another edition than expected, extra words in the titles, zip, rar and 7z files, one long file per disc with a cue sheet, and albums with a few songs missing.
+- **If it isn't the album after all:** it blocks that upload, and Lidarr searches for another.
+- **What it leaves alone:** songs you already have, unless yours are lossy and the new ones aren't. The downloads themselves stay as they are, and are deleted afterwards only if Lidarr is set to do that (Settings → Download Clients).
+- **To see what it did:** `journalctl -u khione-failed-imports`. What it couldn't sort out stays in Lidarr's queue for you to import by hand.
+- **To switch it off:** `sudo systemctl disable --now khione-failed-imports.timer`
+
 ### Music from YouTube
 
 Off unless you say yes in Set Up Downloads, and only for "any quality" music, since YouTube has nothing lossless. Lidarr then has one more place to look, called **YouTube (last resort)**. It isn't in Prowlarr, because it only knows the albums Lidarr is missing.

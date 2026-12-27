@@ -1,0 +1,642 @@
+#!/usr/bin/python3 -I
+"""Get music that Lidarr downloaded but wouldn't import into the library.
+
+Run every 30 minutes by khione-failed-imports.timer. Lidarr turns a whole download away when it isn't
+laid out like the edition it expects: still packed, one long file per disc, other words in the titles,
+a song too many or too few. This compares each of those with every edition of the album that Lidarr
+knows, by title, length and place on the disc, and has Lidarr import what fits.
+
+- Packed downloads are unpacked, and long files are cut into songs by their cue sheet, in WORK.
+- Songs already in the library stay, unless they're lossy and the new ones aren't.
+- When a download turns out not to be the album, Lidarr never picks it again and looks for another.
+
+The downloads themselves aren't changed. They're deleted afterwards only if Lidarr is set to remove
+completed ones (Settings, Download Clients). STATE_DIRECTORY/downloads.json remembers what it had to
+leave in the queue, to try that again only after a week.
+"""
+import difflib
+import functools
+import http.client
+import json
+import os
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, replace
+
+ENV_FILE = "/etc/arr/.env"
+LIDARR = "http://127.0.0.1:8686/api/v1"
+WORK = "downloads/music/.khione-import"  # in the media folder, where Lidarr finds it under the same path
+YOUTUBE = "YouTube (last resort)"  # as khione-arr-setup names it
+SETTLE = 3600  # before stepping in where Lidarr or khione-youtube-import may still be busy
+AGAIN = 7 * 86400
+AT_ONCE = 10  # searches for another copy in one run
+SPARE = 20 * 10**9  # bytes to leave free on the media drive
+IMPORT_TIMEOUT = 45 * 60  # Lidarr runs its commands in turn, so a busy one can take a while
+POLL_SECONDS = 2
+GRABBED = 1  # Lidarr's number for "picked and sent to a download client" in its history
+
+SONGS = (".flac", ".mp3", ".m4a", ".ape", ".wv", ".wav", ".aif", ".aiff", ".ogg", ".opus", ".aac", ".wma", ".dsf", ".tta")
+PACKED = (".rar", ".zip", ".7z")
+LOSSLESS = {"flac", "alac", "ape", "wavpack", "tta"}  # and everything that starts with pcm or dsd
+# Words after a title that don't make it another song: "Song (2011 Remaster)", "Song - Mono Version".
+ASIDE = re.compile(r"\s*[(\[（【〔<～~][^)\]）】〕>～~]*[)\]）】〕>～~]"
+                   r"|\s+[-–/]\s+[^-–]*\b(?:remaster(?:ed)?|version|mix|mono|stereo|live|edit|demo|bonus)\b.*$"
+                   r"|\s+(?:feat|ft)\.?\s.*$", re.I)
+VOICELESS = re.compile(r"instrumental|karaoke|off[ -]?vocal|カラオケ|オフボーカル|\binst\b", re.I)
+NOT_THE_ALBUM = re.compile(r"instrumental|karaoke|tribute|a ?cappella|8[- ]bit|nightcore", re.I)
+
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+class Failed(Exception):
+    """Nothing more can be done in this run."""
+
+
+class Unusable(Exception):
+    """This download can't be the album, whatever Lidarr thought."""
+
+
+class Left(Exception):
+    """This download stays in Lidarr's queue."""
+
+
+@dataclass(frozen=True)
+class Song:
+    path: str
+    length: float
+    title: str  # from its tags; "" if they have none
+    name: str  # from its file name
+    disc: int
+    number: int
+    artist: str = ""
+    codec: str = ""
+    bits: int = 16
+    rate: int = 44100
+    bitrate: int = 0
+    start: int | None = None  # where a song begins and ends in a longer file, in the 75ths of a second CDs count in
+    end: int | None = None
+
+    @property
+    def lossless(self):
+        return self.codec in LOSSLESS or self.codec.startswith(("pcm", "dsd"))
+
+
+@dataclass(frozen=True)
+class Match:
+    album: dict
+    edition: dict
+    tracks: list
+    pairs: dict  # {track's place in the list: song}
+    used: float  # how much of the folders it takes songs from belongs to the edition
+    off: float | None  # how many seconds the lengths usually differ; None if Lidarr has no lengths
+    artist: bool  # whether the songs name the album's artist
+
+    @property
+    def share(self):
+        return len(self.pairs) / len(self.tracks)
+
+
+def lidarr(key, method, path, body=None, **query):
+    url = LIDARR + path + ("?" + urllib.parse.urlencode(query) if query else "")
+    data = None if body is None else json.dumps(body).encode()
+    headers = {"X-Api-Key": key, "Content-Type": "application/json"}
+    try:
+        with opener.open(urllib.request.Request(url, data, headers, method=method), timeout=300) as response:
+            raw = response.read()
+        return json.loads(raw) if raw.strip() else None
+    except urllib.error.HTTPError as e:
+        e.close()
+        if e.code == 404:
+            return None
+        raise Failed(f"Lidarr answered {e.code} to {method} {path}") from None
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        raise Failed(f"Lidarr gave no usable answer ({getattr(e, 'reason', e)})") from None
+
+
+# ---- Titles ----------------------------------------------------------------------------------
+
+def plain(text):
+    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text or "").casefold())
+
+
+@functools.lru_cache(maxsize=None)
+def like(a, b):
+    """How alike two titles are, from 0 to 1, with and without what follows them in brackets."""
+    ways = [[w for w in {plain(t), plain(ASIDE.sub("", t))} if w] for t in (a, b)]
+    if not all(ways):
+        return 0.0
+    if set(ways[0]) & set(ways[1]):
+        return 1.0
+    return max(difflib.SequenceMatcher(None, x, y, autojunk=False).ratio() for x in ways[0] for y in ways[1])
+
+
+def number(text):
+    found = re.match(r"\s*(\d+)", str(text or ""))
+    return int(found[1]) if found else 0
+
+
+# ---- What's in a download --------------------------------------------------------------------
+
+def run(*args):
+    done = subprocess.run(args, capture_output=True, text=True, errors="replace", check=False, stdin=subprocess.DEVNULL)
+    if done.returncode != 0:
+        raise Unusable(f"{args[0]}: {((done.stderr or done.stdout).strip().splitlines() or ['no reason given'])[-1][:200]}")
+    return done.stdout
+
+
+def files_in(top):
+    if os.path.isfile(top):
+        return [top]
+    found = (os.path.join(folder, name) for folder, _, names in os.walk(top) for name in names)
+    return sorted(f for f in found if os.path.isfile(f) and not os.path.islink(f))
+
+
+def ending(path):
+    return os.path.splitext(path)[1].lower()
+
+
+def probe(path):
+    """A song's length, tags and sound, as ffprobe gives them."""
+    try:
+        out = json.loads(run("ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+                             "format=duration,bit_rate:format_tags:stream=codec_name,sample_rate,bits_per_raw_sample:stream_tags",
+                             "-of", "json", path))
+    except (Unusable, ValueError):
+        return None
+    stream, whole = (out.get("streams") or [{}])[0], out.get("format", {})
+    if not stream.get("codec_name"):
+        return None
+    tags = {k.lower(): v for k, v in [*stream.get("tags", {}).items(), *whole.get("tags", {}).items()]}
+    return {"length": float(whole.get("duration") or 0), "codec": stream["codec_name"], "tags": tags,
+            "rate": int(stream.get("sample_rate") or 0), "bits": int(stream.get("bits_per_raw_sample") or 16),
+            "bitrate": int(whole.get("bit_rate") or 0)}
+
+
+def read_text(path):
+    with open(path, "rb") as f:
+        raw = f.read(300_000)
+    for encoding in ("utf-8-sig", "cp1252", "utf-16"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            pass
+    return raw.decode("latin-1")
+
+
+def read_cue(text):
+    """{file: [(number, title, start)]} for each file a cue sheet says holds several songs, in its order."""
+    files, songs = {}, []
+    for line in text.splitlines():
+        line = line.strip()
+        if found := re.match(r'FILE\s+"?(.*?)"?\s+\w+$', line, re.I):
+            songs = files.setdefault(found[1], [])
+        elif found := re.match(r"TRACK (\d+) AUDIO", line, re.I):
+            songs.append([int(found[1]), "", None])
+        elif songs and (found := re.match(r'TITLE "?(.*?)"?$', line, re.I)):
+            songs[-1][1] = found[1]
+        elif songs and (found := re.match(r"INDEX 01 (\d+):(\d+):(\d+)", line, re.I)):
+            songs[-1][2] = (int(found[1]) * 60 + int(found[2])) * 75 + int(found[3])
+    starts = {name: [start for *_, start in inside] for name, inside in files.items()}
+    return {name: inside for name, inside in files.items()
+            if len(inside) > 1 and None not in starts[name] and starts[name] == sorted(set(starts[name]))}
+
+
+def stem(path):
+    return os.path.splitext(os.path.basename(path))[0]
+
+
+def songs_in(files):
+    """Every song in a download, also the ones inside a file that holds a whole disc."""
+    known = {f: facts for f in files if ending(f) in SONGS and (facts := probe(f))}
+    sheets = [(f, read_cue(read_text(f))) for f in files if ending(f) == ".cue"]
+    sheets += [(f, read_cue(facts["tags"]["cuesheet"])) for f, facts in known.items() if facts["tags"].get("cuesheet")]
+    whole = {}
+    for sheet, holds in sheets:
+        for file, inside in holds.items():
+            long = [f for f in known if os.path.dirname(f) == os.path.dirname(sheet) and known[f]["length"] > inside[-1][2] / 75]
+            # The sheet often still names the .wav it was made from, or what the file was called before.
+            named = [f for f in long if stem(f) == stem(file)]
+            if not named and len(holds) == 1:
+                named = [f for f in long if stem(f) == stem(sheet)] or (long if len(long) == 1 else [])
+            if named:
+                whole.setdefault(named[0], inside)
+    folders = sorted({os.path.dirname(f) for f in known})
+    songs = []
+    for f, facts in known.items():
+        tags, folder = facts["tags"], os.path.dirname(f)
+        disc = re.search(r"\b(?:cd|dis[ck])[ _.-]*(\d{1,2})\b", os.path.basename(folder), re.I)
+        disc = int(disc[1]) if disc else folders.index(folder) + 1
+        sound = {"path": f, "artist": tags.get("album_artist") or tags.get("artist") or "",
+                 **{k: facts[k] for k in ("codec", "bits", "rate", "bitrate")}}
+        if f in whole:
+            beside = sorted(w for w in whole if os.path.dirname(w) == folder)
+            ends = [start for *_, start in whole[f][1:]] + [None]
+            for (place, title, start), end in zip(whole[f], ends):
+                if place == whole[f][0][0] and start <= 150:
+                    start = 0  # up to 2 seconds of lead-in stay with the first song
+                songs.append(Song(length=(end / 75 if end else facts["length"]) - start / 75, title=title, name="",
+                                  disc=disc + beside.index(f), number=place, start=start, end=end, **sound))
+            continue
+        base = stem(f)
+        place = re.match(r"(?:(\d)[-.])?(\d{1,3})(?!\d)", base) or re.search(r"(?:track|[ _-])()(\d{1,3})(?=[ _.-]|$)", base, re.I)
+        songs.append(Song(length=facts["length"], title=(tags.get("title") or "").strip(),
+                          name=re.sub(r"^[\W_]*(?:\d+[\W_]+)+", "", base),
+                          disc=number(tags.get("disc")) or (int(place[1]) if place and place[1] else disc),
+                          number=number(tags.get("track")) or (int(place[2]) if place else 0), **sound))
+    better = [s for s in songs if s.lossless]
+    # The same album as FLAC and as MP3 side by side: only the FLAC.
+    return better + [s for s in songs if not s.lossless and not any(
+        abs(s.length - b.length) <= 3 and like(s.title or s.name, b.title or b.name) == 1 for b in better)]
+
+
+def need_room(folder, size):
+    if shutil.disk_usage(folder).free - size < SPARE:
+        raise Failed("Not enough room on the media drive to unpack and cut downloads.")
+
+
+def unpack(files, folder):
+    """Unpack the songs and cue sheets of a packed download."""
+    packed = [f for f in files if ending(f) in PACKED and not re.search(r"\.part(?!0*1\.)\d+\.rar$", f, re.I)]
+    for i, f in enumerate(packed):
+        sizes = [int(n) for n in re.findall(r"(?m)^Size = (\d+)$", run("7z", "l", "-ba", "-slt", "-pnone", "--", f))]
+        need_room(folder, sum(sizes))
+        run("7z", "x", "-y", "-bd", "-pnone", "-ssc-", f"-o{os.path.join(folder, str(i))}",
+            *(f"-ir!*{kind}" for kind in (*SONGS, ".cue")), "--", f)
+    return files_in(folder)
+
+
+# ---- Which edition it is ---------------------------------------------------------------------
+
+def pair(song, track):
+    """How sure it is that a song is this track of an edition; 0 if it isn't."""
+    length = track["duration"] / 1000
+    off = abs(song.length - length) if length and song.length else None
+    if off is not None and off > max(15, .08 * length):
+        return 0
+    alike = max(like(song.title, track["title"]), like(song.name, track["title"]))
+    here = song.number and song.number in (number(track["trackNumber"]), track["absoluteTrackNumber"])
+    placed = here and off is not None and off <= 3  # enough by itself: titles can be in another alphabet
+    if bool(VOICELESS.search(song.title or song.name)) != bool(VOICELESS.search(track["title"])) and not placed:
+        return 0
+    if not (placed or alike >= .85 or (alike >= .5 and off is not None and off <= 6)):
+        return 0
+    return (alike + (0 if off is None else max(0, 1 - off / 15)) + .3 * bool(here) + .2 * (song.disc == track["mediumNumber"])
+            + .3 * (plain(song.title or song.name) == plain(track["title"])) + .5 * bool(track.get("trackFileId")))
+
+
+def match(songs, album, edition, tracks):
+    sure = sorted(((p, -t, -s) for s, song in enumerate(songs) for t, track in enumerate(tracks) if (p := pair(song, track))), reverse=True)
+    pairs, taken = {}, set()
+    for _, t, s in sure:
+        if -t not in pairs and -s not in taken:
+            pairs[-t] = songs[-s]
+            taken.add(-s)
+    folders = {os.path.dirname(s.path) for s in pairs.values()}
+    offs = [abs(s.length - tracks[t]["duration"] / 1000) for t, s in pairs.items() if tracks[t]["duration"]]
+    by = [like(s.artist, album["artist"]["artistName"]) >= .8 for s in pairs.values()]
+    return Match(album, edition, tracks, pairs, off=statistics.median(offs) if offs else None,
+                 used=len(pairs) / max(1, sum(os.path.dirname(s.path) in folders for s in songs)), artist=sum(by) * 2 > len(by))
+
+
+def fits(m, trusted):
+    """Whether these really are the edition's songs, and enough of them."""
+    if not m.pairs:
+        return False
+    full = m.share == 1
+    if m.off is None:
+        return full and m.used >= .8 and m.artist
+    if m.used < .5:  # a small part of something bigger, like a tribute with every song on it
+        return full and m.off <= 3 and m.artist
+    if full or trusted:
+        return m.off <= 5
+    if any(t.get("trackFileId") for t in m.tracks):
+        return m.off <= 3
+    return m.off <= 3 and (m.share >= 2 / 3 or (m.share >= .5 and m.used >= .9))
+
+
+def worth(m, songs, queued):
+    return (len(m.pairs) - .5 * (len(m.tracks) - len(m.pairs)) - .01 * abs(len(songs) - len(m.tracks)) - .02 * (m.off or 5)
+            + .1 * bool(m.edition["monitored"]) + .2 * (m.album["id"] in queued))
+
+
+# ---- Handing it to Lidarr --------------------------------------------------------------------
+
+def quality(song):
+    """What Lidarr calls this kind of sound."""
+    rate = song.bitrate / 1000
+    if song.codec in ("flac", "alac"):
+        return song.codec.upper() + (" 24bit" if song.bits > 16 else "")
+    if song.codec == "mp3":
+        steady = [n for n in (320, 256, 224, 192, 160, 128, 112, 96, 80, 64) if abs(rate - n) <= n * .01]
+        return f"MP3-{steady[0]}" if steady else "MP3-VBR-V0" if rate >= 215 else "MP3-VBR-V2" if rate >= 165 else "MP3-128"
+    if song.codec == "aac":
+        steady = [n for n in (320, 256, 192) if abs(rate - n) <= n * .02]
+        return f"AAC-{steady[0]}" if steady else "AAC-VBR"
+    if song.codec in ("vorbis", "opus"):
+        return "OGG Vorbis Q" + str(next((q for q, n in ((10, 400), (9, 300), (8, 250), (7, 220), (6, 180)) if rate >= n), 5))
+    if song.codec.startswith("wma"):
+        return "WMA"
+    return {"ape": "APE", "wavpack": "WavPack"}.get(song.codec, "WAV" if song.codec.startswith("pcm") else "Unknown")
+
+
+def tags_for(m, track):
+    disc = [t for t in m.tracks if t["mediumNumber"] == track["mediumNumber"]]
+    tags = {"title": track["title"], "artist": m.album["artist"]["artistName"], "album_artist": m.album["artist"]["artistName"],
+            "album": m.album["title"], "track": f"{disc.index(track) + 1}/{len(disc)}",
+            "disc": f"{track['mediumNumber']}/{max(t['mediumNumber'] for t in m.tracks)}",
+            "date": (m.album.get("releaseDate") or "")[:4]}
+    return [arg for k, v in tags.items() if v for arg in ("-metadata", f"{k}={v}")]
+
+
+def make(m, folder):
+    """Give songs a file with tags of their own if they're inside a longer file, or have no title."""
+    jobs, made = {}, dict(m.pairs)
+    for t, song in m.pairs.items():
+        if song.start is not None or not song.title:
+            jobs.setdefault(song.path, []).append((t, song))
+    for path, songs in jobs.items():
+        need_room(folder, sum(int(s.length * s.rate * 2 * s.bits / 8) if s.lossless else os.path.getsize(path) for _, s in songs))
+        cut, outputs = songs[0][1].start is not None, {}
+        command = ["ffmpeg", "-v", "error", "-nostdin", "-i", path]
+        for t, song in songs:
+            encode = cut and song.lossless
+            out = outputs[t] = os.path.join(folder, f"{t + 1:03d}{'.flac' if encode else ending(path)}")
+            if encode:  # to the exact sample
+                window = f"start_sample={song.start * song.rate // 75}" + (f":end_sample={song.end * song.rate // 75}" if song.end else "")
+                command += ["-map", "0:a:0", "-af", f"atrim={window},asetpts=N/SR/TB", "-c:a", "flac"]
+            else:
+                command += ["-map", "0:a:0", "-c", "copy"]
+                if cut:
+                    command += ["-ss", f"{song.start / 75:.3f}", *(["-to", f"{song.end / 75:.3f}"] if song.end else [])]
+            command += ["-map_metadata", "-1", *tags_for(m, m.tracks[t]), out]
+        try:
+            run(*command)
+        except Unusable:
+            if cut:
+                raise
+            continue  # a kind ffmpeg reads but can't write: it goes in as it is
+        for t, song in songs:
+            done = probe(outputs[t])
+            if not done or abs(done["length"] - song.length) > 1:
+                raise Unusable(f"{os.path.basename(path)} is damaged")
+            made[t] = replace(song, path=outputs[t], codec="flac" if cut and song.lossless else song.codec)
+    return replace(m, pairs=made)
+
+
+def importing(api):
+    """Whether Lidarr still has an import to get to: asking again would only queue the same songs twice."""
+    return any(c["name"] == "ManualImport" and c["status"] in ("queued", "started") for c in api("GET", "/command"))
+
+
+def bring_in(m, download, qualities, api):
+    """Import a match's songs. Returns how many went in."""
+    files = api("GET", "/trackfile", albumId=m.album["id"])
+    lossy = {f["id"] for f in files if not f["quality"]["quality"]["name"].startswith(("FLAC", "ALAC", "APE", "WavPack", "WAV"))}
+    before = {t["id"]: t.get("trackFileId") for t in m.tracks}
+    there = [t for t in m.tracks if t.get("trackFileId")]
+    new = {}
+    for i, song in m.pairs.items():
+        track = m.tracks[i]
+        if track.get("trackFileId"):
+            if not (song.lossless and track["trackFileId"] in lossy):
+                continue
+        elif any(like(track["title"], t["title"]) == 1 and abs(track["duration"] - t["duration"]) <= 3000 for t in there):
+            continue  # on another disc of the edition, like the mono and the stereo one
+        new[i] = song
+    if not new:
+        return 0
+    m = make(replace(m, pairs=new), download.folder)
+    batches = {"auto": [], "move": []}  # Lidarr's own choice copies from a torrent; what's in WORK can move
+    for i, song in m.pairs.items():
+        kind = quality(song)
+        batches["move" if song.path.startswith(download.folder + os.sep) else "auto"].append({
+            "path": song.path, "artistId": m.album["artistId"], "albumId": m.album["id"], "albumReleaseId": m.edition["id"],
+            "trackIds": [m.tracks[i]["id"]], "quality": {"quality": qualities.get(kind) or qualities["Unknown"],
+                                                         "revision": {"version": 1, "real": 0, "isRepack": False}},
+            "indexerFlags": 0, "downloadId": download.id, "disableReleaseSwitching": not m.album.get("anyReleaseOk", True)})
+    for mode, batch in batches.items():
+        if batch:
+            wait_for(api("POST", "/command", {"name": "ManualImport", "files": batch, "importMode": mode,
+                                              "replaceExistingFiles": False}), api)
+    after = {t["id"]: t.get("trackFileId") for t in api("GET", "/track", albumReleaseId=m.edition["id"])}
+    missing = [m.tracks[i]["title"] for i in m.pairs
+               if not after.get(m.tracks[i]["id"]) or after[m.tracks[i]["id"]] == before[m.tracks[i]["id"]]]
+    if missing:
+        raise Left(f"Lidarr didn't import {', '.join(missing[:5])}{' and more' if len(missing) > 5 else ''}")
+    return len(new)
+
+
+def wait_for(command, api):
+    deadline = time.monotonic() + IMPORT_TIMEOUT
+    while command["status"] not in ("completed", "failed", "aborted", "cancelled", "orphaned"):
+        if time.monotonic() > deadline:
+            raise Failed("Lidarr is busy, and will import the songs when it gets to them.")
+        time.sleep(POLL_SECONDS)
+        command = api("GET", f"/command/{command['id']}")
+
+
+# ---- One download ----------------------------------------------------------------------------
+
+def editions_of(album, api):
+    """[(edition, its tracks)] a download of this album may be. Once it has songs, only the edition they're in."""
+    monitored = [e for e in album["releases"] if e["monitored"]]
+    tracks = {e["id"]: api("GET", "/track", albumReleaseId=e["id"]) for e in monitored}
+    if not album.get("anyReleaseOk", True) or any(t.get("trackFileId") for ts in tracks.values() for t in ts):
+        return [(e, tracks[e["id"]]) for e in monitored if tracks[e["id"]]]
+    everyone = [(e, tracks.get(e["id"]) or api("GET", "/track", albumReleaseId=e["id"])) for e in album["releases"]]
+    return [(e, ts) for e, ts in everyone if ts]
+
+
+def complete(album, api):
+    tracks = [t for e in album["releases"] if e["monitored"] for t in api("GET", "/track", albumReleaseId=e["id"])]
+    return bool(tracks) and all(t.get("trackFileId") for t in tracks)
+
+
+@dataclass
+class Download:
+    entries: list  # in Lidarr's queue, one for each album it takes it for
+    folder: str  # to work in
+    albums: list = ()
+    picked: list = ()  # the albums Lidarr was after, if it chose this download itself
+
+    @property
+    def id(self):
+        return self.entries[0]["downloadId"]
+
+    @property
+    def title(self):
+        return self.entries[0]["title"]
+
+    @property
+    def client(self):
+        return self.entries[0].get("downloadClient")
+
+    def look_up(self, api):
+        history = api("GET", "/history", downloadId=self.id, eventType=GRABBED, page=1, pageSize=500)["records"]
+        self.picked = [r["albumId"] for r in history
+                       if r.get("downloadId") == self.id and r.get("eventType") == "grabbed" and r.get("albumId")]
+        ids = dict.fromkeys([e["albumId"] for e in self.entries if e.get("albumId")] + self.picked)
+        self.albums = [a for a in (api("GET", f"/album/{i}") for i in ids) if a]
+        if not self.albums:
+            raise Left("Lidarr doesn't know which album it is")
+
+    def clear(self, api, remove, another=False):
+        """Take it off Lidarr's queue, and have Lidarr look for another or not."""
+        # Once every song is in, Lidarr has done so itself.
+        still = [e for e in api("GET", "/queue", page=1, pageSize=10000)["records"] if e.get("downloadId") == self.id]
+        if still:
+            api("DELETE", f"/queue/{still[0]['id']}", removeFromClient=str(remove).lower(),
+                blocklist=str(another).lower(), skipRedownload=str(not another).lower())
+
+
+def work_out(download, api):
+    """The matches in a download, best first."""
+    top = download.entries[0].get("outputPath") or ""
+    if not os.path.exists(top):
+        raise Unusable("its files are gone")
+    files = files_in(top)
+    songs = songs_in(files) or songs_in(unpack(files, download.folder))
+    if not songs:
+        raise Unusable("there's no music in it")
+    known = " ".join(text or "" for a in download.albums for text in
+                     (a["title"], *(e["title"] for e in a["releases"]), *(e.get("disambiguation") for e in a["releases"])))
+    odd = NOT_THE_ALBUM.search(download.title)
+    if odd and odd[0].lower() not in known.lower():
+        raise Unusable(f"it's another recording ({odd[0].lower()})")
+    queued = {e.get("albumId") for e in download.entries}
+    choices = [(album, edition, tracks) for album in download.albums for edition, tracks in editions_of(album, api)]
+    found = []
+    while songs and choices:
+        good = [m for choice in choices if fits(m := match(songs, *choice), download.client == YOUTUBE)]
+        if not good:
+            break
+        found.append(max(good, key=lambda m: worth(m, songs, queued)))
+        songs = [s for s in songs if s not in found[-1].pairs.values()]
+        choices = [c for c in choices if c[0]["id"] != found[-1].album["id"]]
+    if not found:
+        raise Unusable("its songs don't fit any edition of the album")
+    return found
+
+
+def handle(download, qualities, api):
+    """Import what's in a download. Returns what went in."""
+    download.look_up(api)
+    done = []
+    for m in work_out(download, api):
+        count = bring_in(m, download, qualities, api)
+        there = sum(bool(t.get("trackFileId")) for t in api("GET", "/track", albumReleaseId=m.edition["id"]))
+        done.append(f"{m.album['artist']['artistName']} - {m.album['title']}: {count} songs imported; "
+                    f"{there} of {len(m.tracks)} are in the library.")
+    return " ".join(done)
+
+
+# ---- The whole run ---------------------------------------------------------------------------
+
+def load(path):
+    try:
+        with open(path) as f:
+            state = json.load(f)
+        return {name: {k: float(v) for k, v in state[name].items()} for name in ("seen", "left")}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {"seen": {}, "left": {}}
+
+
+def save(path, state):
+    with open(path + ".tmp", "w") as f:
+        json.dump(state, f)
+    os.replace(path + ".tmp", path)
+
+
+def turned_away(queue):
+    """{download: its entries} for what Lidarr has finished downloading and won't import."""
+    found = {}
+    for e in queue:
+        state = e.get("trackedDownloadState")
+        if e.get("downloadId") and (state in ("importFailed", "importBlocked")
+                                    or state == "importPending" and e.get("trackedDownloadStatus") == "warning"):
+            found.setdefault(e["downloadId"], []).append(e)
+    return found
+
+
+def check(state_file, media, api):
+    """Returns whether all went well."""
+    downloads = turned_away(api("GET", "/queue", page=1, pageSize=10000)["records"])
+    now, state = time.time(), load(state_file)
+    state = {"seen": {d: state["seen"].get(d, now) for d in downloads},
+             "left": {d: t for d, t in state["left"].items() if d in downloads}}
+    save(state_file, state)
+    due = [d for d, entries in downloads.items() if now - state["left"].get(d, 0) >= AGAIN and (
+        now - state["seen"][d] >= SETTLE
+        or entries[0].get("downloadClient") != YOUTUBE and entries[0]["trackedDownloadState"] != "importPending")]
+    if not due or importing(api):
+        return True
+    if not os.path.isdir(os.path.join(media, "downloads")):
+        raise Failed("The media drive isn't there.")
+    remove = {c["name"]: c.get("removeCompletedDownloads", False) for c in api("GET", "/downloadclient")}
+    qualities = {q["quality"]["name"]: q["quality"] for q in api("GET", "/qualitydefinition")}
+    settings = api("GET", "/config/downloadclient")
+    may_search = settings.get("autoRedownloadFailed", True) and settings.get("autoRedownloadFailedFromInteractiveSearch", True)
+    work, wrong, well = os.path.join(media, WORK), [], True
+    shutil.rmtree(work, ignore_errors=True)
+
+    def leave(download, why):
+        print(f"{download.title}: left in Lidarr's queue, because {why}.", flush=True)
+        state["left"][download.id] = now
+        save(state_file, state)
+
+    for i, d in enumerate(due):
+        download = Download(downloads[d], os.path.join(work, str(i)))
+        os.makedirs(download.folder)
+        try:
+            result = handle(download, qualities, api)
+            download.clear(api, remove.get(download.client, False))
+            print(f"{download.title}: {result}", flush=True)
+        except Unusable as e:
+            wrong.append((download, e))
+        except (Left, OSError) as e:
+            leave(download, e)
+            well = well and isinstance(e, Left)
+        shutil.rmtree(download.folder, ignore_errors=True)
+    shutil.rmtree(work, ignore_errors=True)
+    searches = 0
+    for download, why in wrong:  # last, because another download may have brought the album in
+        if all(complete(a, api) for a in download.albums if not download.picked or a["id"] in download.picked):
+            download.clear(api, remove.get(download.client, False))
+            print(f"{download.title}: nothing to import, because {why}. The album is in the library already.", flush=True)
+        elif not download.picked or not may_search:
+            leave(download, why)
+        elif searches < AT_ONCE:
+            searches += 1
+            download.clear(api, remove.get(download.client, False), another=True)
+            print(f"{download.title}: {why}, so Lidarr is looking for another.", flush=True)
+    return well
+
+
+def main():
+    try:
+        with open(ENV_FILE) as f:
+            env = dict(line.rstrip("\n").split("=", 1) for line in f if "=" in line and not line.startswith("#"))
+        state = os.environ["STATE_DIRECTORY"]
+        if os.geteuid() == 0:
+            # As the user the download apps run as from here on: what's in a download can be anyone's.
+            user, group = int(env.get("PUID", 1000)), int(env.get("PGID", 1000))
+            os.chown(state, user, group)
+            os.setgroups([])
+            os.setgid(group)
+            os.setuid(user)
+        return 0 if check(os.path.join(state, "downloads.json"), env["MEDIA_DIR"], functools.partial(lidarr, env["LIDARR_API_KEY"])) else 1
+    except Failed as e:
+        print(e, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
