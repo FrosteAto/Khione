@@ -27,8 +27,8 @@ def lock(m):
         return "true" in m.as_user("busctl --user call org.freedesktop.ScreenSaver /ScreenSaver "
                                    "org.freedesktop.ScreenSaver GetActive")[1]
 
-    def wait(state):
-        until = time.monotonic() + 20
+    def wait(state, seconds=20):
+        until = time.monotonic() + seconds
         while locked() != state and time.monotonic() < until:
             time.sleep(1)
         return locked() == state
@@ -39,9 +39,14 @@ def lock(m):
     m.control(("send-key", {"keys": [{"type": "qcode", "data": "shift"}]}))  # brings up the password box
     time.sleep(1)
     m.type(PASSWORD)
-    if not wait(False):
-        m.run("loginctl unlock-sessions")
-        raise Wrong("The password didn't unlock it")
+    if wait(False, 10):
+        return ""
+    # Plasma ignores Enter until the password box has faded in all the way. A person would press it again.
+    m.control(("send-key", {"keys": [{"type": "qcode", "data": "ret"}]}))
+    if wait(False):
+        return "at the second Enter"
+    m.run("loginctl unlock-sessions")
+    raise Wrong("The password didn't unlock it")
 
 
 @check("Every theme can be put on, and the edition's own put back", "features", only=PLASMA)
@@ -101,11 +106,14 @@ def every_app(m):
         done""")
     entries = [entry for entry in entries if entry not in NEEDS_MORE]
     m.run("pacman -Sy --noconfirm vulkan-swrast", 300)  # instead of the graphics card some apps insist on
+    # After starting an app, gtk-launch calls it over D-Bus, and that can start File Roller a second time, as
+    # a service without a window. Xfce's own launcher doesn't.
+    start = "exo-open /usr/share/applications/{}.desktop" if m.edition == "ulw" else "gtk-launch {}"
     problems, slow = [], []
     for entry in entries:
         for tries in (1, 2):
             try:
-                opens(m, f"gtk-launch {entry}", 60)
+                opens(m, start.format(entry), 60)
                 break
             except Wrong as found:
                 (slow if tries == 1 else problems).append(f"{entry}: {found}" if tries == 2 else entry)
