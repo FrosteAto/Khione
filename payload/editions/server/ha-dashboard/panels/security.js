@@ -11,7 +11,7 @@ import { SHARED_TOKENS_CSS, ensureGoogleFontsLoaded, initTheme, toggleTheme, ens
 const PAGE_CSS = `
 :host{
   display:block;
-  --khione-deep:#5f8a3f;
+  --khione-deep:var(--green-ink);
   --shadow-c:112,77,44;
   --ink-rgb:40,54,24;
   --font-display:"Helvetica Neue", Helvetica, Arial, sans-serif;
@@ -22,9 +22,9 @@ const PAGE_CSS = `
   font-size: 15px;
   line-height: 1.55;
 }
-:host([data-theme="dark"]){ --khione-deep:#a3cf7d; --shadow-c:0,0,0; --ink-rgb:206,226,180; }
+:host([data-theme="dark"]){ --khione-deep:var(--green-ink); --shadow-c:0,0,0; --ink-rgb:206,226,180; }
 @media (prefers-color-scheme: dark){
-  :host(:not([data-theme="light"])){ --khione-deep:#a3cf7d; --shadow-c:0,0,0; --ink-rgb:206,226,180; }
+  :host(:not([data-theme="light"])){ --khione-deep:var(--green-ink); --shadow-c:0,0,0; --ink-rgb:206,226,180; }
 }
 
 *{ box-sizing:border-box; }
@@ -33,7 +33,7 @@ p{ margin:0; }
 .icon{ width:1.2em; height:1.2em; stroke:currentColor; fill:none; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; flex-shrink:0; }
 .tabular{ font-variant-numeric: tabular-nums; }
 
-.wrap{ position:relative; padding: max(18px, env(safe-area-inset-top,0px)) max(18px, env(safe-area-inset-right,0px)) 2rem max(18px, env(safe-area-inset-left,0px)); max-width: 1400px; margin: 0 auto; }
+.wrap{ position:relative; padding: calc(max(18px, env(safe-area-inset-top,0px)) + var(--menu-room)) max(18px, env(safe-area-inset-right,0px)) 2rem max(18px, env(safe-area-inset-left,0px)); max-width: 1400px; margin: 0 auto; }
 
 .page-head{ display:flex; align-items:center; justify-content:space-between; gap:1rem; margin-bottom:1.2rem; }
 .theme-toggle{
@@ -47,7 +47,7 @@ p{ margin:0; }
 
 /* Critical banner -- hidden by default, shown + animated only when
    computeCritical() below says something needs attention. */
-.critical-banner{ display:none; align-items:center; gap:.8rem; background: var(--accent); color:#fff; border-radius:16px; padding:1rem 1.3rem; margin-bottom:1.2rem; font-weight:700; animation: badgePulse 2.4s ease-in-out infinite; }
+.critical-banner{ display:none; align-items:center; gap:.8rem; background: var(--accent); color:var(--on-accent); border-radius:16px; padding:1rem 1.3rem; margin-bottom:1.2rem; font-weight:700; animation: badgePulse 2.4s ease-in-out infinite; }
 .critical-banner.show{ display:flex; }
 @media (prefers-reduced-motion: reduce){ .critical-banner{ animation:none; } }
 @keyframes badgePulse{ 0%,100%{ box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); } 50%{ box-shadow: 0 0 0 8px transparent; } }
@@ -76,7 +76,7 @@ p{ margin:0; }
 .detail-empty{ color:var(--muted); font-size:.82rem; }
 
 .chip{ font-size:.68rem; font-weight:800; padding:.25rem .65rem; border-radius:999px; background: color-mix(in srgb, var(--khione-green) 20%, var(--card-bg)); color: var(--khione-deep); white-space:nowrap; }
-.chip.warn{ background: var(--accent); color:#fff; }
+.chip.warn{ background: var(--accent); color:var(--on-accent); }
 
 .has-tip{ cursor:help; border-bottom:1px dotted currentColor; }
 
@@ -87,8 +87,8 @@ p{ margin:0; }
   background: color-mix(in srgb, var(--khione-green) 24%, var(--card-bg)); color: var(--khione-deep);
 }
 .action-btn:hover{ background: color-mix(in srgb, var(--khione-green) 38%, var(--card-bg)); }
-.action-btn.danger{ background: var(--accent); color:#fff; }
-.action-btn.active{ background: var(--khione-deep); color:#fff; }
+.action-btn.danger{ background: var(--accent); color:var(--on-accent); }
+.action-btn.active{ background: var(--khione-deep); color:var(--on-accent); }
 .action-btn.active:hover{ background: var(--khione-deep); }
 .action-btn:disabled{ opacity:.6; cursor:default; }
 .action-status{ font-size:.78rem; color:var(--muted); margin-top:.5rem; min-height: 1.2em; }
@@ -197,6 +197,11 @@ function escapeHtml(s) {
 // Same RFC1918 check as khione-netnoise's own is_private() -- kept in
 // sync with that definition rather than inferring "local" from the
 // guess text, since the guess is free-form and not meant to be parsed.
+// News links come from other people's feeds: only ever link to web pages.
+function webLink(url) {
+  return /^https?:\/\//i.test(url || "") ? url : "";
+}
+
 function isPrivateIp(ip) {
   // shortcut: matches the fe80:: prefix only, not the full fe80::/10 link-local
   // range (fec0::-febf:: are deprecated/unused in practice) -- widen if a real
@@ -404,7 +409,7 @@ class KhioneSecurityPanel extends HTMLElement {
     root.getElementById("dot-aide").className = "status-dot" + (aideStatus === "changes_detected" ? " off" : "");
     const aideSummaryEl = root.getElementById("aide-summary");
     aideSummaryEl.textContent =
-      aideStatus === "clean" ? "Clean, last checked " + (fmtAgo(toEpoch(secAttrs.aide_last_run)) || "—")
+      aideStatus === "clean" ? "Clean, last checked " + (fmtAgo(secAttrs.aide_last_run) || "—")
       : aideStatus === "changes_detected" ? "Changes detected"
       : aideStatus === "not_yet_run" ? "Not yet run"
       : "Unknown";
@@ -454,8 +459,9 @@ class KhioneSecurityPanel extends HTMLElement {
     const newsUnreadItems = Array.isArray(patAttrs.news_unread_items) ? patAttrs.news_unread_items : [];
     newsUnreadItems.forEach((item) => {
       const titleHtml = escapeHtml(item.title || "Untitled");
-      const linkHtml = item.link
-        ? '<a href="' + escapeHtml(item.link) + '" target="_blank" rel="noopener">' + titleHtml + "</a>"
+      const link = webLink(item.link);
+      const linkHtml = link
+        ? '<a href="' + escapeHtml(link) + '" target="_blank" rel="noopener">' + titleHtml + "</a>"
         : titleHtml;
       updateRows.push('<div class="detail-row"><span>' + linkHtml + '</span><span class="chip warn">unread Arch News</span></div>');
     });
@@ -500,17 +506,6 @@ class KhioneSecurityPanel extends HTMLElement {
           .join("")
       : '<p class="detail-empty">No recent activity.</p>';
   }
-}
-
-function toEpoch(value) {
-  // aide_last_run arrives as systemd's own timestamp text
-  // ("Tue 2026-11-17 00:38:34 GMT"), not epoch seconds like the other
-  // *_run fields -- confirmed against khione-security's own source,
-  // which deliberately leaves this one field as text (see its header
-  // comment) while converting every other timestamp to epoch seconds.
-  if (!value) return null;
-  const t = Date.parse(value);
-  return isNaN(t) ? null : Math.floor(t / 1000);
 }
 
 customElements.define("khione-security-panel", KhioneSecurityPanel);

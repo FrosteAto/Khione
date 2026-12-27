@@ -18,9 +18,11 @@ started="$(date +%s)"
 # Checked separately below instead of chained with `&&`, which would
 # skip the mv on precisely the run where it needs to happen (confirmed
 # live: that's the bug that ate a manual attempt at this same sequence).
+rm -f /var/lib/aide/aide.db.new.gz
 aide --update
 aide_update_rc=$?
-mv -f /var/lib/aide/aide.db.new.gz /var/lib/aide/aide.db.gz
+accepted=false
+[[ -f /var/lib/aide/aide.db.new.gz ]] && mv -f /var/lib/aide/aide.db.new.gz /var/lib/aide/aide.db.gz && accepted=true
 
 # Re-run the systemd-tracked check against the new baseline so the
 # dashboard (which reads aidecheck.service's own last ExecMainStatus,
@@ -30,7 +32,10 @@ systemctl start --wait aidecheck.service
 recheck_rc="$(systemctl show aidecheck.service -p ExecMainStatus --value 2>/dev/null || echo 1)"
 finished="$(date +%s)"
 
-if [[ "$recheck_rc" == "0" ]]; then
+if [[ "$accepted" == false ]]; then
+  success=false
+  output="AIDE couldn't make a new baseline (exit $aide_update_rc), so nothing was accepted. See: journalctl -u khione-action-aide-accept"
+elif [[ "$recheck_rc" == "0" ]]; then
   success=true
   output="Baseline accepted (update exit $aide_update_rc, as expected). Recheck is clean."
 else

@@ -275,7 +275,7 @@ template:
         icon: >-
           {% set cond = states('weather.home') %}
           {% set temp = state_attr('weather.home', 'temperature') | float(10) %}
-          {% if cond in ['rainy', 'pouring', 'snowy', 'snowy-rainy'] %}
+          {% if cond in ['rainy', 'pouring', 'lightning-rainy', 'hail', 'snowy', 'snowy-rainy'] %}
             mdi:umbrella
           {% elif temp < 5 %}
             mdi:coat-rack
@@ -288,7 +288,7 @@ template:
           {% set cond = states('weather.home') %}
           {% set temp = state_attr('weather.home', 'temperature') | float(10) %}
           {% set wind = state_attr('weather.home', 'wind_speed') | float(0) %}
-          {% if cond in ['rainy', 'pouring'] %}
+          {% if cond in ['rainy', 'pouring', 'lightning-rainy', 'hail'] %}
             Coat + umbrella — rain expected
           {% elif cond in ['snowy', 'snowy-rainy'] %}
             Coat, scarf, boots — snow expected

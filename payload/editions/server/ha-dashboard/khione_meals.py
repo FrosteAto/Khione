@@ -690,9 +690,9 @@ def khione_meals_save_recipe(id=None, name=None, meal_type=None, kcal_min=None,
         protein_max = int(float(protein_max))
         batch = int(float(batch))
         fresh = bool(fresh)
-        # cap length for sanity/storage, same limit the old input_text helpers had.
-        ingredients = (ingredients or "").strip()[:255]
-        instructions = (instructions or "").strip()[:255]
+        # cap length for sanity/storage: the longest recipe Khione comes with is 351.
+        ingredients = (ingredients or "").strip()[:2000]
+        instructions = (instructions or "").strip()[:2000]
         if not (name and meal_type in MEAL_TYPES
                 and 0 <= kcal_min <= kcal_max <= 3000
                 and 0 <= protein_min <= protein_max <= 300

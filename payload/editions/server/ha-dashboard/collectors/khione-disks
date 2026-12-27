@@ -13,6 +13,8 @@ OUT = "/var/lib/hass/snapshots/disks.json"
 # array's mountpoint resolves to several disks at once, so this avoids
 # running smartctl on the same disk twice in one pass.
 _smart_cache = {}
+# ATA and NVMe disks, then SCSI ones. Many USB cases and all virtual disks give neither.
+_VERDICT = re.compile(r"^SMART (?:overall-health self-assessment test result|Health Status): *(.*?) *$", re.M)
 
 
 def smart_health(disk):
@@ -22,7 +24,8 @@ def smart_health(disk):
                 ["smartctl", "-H", "/dev/" + disk],
                 capture_output=True, text=True, timeout=5,
             )
-            _smart_cache[disk] = "PASSED" in r.stdout or "OK" in r.stdout
+            verdict = _VERDICT.search(r.stdout)
+            _smart_cache[disk] = verdict and verdict[1] in ("PASSED", "OK")
         except Exception:
             _smart_cache[disk] = None
     return _smart_cache[disk]

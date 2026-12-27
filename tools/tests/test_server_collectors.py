@@ -1,0 +1,427 @@
+"""Tests for what feeds the Server's dashboard: the programs in
+payload/editions/server/ha-dashboard/collectors, the update check and update button
+payload/common/lib/security.sh writes, and configuration-snippet.yaml, which reads it all.
+
+    python3 -I tools/tests/test_server_collectors.py -v
+
+They run as they are, on a machine whose fail2ban, AIDE and so on say what
+pretend_server.py has them say.
+"""
+import functools
+import http.server
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pretend_server import (BUSY, COLLECTORS, LATELY, QUIET, REPO, SOON, Server, ban, blocked, entity, jail, sensors,  # noqa: E402
+                            settings, systemd_time)
+
+SECURITY = REPO / "payload/common/lib/security.sh"
+sys.dont_write_bytecode = True
+
+
+@functools.cache
+def written_by_the_installer(call):
+    """What a function in security.sh installs: {name: text}."""
+    out = subprocess.run(["bash", "-euo", "pipefail", "-c", f'''
+        put() {{ printf '%s\\0' "$(basename "$1")"; cat; printf '\\0'; }}
+        sudo() {{ case "$1" in install) put "${{@: -1}}" ;; tee) put "$2" >&3 ;; esac; }}
+        yay() {{ :; }}; systemctl_live() {{ :; }}
+        source "$1"
+        exec 3>&1
+        {call} 3>&1 | cat''', "bash", str(SECURITY)], capture_output=True, text=True, check=True).stdout
+    parts = out.split("\0")
+    return {name.splitlines()[-1]: text for name, text in zip(parts[::2], parts[1::2]) if name.strip()}
+
+
+class Case(unittest.TestCase):
+    def server(self, says, **more):
+        server = Server({**says, **more})
+        self.addCleanup(server.__exit__)
+        return server
+
+
+class Collectors(Case):
+    def data(self, name, says, **more):
+        server = self.server(says, **more)
+        server.run(f"khione-{name}")
+        return server.snapshot(name)
+
+    def test_updates_and_known_holes(self):
+        data = self.data("system", BUSY)
+        self.assertEqual((data["updates"], data["security_updates"]), (3, 2))
+        self.assertEqual(data["security_detail"][0],
+                         {"package": "openssl, lib32-openssl", "severity": "High", "type": "multiple issues", "cve": "CVE-2026-1111"})
+        self.assertEqual((data["security_detail"][1]["package"], data["security_detail"][1]["cve"]), ("vim", None))
+        self.assertEqual(data["kernel"], os.uname().release)
+        self.assertGreaterEqual(data["swap_total_gb"], data["swap_used_gb"])
+        self.assertRegex(data["uptime"], r"^\d+d \d+h \d+m$")
+
+    def test_no_updates(self):
+        data = self.data("system", QUIET)
+        self.assertEqual((data["updates"], data["security_updates"], data["security_detail"]), (0, 0, []))
+
+    def test_arch_audit_with_no_connection(self):
+        data = self.data("system", {**QUIET, "arch-audit --upgradable --json": ["", 1]})
+        self.assertEqual(data["security_updates"], 0)
+
+    def test_disks(self):
+        rows = self.data("disks", BUSY)["disks"]
+        self.assertEqual([Path(row["path"]).name for row in rows], ["one", "the second"])  # each disk once, no made-up ones
+        self.assertEqual(rows[0]["smart"], {"healthy": True, "disk_count": 1, "healthy_count": 1})
+        for row in rows:
+            self.assertTrue(0 <= row["percent"] <= 100 and 0 < row["used_gb"] <= row["total_gb"], row)
+
+    def test_a_failing_disk_in_an_array(self):
+        rows = self.data("disks", {
+            **BUSY, "findmnt -no SOURCE *": "/dev/md0\n",
+            "lsblk -P -o NAME,TYPE -s /dev/md0": 'NAME="md0" TYPE="raid1"\nNAME="sda" TYPE="disk"\nNAME="sdb" TYPE="disk"\n',
+            "smartctl -H /dev/sda": ["SMART overall-health self-assessment test result: FAILED!\nDrive failure expected\n", 8]})["disks"]
+        self.assertEqual(rows[0]["smart"], {"healthy": False, "disk_count": 2, "healthy_count": 1})
+
+    def test_disks_that_dont_say(self):
+        """USB cases and virtual disks: not being able to ask isn't bad news."""
+        for row in self.data("disks", QUIET)["disks"]:
+            self.assertIsNone(row["smart"])
+        said = "SMART Health Status: OK\n"
+        self.assertTrue(self.data("disks", {**QUIET, "smartctl -H /dev/sdb": said})["disks"][0]["smart"]["healthy"])
+
+    def test_temperatures(self):
+        self.assertEqual(self.data("temps", BUSY)["temps"], [
+            {"name": "CPU", "c": 86, "hot": True}, {"name": "NVME", "c": 41, "hot": False}, {"name": "DISKS", "c": 38, "hot": False}])
+
+    def test_security_when_a_lot_is_happening(self):
+        server = self.server(BUSY)
+        server.bans(("cockpit", "1.1.1.1", LATELY - 99), ("sshd", "203.0.113.7", LATELY))
+        server.run("khione-security")
+        data = server.snapshot("security")
+        self.assertEqual(data["ban_list"], [{"jail": "sshd", "ip": "203.0.113.7"}, {"jail": "sshd", "ip": "2001:db8::7"}])
+        self.assertEqual((data["banned_ips"], data["last_ban_jail"], data["last_ban_time"]), (2, "sshd", LATELY))
+        self.assertEqual((data["crowdsec_decisions"], data["crowdsec_decision_log"][0]),
+                         (2, {"ip": "198.51.100.4", "scenario": "crowdsecurity/ssh-bf", "duration": "3h59m", "scope": "Ip"}))
+        self.assertEqual((data["aide_status"], data["aide_last_run"], data["aide_next_run"]), ("changes_detected", LATELY, SOON))
+        self.assertEqual(data["aide_diff"][1:], ["f++++: /etc/new<b>", "f>..: /etc/passwd"])
+        self.assertEqual((data["ufw_rules"], data["active_sessions"]), (2, 2))
+        self.assertEqual(len(data["auditd_recent"]), 1)
+        for on in ("fail2ban_active", "crowdsec_active", "auditd_active", "auditd_immutable", "quad9_active"):
+            self.assertIs(data[on], True, on)
+
+    def test_security_on_a_new_server(self):
+        data = self.data("security", QUIET)
+        self.assertEqual((data["banned_ips"], data["ban_list"], data["crowdsec_decisions"], data["last_ban_time"]), (0, [], 0, None))
+        self.assertEqual((data["aide_status"], data["aide_last_run"], data["aide_diff"]), ("not_yet_run", None, []))
+        self.assertEqual((data["auditd_active"], data["auditd_immutable"], data["active_sessions"]), (True, False, 0))
+
+    def test_security_when_everything_is_down(self):
+        down = {key: value for key, value in QUIET.items() if not key.startswith("systemctl is-active")}
+        data = self.data("security", {
+            **down, "systemctl is-active *": ["", 3], "fail2ban-client status": ["ERROR  Failed to access socket\n", 255],
+            "cscli decisions list -o json": ["", 1], "ufw status numbered": "Status: inactive\n"})
+        for on in ("fail2ban_active", "crowdsec_active", "auditd_active"):
+            self.assertIs(data[on], False, on)
+        self.assertEqual((data["banned_ips"], data["crowdsec_decisions"], data["ufw_rules"]), (0, 0, 0))
+
+    def test_times_come_out_right_in_any_timezone(self):
+        for zone in ("Europe/London", "Europe/Paris", "America/New_York", "Asia/Tokyo", "Australia/Sydney", "Asia/Kolkata"):
+            with self.subTest(zone), mock.patch.dict(os.environ, TZ=zone):
+                time.tzset()
+                try:
+                    july = 1783990800
+                    data = self.data("security", {
+                        **QUIET, "systemctl show aidecheck.service -p ExecMainExitTimestamp --value": systemd_time(july),
+                        "systemctl show aidecheck.timer -p NextElapseUSecRealtime --value": systemd_time(july + 86400)})
+                    self.assertEqual((data["aide_status"], data["aide_last_run"], data["aide_next_run"]), ("clean", july, july + 86400))
+                finally:
+                    os.environ.pop("TZ")
+                    time.tzset()
+
+    def test_a_flood_of_bans(self):
+        """More than fits in one argument to a program."""
+        many = [f"198.18.{n // 250}.{n % 250}" for n in range(9000)]
+        data = self.data("security", {**BUSY, "fail2ban-client status sshd": jail("sshd", *many),
+                                      "cscli decisions list -o json": json.dumps([ban(ip, "crowdsecurity/ssh-bf") for ip in many])})
+        self.assertEqual((data["banned_ips"], len(data["ban_list"]), data["crowdsec_decisions"]), (9000, 9000, 9000))
+
+    def test_connections_going_out(self):
+        data = self.data("netwatch", BUSY)
+        self.assertEqual([(row["process"], row["remote_ip"], row["remote_port"]) for row in data["unusual_detail"]],
+                         [("miner", "203.0.113.9", 3333), ("jellyfin", "9.9.9.10", 60000), ("?", "[2001:db8::99]", 4444)])
+        self.assertEqual(data["unusual_outbound"], 3)
+        self.assertEqual(self.data("netwatch", QUIET), {"unusual_outbound": 0, "unusual_detail": []})
+
+    def test_patching(self):
+        server = self.server(BUSY)
+        news = [{"title": f"News {n}", "link": f"https://archlinux.org/{n}/", "pubDate": "x"} for n in range(5)]
+        server.snapshot("rss_archlinux", {"articles": news})
+        server.snapshot("aur-crowdsec", {"package": "crowdsec", "update_available": True, "detail": "x"})
+        server.snapshot("aur-other", {"package": "other", "update_available": False, "detail": None})
+        server.run("khione-patching")
+        self.assertEqual(server.snapshot("patching"), {
+            "last_sync": LATELY, "next_run": SOON, "news_unread": 2, "aur_updates": 1, "aur_update_packages": ["crowdsec"],
+            "news_unread_items": [{"title": f"News {n}", "link": f"https://archlinux.org/{n}/"} for n in range(2)]})
+
+    def test_patching_on_a_new_server(self):
+        self.assertEqual(self.data("patching", QUIET), {
+            "last_sync": None, "next_run": SOON, "news_unread": 0, "news_unread_items": [], "aur_updates": 0, "aur_update_packages": []})
+
+
+class Noise(Case):
+    ASKED = "journalctl -k -g UFW BLOCK *"
+
+    def test_what_was_blocked(self):
+        server = self.server(BUSY)
+        server.run("khione-netnoise")
+        events = server.snapshot("netnoise")["events"]
+        self.assertEqual([(e["src_ip"], e["dst_port"], e["guess"], e["guess_confidence"]) for e in events], [
+            ("203.0.113.52", None, "unclassified probe", "low"),
+            ("203.0.113.51", 31337, "unclassified probe", "low"),
+            ("198.51.100.5", 8080, "crowdsecurity/CVE-2026-1 (CrowdSec-classified)", "crowdsec"),
+            ("198.51.100.4", 22, "SSH brute-force attempt", "crowdsec"),
+            ("203.0.113.50", 22, "SSH scan", "low"),
+            ("192.168.1.1", 1900, "local network broadcast, not a threat", "low")])
+
+    def test_it_remembers_and_doesnt_repeat(self):
+        server = self.server(BUSY)
+        server.run("khione-netnoise")
+        first = server.snapshot("netnoise")["events"]
+        server.says[self.ASKED] = blocked("203.0.113.51", 31337, 0) + "\nnot json\n" + BUSY[self.ASKED]
+        server.run("khione-netnoise")
+        self.assertEqual(server.snapshot("netnoise")["events"][1:], first)
+        since = [call.split("--since=@")[1].split()[0] for call in server.calls() if "UFW BLOCK" in call]
+        self.assertLess(int(since[0]), int(time.time()) - 55)
+        self.assertGreaterEqual(int(since[1]), int(since[0]) + 60)
+
+    def test_a_noisy_router_doesnt_push_out_the_rest(self):
+        server = self.server(BUSY)
+        server.says[self.ASKED] = "\n".join([blocked("203.0.113.50", 22, 3000)]
+                                            + [blocked("192.168.1.1", 1900, n, "UDP") for n in range(2500)])
+        server.run("khione-netnoise")
+        events = server.snapshot("netnoise")["events"]
+        self.assertEqual((len(events), events[-1]["src_ip"]), (101, "203.0.113.50"))
+
+    def test_a_broken_file_is_replaced(self):
+        server = self.server(QUIET)
+        server.snapshot("netnoise", {})
+        (server.root / "var/lib/hass/snapshots/netnoise.json").write_text('{"events": [{"ti')
+        server.run("khione-netnoise")
+        self.assertEqual(server.snapshot("netnoise"), {"events": []})
+
+
+class News(Case):
+    FEED = """<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><title>All of it</title>%s</channel></rss>"""
+    ITEM = "<item><title> Story %d &amp; more </title><link>https://example.org/%d</link><pubDate>Sun, 27 Dec 2026 01:00:00 GMT</pubDate></item>"
+
+    def setUp(self):
+        case, self.feeds = self, {}
+
+        class Feeds(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = case.feeds.get(self.path)
+                self.send_response(200 if body else 404)
+                self.end_headers()
+                self.wfile.write((body or "").encode())
+
+            def log_message(self, *args):
+                pass
+        web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Feeds)
+        threading.Thread(target=web.serve_forever, daemon=True).start()
+        self.addCleanup(web.server_close)
+        self.addCleanup(web.shutdown)
+        self.web = f"http://127.0.0.1:{web.server_port}"
+        self.instead = {"https://feeds.bbci.co.uk/news/uk/rss.xml": self.web + "/bbc", "https://archlinux.org/feeds/news/": self.web + "/arch"}
+
+    def test_the_newest_ten(self):
+        self.feeds["/bbc"] = self.FEED % ("<item><title>No link</title></item>" + "".join(self.ITEM % (n, n) for n in range(30)))
+        self.feeds["/arch"] = self.FEED % (self.ITEM % (1, 1))
+        server = self.server({})
+        server.run("ha-rss", instead=self.instead)
+        stories = server.snapshot("rss_bbc")["articles"]
+        self.assertEqual((len(stories), stories[0]), (10, {
+            "title": "Story 0 & more", "link": "https://example.org/0", "pubDate": "Sun, 27 Dec 2026 01:00:00 GMT"}))
+        self.assertEqual(len(server.snapshot("rss_archlinux")["articles"]), 1)
+        self.assertFalse((server.root / "var/lib/hass/snapshots/rss_local.json").exists())
+
+    def test_your_own_feed(self):
+        self.feeds["/here"] = self.FEED % (self.ITEM % (5, 5))
+        server = self.server({})
+        (server.root / "etc/khione/local-news").write_text(self.web + "/here\n")
+        server.run("ha-rss", instead=self.instead)
+        self.assertEqual(server.snapshot("rss_local")["articles"][0]["title"], "Story 5 & more")
+
+    def test_a_feed_that_fails_keeps_what_was_there(self):
+        self.feeds["/arch"] = "<html>Sorry"
+        server = self.server({})
+        for name in ("rss_bbc", "rss_archlinux"):
+            server.snapshot(name, {"articles": ["old"]})
+        server.run("ha-rss", instead=self.instead)
+        for name in ("rss_bbc", "rss_archlinux"):
+            self.assertEqual(server.snapshot(name), {"articles": ["old"]})
+
+
+class Buttons(Case):
+    UPDATE = {"systemctl start --wait khione-auto-update.service": "", "systemctl status khione-auto-update.service --no-pager -l": "all <b>fine\n",
+              "systemctl show khione-auto-update.service -p Result --value": "success\n"}
+    AIDE = {"aide --update": ["", 5], "systemctl start --wait aidecheck.service": "",
+            "systemctl show aidecheck.service -p ExecMainStatus --value": "0\n"}
+
+    def pressed(self, name, says, age=0, script=None):
+        server = self.server(says)
+        trigger = server.press(name, age)
+        out = server.run(script or f"khione-action-{name}", check=False)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertFalse(trigger.exists(), "it would run again")
+        return server
+
+    def result(self, server, action):
+        data = server.snapshot("khione_actions")
+        self.assertEqual(data["action"], action)
+        self.assertGreaterEqual(data["finished_at"], data["started_at"])
+        self.assertAlmostEqual(data["started_at"], time.time(), delta=60)
+        return data["success"], data["output_tail"]
+
+    def test_update(self):
+        self.assertEqual(self.result(self.pressed("update-official", self.UPDATE), "update_official"), (True, "all <b>fine"))
+        fails = {**self.UPDATE, "systemctl start --wait khione-auto-update.service": ["Job failed.\n", 1],
+                 "systemctl show khione-auto-update.service -p Result --value": "exit-code\n"}
+        success, said = self.result(self.pressed("update-official", fails), "update_official")
+        self.assertFalse(success)
+        self.assertIn("Job failed.", said)
+
+    def test_accept_changes(self):
+        server = self.server(self.AIDE)
+        server.press("aide-accept")
+        (server.root / "var/lib/aide/aide.db.gz").write_text("old")
+        # aide itself writes the new one
+        copy = server.copy(COLLECTORS / "khione-action-aide-accept").read_text().replace(
+            "\naide --update\n", f"\naide --update; aide_rc=$?; echo new > {server.root}/var/lib/aide/aide.db.new.gz; (exit $aide_rc)\n")
+        server.run(copy)
+        success, said = self.result(server, "aide_accept")
+        self.assertTrue(success, said)
+        self.assertEqual((server.root / "var/lib/aide/aide.db.gz").read_text(), "new\n")
+        self.assertIn("systemctl start --wait aidecheck.service", server.calls())
+
+    def test_accepting_when_aide_fails_keeps_the_old_baseline(self):
+        server = self.server({**self.AIDE, "aide --update": ["", 17]})
+        server.press("aide-accept")
+        (server.root / "var/lib/aide/aide.db.gz").write_text("old")
+        (server.root / "var/lib/aide/aide.db.new.gz").write_text("left over from last month")
+        server.run("khione-action-aide-accept")
+        success, said = self.result(server, "aide_accept")
+        self.assertFalse(success)
+        self.assertIn("nothing was accepted", said)
+        self.assertEqual((server.root / "var/lib/aide/aide.db.gz").read_text(), "old")
+
+    def test_shut_down(self):
+        self.assertEqual(self.pressed("shutdown", {"systemctl poweroff": ""}).calls(), ["systemctl poweroff"])
+
+    def test_an_old_press_does_nothing(self):
+        for name in ("update-official", "aide-accept", "shutdown"):
+            with self.subTest(name):
+                self.assertEqual(self.pressed(name, {}, age=600).calls(), [])
+        with self.subTest("nobody pressed anything"):
+            server = self.server({})
+            server.run("khione-action-shutdown")
+            self.assertEqual(server.calls(), [])
+
+    def test_update_from_the_aur(self):
+        made = written_by_the_installer("configure_aur_update_action sam")
+        script = made["khione-action-update-aur"]
+        nothing = self.pressed("update-aur", {"sudo -u sam yay -Qua": ""}, script=script)
+        self.assertEqual(self.result(nothing, "update_aur"), (True, "No AUR updates were pending by the time this ran."))
+        fails = self.pressed("update-aur", {
+            "sudo -u sam yay -Qua": "crowdsec 1.7.3-1 -> 1.7.4-1\n", "pacman -Q crowdsec": "crowdsec 1.7.3-1\n",
+            "chown sam:sam *": "", "sudo -u sam bash -c *": ["error: it didn't compile\n", 4]}, script=script)
+        success, said = self.result(fails, "update_aur")
+        self.assertFalse(success)
+        self.assertIn("crowdsec: build FAILED\nerror: it didn't compile", said)
+
+    def test_the_aur_buttons_units_are_the_same_in_both_places(self):
+        made = written_by_the_installer("configure_aur_update_action sam")
+        for unit in ("khione-action-update-aur.path", "khione-action-update-aur.service"):
+            self.assertEqual(made[unit], (COLLECTORS / unit).read_text(), unit)
+
+    def test_the_aur_check(self):
+        script = written_by_the_installer("configure_aur_update_check sam crowdsec CrowdSec")["khione-aur-check-crowdsec"]
+        for says, expected in (("crowdsec 1.7.3-1 -> 1.7.4-1\ncrowdsec-other 1 -> 2\n", True), ("crowdsec-other 1 -> 2\n", False)):
+            server = self.server({"sudo -u sam yay -Qua": says, "systemd-cat *": ""})
+            server.run(script)
+            data = server.snapshot("aur-crowdsec")
+            self.assertEqual((data["package"], data["update_available"]), ("crowdsec", expected))
+            self.assertEqual(data["detail"], says.splitlines()[0] if expected else None)
+
+
+class HomeAssistant(Case):
+    def test_every_sensor_reads_a_collectors_file(self):
+        """Each one's value, and each thing it's to keep, is something the collector writes."""
+        server = self.server(BUSY)
+        for script in ("system", "disks", "temps", "security", "netwatch", "patching", "netnoise"):
+            server.run(f"khione-{script}")
+        server.snapshot("rss_bbc", {"articles": [{"title": "x"}]})
+        states = sensors(server)
+        rows = {entity("sensor", row["sensor"]["name"]): row["sensor"] for row in settings()["command_line"] if "sensor" in row}
+        for name in ("system", "disks", "temps", "security", "netwatch", "patching", "netnoise", "rss_bbc"):
+            with self.subTest(name):
+                got = states[f"sensor.khione_{name}"]
+                self.assertTrue(got["state"].isdigit(), got["state"])
+                self.assertEqual(set(got["attributes"]) - {"friendly_name"}, set(rows[f"sensor.khione_{name}"]["json_attributes"]))
+        # The rest are written by programs with tests of their own, so: do they mention it?
+        for name, script in {"downloads": "ha-dashboard/collectors/khione-downloads", "backup": "backup/khione-backup-run",
+                             "container_updates": "ha-dashboard/collectors/khione-containers-update",
+                             "khione_actions": "ha-dashboard/collectors/khione-action-aide-accept"}.items():
+            text = (REPO / "payload/editions/server" / script).read_text()
+            sensor = rows["sensor." + ("" if name.startswith("khione_") else "khione_") + name]
+            self.assertIn(f"/config/snapshots/{name}.json", sensor["command"])
+            self.assertIn(f"/{name}.json", text)
+            for key in sensor["json_attributes"]:
+                self.assertIn(f'"{key}"', text, f"{script} doesn't write {key}")
+
+    def test_nothing_the_collectors_write_is_left_unread(self):
+        server = self.server(BUSY)
+        for script in ("system", "security", "netwatch", "patching"):
+            server.run(f"khione-{script}")
+            kept = next(row["sensor"]["json_attributes"] for row in settings()["command_line"]
+                        if f"/{script}.json" in row.get("sensor", {}).get("command", ""))
+            self.assertEqual(set(server.snapshot(script)) - set(kept), set(), script)
+
+    def test_before_the_collectors_have_run(self):
+        states = sensors(self.server(QUIET))
+        self.assertEqual(states["sensor.khione_security"]["state"], "unknown")
+        self.assertEqual(states["sensor.khione_rss_local"], {
+            "state": "0", "attributes": {"articles": [], "friendly_name": "Khione RSS Local"}})
+
+    def test_every_button_has_something_waiting_for_it(self):
+        waiting = {}
+        for path in COLLECTORS.glob("*.path"):
+            line = next(line for line in path.read_text().splitlines() if line.startswith("PathExists="))
+            waiting[Path(line.split("=")[1]).name] = path.name
+        for service, command in settings()["shell_command"].items():
+            trigger = command.removeprefix("touch /config/triggers/")
+            self.assertIn(trigger, waiting, service)
+            self.assertIn(f"/{trigger}", (written_by_the_installer("configure_aur_update_action sam")["khione-action-update-aur"]
+                                          if "aur" in trigger else (COLLECTORS / waiting[trigger].removesuffix(".path")).read_text()))
+
+    def test_what_to_wear(self):
+        for condition, temperature, wind, words, icon in (
+                ("pouring", 15, 5, "Coat + umbrella — rain expected", "mdi:umbrella"),
+                ("lightning-rainy", 12, 40, "Coat + umbrella — rain expected — windy, add a layer", "mdi:umbrella"),
+                ("snowy", 0, 5, "Coat, scarf, boots — snow expected", "mdi:umbrella"),
+                ("sunny", 1.6, 5, "Heavy coat, scarf, gloves (2°C)", "mdi:coat-rack"),
+                ("cloudy", 6, 40, "Coat or heavy jacket (6°C) — windy, add a layer", "mdi:jacket"),
+                ("cloudy", 13, 5, "Light jacket or jumper (13°C)", "mdi:tshirt-crew"),
+                ("sunny", 27, 5, "T-shirt weather (27°C)", "mdi:tshirt-crew"),
+                (None, None, None, "Light jacket or jumper (10°C)", "mdi:jacket")):
+            weather = {"weather.home": {"state": condition, "attributes": {"temperature": temperature, "wind_speed": wind}}} if condition else {}
+            got = sensors(self.server({}), weather)["sensor.khione_clothing_recommendation"]
+            self.assertEqual(got["attributes"]["icon"], icon)
+            self.assertEqual(" ".join(got["state"].split()), words)
+
+
+if __name__ == "__main__":
+    unittest.main()

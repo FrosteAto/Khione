@@ -60,7 +60,7 @@ h1,h2,h3{font-family:var(--font-head);margin:0;text-wrap:balance;}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;}
 
 /* ---------- hero ---------- */
-.hero{background:var(--band-bg);padding-block:2.75rem 2.25rem;animation:rise .6s ease-out both;}
+.hero{background:var(--band-bg);padding-block:calc(2.75rem + var(--menu-room) / 3) 2.25rem;animation:rise .6s ease-out both;}
 .hero-inner{
   padding-left:max(16px, env(safe-area-inset-left,0px));
   padding-right:max(16px, env(safe-area-inset-right,0px));
@@ -137,7 +137,7 @@ h1,h2,h3{font-family:var(--font-head);margin:0;text-wrap:balance;}
 .icon-wrap .plant-icon{position:absolute;inset:0;width:58%;height:58%;margin:auto;color:var(--khione-green);}
 .leaves.wilt{color:var(--accent-soft);transform-box:fill-box;transform-origin:50% 90%;transform:rotate(16deg) translate(1px,3px);}
 
-.plant-name{text-align:center;font-size:1.08rem;font-weight:700;color:var(--ink);}
+.plant-name{text-align:center;font-size:1.08rem;font-weight:700;color:var(--ink);overflow-wrap:anywhere;}
 
 .gauge-wrap{position:relative;width:104px;height:104px;margin:.6rem auto .2rem;}
 .gauge{width:100%;height:100%;}

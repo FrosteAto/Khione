@@ -91,17 +91,17 @@ const PAGE_CSS = `
   --font-body:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,monospace;
   --font-script:"Satisfy",cursive;
   --surface-2: color-mix(in srgb, var(--card-bg) 72%, var(--accent-soft) 28%);
-  --faint: color-mix(in srgb, var(--muted) 55%, var(--bg) 45%);
+  --faint: color-mix(in srgb, var(--muted) 85%, var(--bg));
   --border-soft: color-mix(in srgb, var(--khione-green) 12%, transparent);
   --divider: color-mix(in srgb, var(--khione-green) 22%, transparent);
   --accent-soft-tint: color-mix(in srgb, var(--accent-soft) 34%, var(--card-bg) 66%);
   --today-text: var(--band-ink);
   --green-pale: color-mix(in srgb, var(--khione-green) 26%, var(--card-bg) 74%);
-  --green-deep: color-mix(in srgb, var(--khione-green) 62%, black 28%);
+  --green-deep: var(--green-ink);
   --blue-pale: color-mix(in srgb, var(--khione-blue) 22%, var(--card-bg) 78%);
-  --blue-deep: color-mix(in srgb, var(--khione-blue) 68%, black 25%);
+  --blue-deep: var(--blue-ink);
   --yellow-pale: color-mix(in srgb, var(--khione-yellow) 26%, var(--card-bg) 74%);
-  --yellow-deep: color-mix(in srgb, var(--khione-yellow) 65%, black 25%);
+  --yellow-deep: var(--yellow-ink);
   --purple-pale: color-mix(in srgb, var(--khione-purple) 20%, var(--card-bg) 80%);
   --purple-deep: color-mix(in srgb, var(--khione-purple) 70%, black 15%);
   --hero-overlay: color-mix(in srgb, var(--band-ink) 13%, transparent);
@@ -118,9 +118,6 @@ const PAGE_CSS = `
 }
 :host([data-theme="dark"]){
   --today-text: var(--ink);
-  --green-deep: color-mix(in srgb, var(--khione-green) 70%, white 15%);
-  --blue-deep: color-mix(in srgb, var(--khione-blue) 75%, white 15%);
-  --yellow-deep: color-mix(in srgb, var(--khione-yellow) 75%, white 15%);
   --purple-deep: color-mix(in srgb, var(--khione-purple) 70%, white 20%);
   --shadow-rgb: 0, 0, 0;
   --texture-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.996  0 0 0 0 0.980  0 0 0 0 0.878  0 0 0 0.05 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
@@ -129,9 +126,6 @@ const PAGE_CSS = `
 @media (prefers-color-scheme: dark){
   :host(:not([data-theme="light"])){
     --today-text: var(--ink);
-    --green-deep: color-mix(in srgb, var(--khione-green) 70%, white 15%);
-    --blue-deep: color-mix(in srgb, var(--khione-blue) 75%, white 15%);
-    --yellow-deep: color-mix(in srgb, var(--khione-yellow) 75%, white 15%);
     --purple-deep: color-mix(in srgb, var(--khione-purple) 70%, white 20%);
     --shadow-rgb: 0, 0, 0;
     --texture-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.996  0 0 0 0 0.980  0 0 0 0 0.878  0 0 0 0.05 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
@@ -199,8 +193,8 @@ button{ font-family: inherit; }
   padding-block: 2.6rem 2.2rem;
 }
 .hero .blob{ opacity:.5; }
-.hero .blob.b1{ width:220px; height:220px; top:-70px; right:6%; background: var(--band-ink); opacity:.08; }
-.hero .blob.b2{ width:140px; height:140px; bottom:-50px; left:10%; background: var(--band-ink); opacity:.07; }
+.hero .blob.b1{ width:220px; height:220px; top:-70px; right:6%; background: var(--band-ink); opacity:.08; border-radius:46% 54% 58% 42% / 52% 46% 54% 48%; }
+.hero .blob.b2{ width:140px; height:140px; bottom:-50px; left:10%; background: var(--band-ink); opacity:.07; border-radius:56% 44% 42% 58% / 44% 56% 40% 60%; }
 .hero-inner{
   position:relative; z-index:1;
   display:flex; align-items:center; gap:1rem; flex-wrap:wrap;

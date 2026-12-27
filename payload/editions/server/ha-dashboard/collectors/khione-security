@@ -36,7 +36,6 @@ if command -v fail2ban-client &>/dev/null; then
     done
   fi
 fi
-ban_list_raw="$(printf '%s\n' "${ban_entries[@]}")"
 
 # CrowdSec: active decisions actually being enforced right now (not the
 # size of the downloaded community blocklist, which is much larger and
@@ -74,6 +73,8 @@ if systemctl list-unit-files aidecheck.service &>/dev/null; then
       aide_diff_raw="$(journalctl -u aidecheck.service --since="$aide_start" --no-pager -o cat 2>/dev/null | grep -v '^$' | head -n 60 || true)"
     fi
   fi
+  # As seconds: browsers can't read systemd's own way of writing a time in most timezones.
+  [[ -n "$aide_last_run" ]] && aide_last_run="$(date -d "$aide_last_run" +%s 2>/dev/null || true)"
 fi
 
 # auditd: actually running, and is the ruleset tamper-proofed (immutable
@@ -141,26 +142,29 @@ if grep -q "nameserver 9\.9\.9\.9" /etc/resolv.conf 2>/dev/null; then
   quad9_active=true
 fi
 
-# cs_json can be large (a burst of CrowdSec decisions) -- Linux caps a
-# single argv element at MAX_ARG_STRLEN (128KB), so it goes through a
-# temp file instead of argv to avoid an E2BIG crash under `set -e`.
+# cs_json and the ban list can be large (a burst of CrowdSec decisions) --
+# Linux caps a single argv element at MAX_ARG_STRLEN (128KB), so they go
+# through temp files instead of argv to avoid an E2BIG crash under `set -e`.
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
 printf '%s' "$cs_json" > "$tmpdir/cs.json"
+printf '%s\n' "${ban_entries[@]}" > "$tmpdir/bans"
 
 python3 - "$f2b_banned" "$aide_status" "$aide_last_run" "$auditd_active" "$auditd_immutable" \
   "$ufw_rules" "$active_sessions" "$aide_next_run" "$last_ban_jail" "$last_ban_time" "$quad9_active" \
-  "$fail2ban_active" "$crowdsec_active" "$ban_list_raw" "$tmpdir/cs.json" "$aide_diff_raw" "$auditd_recent_raw" <<'PYEOF' > "$out.tmp"
+  "$fail2ban_active" "$crowdsec_active" "$tmpdir/bans" "$tmpdir/cs.json" "$aide_diff_raw" "$auditd_recent_raw" <<'PYEOF' > "$out.tmp"
 import json, sys
 (f2b_banned, aide_status, aide_last_run, auditd_active, auditd_immutable,
  ufw_rules, active_sessions, aide_next_run, last_ban_jail, last_ban_time, quad9_active,
- fail2ban_active, crowdsec_active, ban_list_raw, cs_json_path, aide_diff_raw, auditd_recent_raw) = sys.argv[1:18]
+ fail2ban_active, crowdsec_active, bans_path, cs_json_path, aide_diff_raw, auditd_recent_raw) = sys.argv[1:18]
 with open(cs_json_path) as f:
     cs_json = f.read()
+with open(bans_path) as f:
+    bans = f.read().splitlines()
 
 ban_list = [
     {"jail": line.split("|", 1)[0], "ip": line.split("|", 1)[1]}
-    for line in ban_list_raw.splitlines() if "|" in line
+    for line in bans if "|" in line
 ]
 
 try:
@@ -186,7 +190,7 @@ print(json.dumps({
     "banned_ips": int(f2b_banned),
     "crowdsec_decisions": len(cs_raw if isinstance(cs_raw, list) else []),
     "aide_status": aide_status,
-    "aide_last_run": aide_last_run,
+    "aide_last_run": int(aide_last_run) if aide_last_run else None,
     "aide_next_run": int(aide_next_run) if aide_next_run else None,
     "auditd_active": auditd_active == "true",
     "auditd_immutable": auditd_immutable == "true",

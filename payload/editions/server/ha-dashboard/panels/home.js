@@ -32,7 +32,7 @@ const PAGE_CSS = `
      since-removed hero header). */
   display:flex;
   flex-direction:column;
-  --khione-deep:#5f8a3f;
+  --khione-deep:var(--green-ink);
   --khione-red:#c4553b;
   --shadow-c:112,77,44;
   --ink-rgb:40,54,24;
@@ -48,13 +48,13 @@ const PAGE_CSS = `
   isolation: isolate;
 }
 :host([data-theme="dark"]){
-  --khione-deep:#a3cf7d;
+  --khione-deep:var(--green-ink);
   --shadow-c: 0,0,0;
   --ink-rgb: 206,226,180;
 }
 @media (prefers-color-scheme: dark){
   :host(:not([data-theme="light"])){
-    --khione-deep:#a3cf7d;
+    --khione-deep:var(--green-ink);
     --shadow-c: 0,0,0;
     --ink-rgb: 206,226,180;
   }
@@ -123,7 +123,7 @@ button{ font-family: inherit; }
 .theme-toggle .icon{ width:18px; height:18px; }
 
 /* ---------- layout: hero column (left) + status rail (right) ---------- */
-main{ flex:1 1 auto; display:grid; grid-template-columns: 1.65fr 1fr; gap: 1.4rem; min-height:0; padding-block: 1.2rem; }
+main{ flex:1 1 auto; display:grid; grid-template-columns: 1.65fr 1fr; gap: 1.4rem; min-height:0; padding-block: calc(1.2rem + var(--menu-room)) 1.2rem; }
 .hero-col{ display:flex; flex-direction:column; gap: 1.2rem; min-height:0; }
 
 .card{
@@ -158,8 +158,8 @@ main{ flex:1 1 auto; display:grid; grid-template-columns: 1.65fr 1fr; gap: 1.4re
 .weather-loc{ font-size:.85rem; color: var(--muted); margin-top:.1rem; }
 .hero-note{ font-family: var(--font-script); font-size: 1.6rem; color: var(--accent); margin-top:1.2rem; max-width: 34em; }
 .weather-stats{ display:flex; gap:1.8rem; margin-top:1.3rem; flex-wrap:wrap; }
-.weather-stats > div > b{ font-size:1.1rem; }
-.weather-stats > div > span{ display:block; font-size:.7rem; color: var(--muted); text-transform:uppercase; letter-spacing:.04em; margin-top:.15rem; }
+.weather-stats b{ font-size:1.1rem; }
+.weather-stats b + span{ display:block; font-size:.7rem; color: var(--muted); text-transform:uppercase; letter-spacing:.04em; margin-top:.15rem; }
 
 /* Ambient particles -- a condition-keyed field of small animated motes
    behind the card's real content. Every condition HA can report (see
@@ -213,10 +213,10 @@ main{ flex:1 1 auto; display:grid; grid-template-columns: 1.65fr 1fr; gap: 1.4re
 
 .chip{ font-size:.68rem; font-weight:800; padding:.25rem .65rem; border-radius:999px; background: color-mix(in srgb, var(--khione-green) 20%, var(--card-bg)); color: var(--khione-deep); white-space:nowrap; }
 .chip.soft{ background: color-mix(in srgb, var(--accent-soft) 40%, var(--card-bg)); color: var(--accent); }
-.chip.blue{ background: color-mix(in srgb, var(--khione-blue) 20%, var(--card-bg)); color: var(--khione-blue); }
-.chip.purple{ background: color-mix(in srgb, var(--khione-purple) 18%, var(--card-bg)); color: var(--khione-purple); }
-.chip.yellow{ background: color-mix(in srgb, var(--khione-yellow) 22%, var(--card-bg)); color: var(--khione-yellow); }
-.chip.urgent{ background: var(--accent); color:#fff; animation: badgePulse 2.4s ease-in-out infinite; }
+.chip.blue{ background: color-mix(in srgb, var(--khione-blue) 20%, var(--card-bg)); color: var(--blue-ink); }
+.chip.purple{ background: color-mix(in srgb, var(--khione-purple) 18%, var(--card-bg)); color: var(--purple-ink); }
+.chip.yellow{ background: color-mix(in srgb, var(--khione-yellow) 22%, var(--card-bg)); color: var(--yellow-ink); }
+.chip.urgent{ background: var(--accent); color:var(--on-accent); animation: badgePulse 2.4s ease-in-out infinite; }
 
 /* ---------- news feed ---------- */
 .news-card{ flex: 1 1 0; display:flex; flex-direction:column; min-height:0; }
@@ -259,7 +259,7 @@ main{ flex:1 1 auto; display:grid; grid-template-columns: 1.65fr 1fr; gap: 1.4re
 .mini-stats:last-child{ margin-bottom:0; }
 .mini-stat b{ font-size:1.05rem; font-variant-numeric: tabular-nums; display:block; }
 .mini-stat span{ font-size:.66rem; color: var(--muted); }
-.mini-stat.warn b{ color: var(--khione-yellow); }
+.mini-stat.warn b{ color: var(--yellow-ink); }
 
 .status-dot{ width:9px; height:9px; border-radius:50%; background: var(--khione-green); position:relative; flex-shrink:0; }
 .status-dot::after{ content:""; position:absolute; inset:-4px; border-radius:50%; border:1.5px solid var(--khione-green); opacity:.6; animation: pulse 2.2s ease-out infinite; }
@@ -283,8 +283,8 @@ main{ flex:1 1 auto; display:grid; grid-template-columns: 1.65fr 1fr; gap: 1.4re
 .rail-history b{ color: var(--khione-deep); }
 
 .smart-pill{ font-size:.6rem; font-weight:800; color: var(--khione-deep); background: color-mix(in srgb, var(--khione-green) 20%, var(--card-bg)); padding:.1rem .4rem; border-radius:999px; white-space:nowrap; }
-.smart-pill.warn{ color: var(--khione-yellow); background: color-mix(in srgb, var(--khione-yellow) 22%, var(--card-bg)); }
-.smart-pill.fail{ color:#fff; background: var(--accent); }
+.smart-pill.warn{ color: var(--yellow-ink); background: color-mix(in srgb, var(--khione-yellow) 22%, var(--card-bg)); }
+.smart-pill.fail{ color:var(--on-accent); background: var(--accent); }
 
 .disk-rail-row{ margin-bottom:.55rem; }
 .disk-rail-row:last-child{ margin-bottom:0; }
@@ -297,8 +297,8 @@ main{ flex:1 1 auto; display:grid; grid-template-columns: 1.65fr 1fr; gap: 1.4re
 .temp-mini-wrap{ display:flex; flex-wrap:wrap; gap: .5rem 1.3rem; }
 
 
-.sys-badge{ display:inline-flex; align-items:center; gap:.4rem; background: color-mix(in srgb, var(--khione-yellow) 24%, var(--card-bg)); color: var(--khione-yellow); font-weight:800; font-size:.76rem; padding:.3rem .7rem; border-radius:999px; }
-.sys-badge.urgent{ background: var(--accent); color: #fff; animation: badgePulse 2.4s ease-in-out infinite; }
+.sys-badge{ display:inline-flex; align-items:center; gap:.4rem; background: color-mix(in srgb, var(--khione-yellow) 24%, var(--card-bg)); color: var(--yellow-ink); font-weight:800; font-size:.76rem; padding:.3rem .7rem; border-radius:999px; }
+.sys-badge.urgent{ background: var(--accent); color: var(--on-accent); animation: badgePulse 2.4s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce){ .sys-badge.urgent{ animation:none; } }
 @keyframes badgePulse{ 0%,100%{ box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); } 50%{ box-shadow: 0 0 0 6px transparent; } }
 .sys-security-detail{ font-size:.72rem; color: var(--accent); font-weight:700; margin-top:.35rem; }
@@ -329,11 +329,11 @@ main{ flex:1 1 auto; display:grid; grid-template-columns: 1.65fr 1fr; gap: 1.4re
      both went invisible), and .news-card's overflow:auto feed just
      shows an empty box. An explicit floor fixes both the same way the
      rail-groups gap above does. */
-  .hero-weather-card{ min-height: 460px; }
+  .hero-weather-card{ flex:none; min-height: 460px; }
   .news-card{ min-height: 340px; }
 }
 @media (max-width: 500px){
-  .hero-weather-card{ padding: 1.4rem 1.5rem; }
+  .hero-weather-card{ padding: 4.2rem 1.5rem 1.4rem; }
   .hero-corner{ top:1rem; right:1.2rem; }
   .hero-row{ flex-direction:column; align-items:stretch; }
   .hero-todo-col{ border-left:none; border-top:1px dashed rgba(var(--ink-rgb),.15); padding-left:0; padding-top:1.2rem; }
@@ -461,7 +461,7 @@ const PAGE_SHELL_HTML = `
       <div class="hero-row">
         <div class="hero-weather-left">
           <div class="weather-main">
-            <div class="icon-badge" style="width:80px;height:80px;"><div class="blob blob-a"></div><svg class="icon" style="width:42px;height:42px"><use href="#i-cloud-sun"></use></svg></div>
+            <div class="icon-badge" style="width:80px;height:80px;"><div class="blob blob-a"></div><svg class="icon" style="width:42px;height:42px"><use id="weather-icon-use" href="#i-cloud-sun"></use></svg></div>
             <div>
               <div class="weather-temp tabular" id="weather-temp">&mdash;</div>
               <div class="weather-cond" id="weather-cond">&nbsp;</div>
@@ -693,6 +693,12 @@ function computeCritical(secAttrs, sysAttrs, patAttrs, netAttrs) {
   return { critical: reasons.length > 0, reason: reasons.join("; ") };
 }
 
+// The rest get the cloud with the sun behind it.
+const CONDITION_ICON = {
+  "clear-night": "i-moon", sunny: "i-sun", windy: "i-wind", "windy-variant": "i-wind",
+  rainy: "i-droplet", pouring: "i-droplet", "lightning-rainy": "i-droplet", "snowy-rainy": "i-droplet", hail: "i-droplet",
+};
+
 function conditionLabel(condition) {
   if (!condition) return "—";
   return CONDITION_LABEL[condition] || condition.charAt(0).toUpperCase() + condition.slice(1);
@@ -765,6 +771,11 @@ function escapeHtml(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   }[c]));
+}
+
+// News links come from other people's feeds: only ever link to web pages.
+function webLink(url) {
+  return /^https?:\/\//i.test(url || "") ? url : "";
 }
 
 function timeAgo(dateStr) {
@@ -849,8 +860,9 @@ function buildFeedHtml(articles) {
     .map((a) => {
       const purple = a.tag === "purple" ? " purple" : "";
       const chip = a.chipText ? '<span class="chip ' + a.chipCls + '">' + escapeHtml(a.chipText) + "</span>" : "";
-      const tag = a.link ? "a" : "div";
-      const hrefAttrs = a.link ? ' href="' + escapeHtml(a.link) + '" target="_blank" rel="noopener noreferrer"' : "";
+      const link = webLink(a.link);
+      const tag = link ? "a" : "div";
+      const hrefAttrs = link ? ' href="' + escapeHtml(link) + '" target="_blank" rel="noopener noreferrer"' : "";
       return (
         "<" + tag + ' class="feed-item' + purple + '"' + hrefAttrs + ">" +
         '<span class="feed-dot"></span>' +
@@ -1035,6 +1047,7 @@ class KhioneHomePanel extends HTMLElement {
 
     root.getElementById("weather-temp").textContent = fmtTemp(temp);
     root.getElementById("weather-cond").textContent = conditionLabel(condition);
+    root.getElementById("weather-icon-use").setAttribute("href", "#" + (CONDITION_ICON[condition] || "i-cloud-sun"));
     root.getElementById("weather-loc").textContent = placeName + (wAttrs.attribution ? " · " + wAttrs.attribution : "");
     // feels-like: no separate attribute available on this HA instance's
     // weather entity (same precedent as weather.js Task 2 — it also reuses

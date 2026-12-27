@@ -100,10 +100,10 @@ const PAGE_CSS = `
   --font-body:'IBM Plex Mono', 'Courier New', monospace;
   --font-script:'Satisfy', cursive;
   --khione: var(--khione-green);
-  --khione-deep:#5f8a3c;
-  --purple:#5d4799;
-  --blue:#2f98ab;
-  --yellow:#a9822f;
+  --khione-deep:var(--green-ink);
+  --purple:var(--purple-ink);
+  --blue:var(--blue-ink);
+  --yellow:var(--yellow-ink);
   --shadow-c: 112,77,44;
   background:var(--bg);
   color:var(--ink);
@@ -113,18 +113,10 @@ const PAGE_CSS = `
   position:relative;
 }
 :host([data-theme="dark"]){
-  --khione-deep:#a7d185;
-  --purple:#b6a3e8;
-  --blue:#7fd4e3;
-  --yellow:#d9b86a;
   --shadow-c: 0,0,0;
 }
 @media (prefers-color-scheme: dark){
   :host(:not([data-theme="light"])){
-    --khione-deep:#a7d185;
-    --purple:#b6a3e8;
-    --blue:#7fd4e3;
-    --yellow:#d9b86a;
     --shadow-c: 0,0,0;
   }
 }
@@ -229,8 +221,8 @@ section{ padding-block:2.2rem; position:relative; }
   display:flex; align-items:center; gap:.45rem;
 }
 .tabs button .ct{ background:rgba(var(--shadow-c),.1); border-radius:999px; padding:.05rem .45rem; font-size:.78rem; font-variant-numeric:tabular-nums; }
-.tabs button[aria-selected="true"]{ background:var(--khione); color:#fff; border-color:transparent; }
-.tabs button[aria-selected="true"] .ct{ background:rgba(255,255,255,.25); color:#fff; }
+.tabs button[aria-selected="true"]{ background:var(--khione); color:#283618; border-color:transparent; }
+.tabs button[aria-selected="true"] .ct{ background:rgba(255,255,255,.25); color:inherit; }
 .tabs button:hover{ border-color:var(--khione); }
 
 /* ---------- recipe card grid ---------- */
@@ -272,8 +264,8 @@ section{ padding-block:2.2rem; position:relative; }
 }
 .btn.ghost{ background:var(--card-bg); color:var(--accent); border:1.5px solid rgba(var(--shadow-c),.18); box-shadow:none; }
 .btn.ghost:hover{ border-color:var(--khione); color:var(--khione-deep); }
-.btn.save{ background:var(--khione); color:#fff; }
-.btn.save:hover{ background:var(--khione-deep); }
+.btn.save{ background:var(--khione); color:#283618; }
+.btn.save:hover{ background:var(--khione-deep); color:var(--on-accent); }
 .btn.delete{ background:transparent; color:#a24a3a; border:1.5px solid #a24a3a; box-shadow:none; }
 .btn.delete:hover{ background:#a24a3a; color:#fff; }
 .btn:disabled{ opacity:.6; cursor:not-allowed; }
@@ -327,6 +319,7 @@ fieldset.group.content{ margin-top:1.1rem; }
   border:1.5px solid #a24a3a; border-radius:14px; padding:.9rem 1.1rem;
   display:flex; align-items:center; gap:1rem; flex-wrap:wrap;
 }
+.confirm-row[hidden]{ display:none; }
 .confirm-row p{ font-size:.86rem; flex:1 1 auto; min-width:200px; }
 .confirm-row button{ border-radius:10px; padding:.45rem .9rem; font-weight:700; font-size:.82rem; cursor:pointer; border:none; }
 .confirm-row #confirmYes{ background:#a24a3a; color:#fff; }

@@ -20,6 +20,12 @@ const PAGE_CSS = `
 :host{
   display:block;
   margin:0;
+  --font-head:"Helvetica Neue",Helvetica,Arial,sans-serif;
+  --font-body:"IBM Plex Mono",ui-monospace,"SF Mono",Consolas,monospace;
+  --font-script:"Satisfy","Segoe Script",cursive;
+  --hairline:color-mix(in srgb, var(--ink) 12%, transparent);
+  --shadow-tight:0 2px 6px rgba(60,40,20,.14);
+  --shadow-soft:0 3px 8px rgba(60,40,20,.14), 0 22px 40px -18px rgba(60,40,20,.25);
   background:var(--bg);
   color:var(--ink);
   font-family:var(--font-body);
@@ -52,7 +58,7 @@ h1,h2,h3{font-family:var(--font-head);font-weight:800;margin:0;text-wrap:balance
 .sun-body{fill:var(--accent-soft);}
 .sun-ray{stroke:var(--khione-yellow);fill:none;}
 .cloud-fill{fill:var(--band-bg);}
-.cloud-line{stroke:var(--accent);fill:none;}
+.cloud-line{stroke:var(--accent);}
 .moon-body{fill:var(--band-ink);}
 .moon-cut{fill:var(--card-bg);}
 .star-dot{fill:var(--khione-purple);}
@@ -70,7 +76,7 @@ h1,h2,h3{font-family:var(--font-head);font-weight:800;margin:0;text-wrap:balance
 .topband{
   background:var(--band-bg);
   color:var(--band-ink);
-  padding-block:.85rem;
+  padding-block:calc(.85rem + var(--menu-room)) .85rem;
   padding-left:max(20px, env(safe-area-inset-left,0px));
   padding-right:max(20px, env(safe-area-inset-right,0px));
 }
@@ -101,6 +107,7 @@ main{
 
 /* ---------- hero ---------- */
 .hero{
+  position:relative;
   border-radius:38px 46px 30px 50px;
   padding:clamp(1.6rem,4vw,3rem);
   background:var(--card-bg);
@@ -123,7 +130,7 @@ main{
 .hero-icon-wrap .blob{inset:6%;}
 .hero-icon-wrap svg{width:100%;height:100%;}
 
-.hero-main{flex:1 1 320px;min-width:0;}
+.hero-main{position:relative;flex:1 1 320px;min-width:0;}
 .hero-place{font-size:.92rem;font-weight:600;opacity:.85;}
 .hero-date{font-size:.8rem;opacity:.7;margin-top:.1rem;}
 .hero-temp-row{display:flex;align-items:flex-end;gap:.9rem;margin:.3rem 0 .2rem;flex-wrap:wrap;}
@@ -1096,7 +1103,7 @@ const PAGE_SHELL_HTML = `
       </div>
       <div class="metric">
         <div class="blob blob-sage"></div>
-        <div class="metric-icon"><svg viewBox="0 0 12 18"><use href="#i-drop" fill="var(--khione-blue)" transform="scale(2.6) translate(0,1)"/></svg></div>
+        <div class="metric-icon"><svg viewBox="0 0 12 18"><use href="#i-drop" fill="var(--khione-blue)"/></svg></div>
         <div><div class="metric-val mono-num">&mdash;</div><div class="metric-label">Humidity</div></div>
       </div>
       <div class="metric">
@@ -1117,7 +1124,7 @@ const PAGE_SHELL_HTML = `
       <div class="metric">
         <div class="blob blob-soft"></div>
         <div class="metric-icon"><svg viewBox="0 0 40 24"><path d="M4,22 C4,11.5 11.6,3.5 20,3.5 C28.4,3.5 36,11.5 36,22" fill="none" stroke="var(--accent)" stroke-width="2.3" stroke-linecap="round"/><line x1="20" y1="22" x2="27" y2="9.5" stroke="var(--khione-green)" stroke-width="2.4" stroke-linecap="round"/><circle cx="20" cy="22" r="2.4" fill="var(--accent)"/></svg></div>
-        <div><div class="metric-val mono-num">&mdash;</div><div class="metric-label">Pressure &middot; rising</div></div>
+        <div><div class="metric-val mono-num">&mdash;</div><div class="metric-label">Pressure</div></div>
       </div>
     </div>
   </section>
@@ -1727,6 +1734,7 @@ class KhioneWeatherPanel extends HTMLElement {
     const temp = attrs.temperature ?? null;
     root.getElementById("hero-temp").textContent = fmtDeg(temp);
     root.getElementById("hero-cond-text").textContent = conditionLabel(condition);
+    if (condition in CONDITION_LABEL) root.getElementById("hero-icon-svg").innerHTML = iconMarkup(conditionToIcon(condition, !isDaytime));
     root.getElementById("hero-feels").textContent = "Feels like " + fmtDeg(temp);
 
     const dailyToday = (this._dailyForecast && this._dailyForecast[0]) || null;
