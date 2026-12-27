@@ -137,13 +137,75 @@ class UserServices(Steps):
                 self.assertNotIn("After=graphical-session.target", text, unit)
 
 
-class GoBuilds(Steps):
-    def test_they_keep_temporary_files_on_the_disk(self):
-        conf = self.folder / "go.conf"
-        self.bash('sudo() { cat >"$OUT"; }; configure_go_build_cache', OUT=str(conf))
-        shown = subprocess.run(["bash", "-c", f'HOME=/home/x; source "{conf}"; echo "$GOPATH $GOTMPDIR"'],
+class PackageBuilds(Steps):
+    def test_go_works_on_the_disk_and_nothing_makes_a_debug_package(self):
+        conf = self.folder / "khione.conf"
+        self.bash('sudo() { if [[ $1 == install ]]; then cat >"$OUT"; fi; }; configure_package_builds', OUT=str(conf))
+        shown = subprocess.run(["bash", "-c", f'HOME=/home/x; OPTIONS=(strip debug lto); source "{conf}"; '
+                                'echo "$GOPATH $GOTMPDIR ${OPTIONS[-1]}"'],
                                capture_output=True, text=True, env={"PATH": "/usr/bin"}).stdout
-        self.assertEqual(shown, "/home/x/.cache/go /var/tmp\n")
+        self.assertEqual(shown, "/home/x/.cache/go /var/tmp !debug\n")
+
+
+class CleaningUp(Steps):
+    """At the end of an install, and once a week from then on."""
+    TIDY = REPO / "payload/common/packages/khione-tidy-packages"
+
+    def make(self, *paths):
+        for path in paths:
+            file = self.folder / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("x")
+
+    def left(self):
+        return {str(p.relative_to(self.folder)) for p in self.folder.rglob("*") if p.is_file() and p != self.calls}
+
+    def test_an_install_from_the_iso_leaves_nothing_behind(self):
+        self.make("cache/firefox-1-x86_64.pkg.tar.zst", ".cache/yay/aide/PKGBUILD", ".cache/yay/vcs.json",
+                  ".cache/go/pkg/mod/x.go", ".cargo/registry/x", ".bun/install/x", ".cache/mesa/shader", ".cargo-notes")
+        clean = r"""
+          pacman() { printf 'go\nrust\n'; }
+          sudo() { if [[ $1 == pacman ]]; then echo "$*" >>"$CALLS"; else "${@/\/var\/cache\/pacman\/pkg/$HERE/cache}"; fi; }
+          USER_HOME="$HERE"; clean_up_after_install"""
+        self.bash("in_chroot() { false; };" + clean, HERE=str(self.folder))
+        self.assertEqual(len(self.left()), 8, "On a PC that was there already, it may be somebody's")
+        self.bash("in_chroot() { true; };" + clean, HERE=str(self.folder))
+        self.assertEqual(self.left(), {".cache/yay/vcs.json", ".cache/mesa/shader", ".cargo-notes"})
+        self.assertEqual(self.calls.read_text(), "pacman -Rns --noconfirm go rust\n")
+
+    def weekly(self, building=False):
+        """Runs khione-tidy-packages with this folder as the home of the only person there is."""
+        code = self.TIDY.read_text()
+        for name, body in {
+            "getent": f"echo 'root:x:0:0::/root:/bin/bash'; echo 'someone:x:1000:1000::{self.folder}:/bin/bash'",
+            "setpriv": 'shift 3; exec "$@"', "paccache": 'echo "paccache $*" >>"$CALLS"',
+            "pgrep": "exit " + ("0" if building else "1")}.items():
+            stub = self.folder / "bin" / name
+            stub.parent.mkdir(exist_ok=True)
+            stub.write_text(f"#!/bin/bash\n{body}\n")
+            stub.chmod(0o755)
+        self.assertIn("/var/lib/pacman/db.lck", code)
+        done = subprocess.run(["bash", "-c", code.replace("/var/lib/pacman/db.lck", f"{self.folder}/db.lck")],
+                              capture_output=True, text=True,
+                              env={"PATH": f"{self.folder}/bin:/usr/bin", "CALLS": str(self.calls)})
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        return done.stdout
+
+    def test_every_week_old_builds_go_and_new_ones_stay(self):
+        self.make(".cache/yay/old/src/x", ".cache/yay/new/src/x", ".cache/yay/vcs.json", ".cache/go/pkg/mod/x.go")
+        (self.folder / ".cache/go/pkg/mod").chmod(0o555)  # as Go leaves it
+        os.utime(self.folder / ".cache/yay/old", (0, 0))
+        self.weekly()
+        self.assertEqual({p for p in self.left() if p.startswith(".cache")}, {".cache/yay/new/src/x", ".cache/yay/vcs.json"})
+        self.assertEqual(self.calls.read_text(), "paccache -rk2\npaccache -ruk0\n")
+
+    def test_not_while_something_is_being_installed(self):
+        self.make(".cache/go/x")
+        self.assertIn("next week", self.weekly(building=True))
+        self.make("db.lck")
+        self.assertIn("next week", self.weekly())
+        self.assertIn(".cache/go/x", self.left())
+        self.assertEqual(self.calls.read_text(), "")
 
 
 class FileWatcher(Steps):

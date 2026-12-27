@@ -22,6 +22,7 @@ OFFICIAL_PACKAGES=(
   lib32-pipewire lib32-libpulse lib32-alsa-lib lib32-alsa-plugins
   gimp inkscape carla ark qbittorrent prismlauncher protontricks kamoso
   arch-audit informant audit
+  pacman-contrib      # khione-tidy-packages removes old downloads with it
 )
 
 # The installer adds graphics drivers for the GPU it finds; Steam's 32-bit games need

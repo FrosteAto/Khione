@@ -230,7 +230,7 @@ flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flat
   echo "WARNING: couldn't add Flathub, where Flatpak apps come from. Add it with: flatpak remote-add flathub https://flathub.org/repo/flathub.flatpakrepo"
 
 section "Installing yay"
-configure_go_build_cache
+configure_package_builds
 install_yay "$ARCH_USER"
 
 section "Installing AUR packages"
@@ -240,6 +240,7 @@ section "Installing Flatpak packages"
 install_flatpak_packages FLATPAK_PACKAGES
 
 install_window_library "$REPO_ROOT/common/ui"
+configure_package_tidying "$REPO_ROOT/common/packages"
 
 section "Configuring services and firewall"
 configure_home_assistant "${HOME_ASSISTANT_UNIT_REL:+$REPO_ROOT/$HOME_ASSISTANT_UNIT_REL}"
@@ -344,6 +345,9 @@ fi
 # Every edition has its own steps and tools in editions/<mode>/welcome.
 install_welcome_and_hub "$ARCH_USER" "$REPO_ROOT/common" "$REPO_ROOT/editions/$MODE_NAME/welcome"
 configure_dashboard_launcher "$ARCH_USER" "${DASHBOARD_LAUNCHER_DIR_REL:+$REPO_ROOT/$DASHBOARD_LAUNCHER_DIR_REL}"
+
+section "Cleaning up"
+clean_up_after_install
 
 if [[ "$SETUP_SECURITY_HARDENING" == "true" ]]; then
   section "Taking the first picture of the system's files"

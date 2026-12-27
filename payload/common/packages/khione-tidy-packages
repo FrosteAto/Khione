@@ -1,0 +1,25 @@
+#!/bin/bash
+# Old package downloads. pacman and yay keep every one there has ever been, which on a PC
+# in daily use came to 130 GB. This keeps what's installed and the version before it, in
+# case an update has to be undone.
+set -euo pipefail
+
+if [[ -e /var/lib/pacman/db.lck ]] || pgrep -x makepkg >/dev/null; then
+  echo "Something is being installed right now, so this waits until next week."
+  exit 0
+fi
+
+paccache -rk2    # what's installed, and one to go back to
+paccache -ruk0   # what isn't installed any more
+
+while IFS=: read -r user _ uid gid _ home _; do
+  if ((uid < 1000 || uid >= 65534)) || [[ ! -d "$home/.cache" ]]; then continue; fi
+  # A build's folder is only worth something for as long as its package may have to be put back.
+  # Go's downloads are read-only, so they have to be made writable before they can go.
+  setpriv --reuid="$uid" --regid="$gid" --clear-groups bash -c '
+    if [[ -d "$1/yay" ]]; then
+      find "$1/yay" -mindepth 1 -maxdepth 1 -type d -mtime +30 -exec rm -rf {} +
+    fi
+    if [[ -d "$1/go" ]]; then chmod -R u+w "$1/go"; rm -rf "$1/go"; fi
+  ' _ "$home/.cache" || echo "Not everything of $user's could be removed."
+done < <(getent passwd)

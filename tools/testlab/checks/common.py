@@ -120,7 +120,13 @@ def leftovers(m):
     found = [f"/etc/sudoers.d/{name}" for name in m.lines("ls /etc/sudoers.d") if "installer" in name]
     found += m.lines("grep -rl NOPASSWD /etc/sudoers /etc/sudoers.d | xargs -r grep -l '^[^#]*NOPASSWD'")
     found += m.lines("ls -d /opt/khione/.git /tmp/yay 2>/dev/null")
+    found += m.lines(f"""pacman -Qdtq; pacman -Qq | grep -- '-debug$'
+      find /var/cache/pacman/pkg /home/{USER}/.cache/yay -name '*.pkg.tar.*' 2>/dev/null | head -5
+      ls -d /home/{USER}/{{.cache/{{go,go-build}},.cargo,.bun,go}} 2>/dev/null""")
     wrong_if(found, "Found")
+    if m.text("systemctl is-active khione-tidy-packages.timer") != "active":
+        raise Wrong("Old downloads won't be removed later on")
+    return m.text("df -h --output=used / | tail -1") + " in use"
 
 
 @check("The home folder has only the usual folders in sight", "start", "restart")

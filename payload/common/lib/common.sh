@@ -109,19 +109,51 @@ install_official_packages() {
   sudo pacman -S --needed --noconfirm "${official[@]}"
 }
 
-# Go's default GOPATH is a visible ~/go, and AUR builds of Go programs (yay
-# itself, crowdsec) fill it with over a gigabyte of modules. makepkg reads
-# this drop-in for every build, yay's included, so they cache in ~/.cache/go.
-# Go also builds in /tmp, which is held in memory: half of it, so 4 GB on an
-# 8 GB machine. crowdsec needs more, and its build stopped with "no space left".
-configure_go_build_cache() {
-  echo "Pointing Go builds at ~/.cache/go and /var/tmp..."
-  sudo install -Dm644 /dev/stdin /etc/makepkg.conf.d/khione-go.conf <<'EOF'
+# Settings for everything built from the AUR; makepkg reads this for every build, yay's included.
+# Go's default GOPATH is a visible ~/go, and AUR builds of Go programs (yay itself, crowdsec)
+# fill it with over a gigabyte of modules. Go also builds in /tmp, which is held in memory: half
+# of it, so 4 GB on an 8 GB machine. crowdsec needs more, and its build stopped with "no space
+# left". Arch's own settings also make a second package of each, with symbols for debuggers.
+configure_package_builds() {
+  echo "Setting up how AUR packages are built..."
+  sudo rm -f /etc/makepkg.conf.d/khione-go.conf  # its name in older versions
+  sudo install -Dm644 /dev/stdin /etc/makepkg.conf.d/khione.conf <<'EOF'
 # Khione: Go builds keep their module cache in ~/.cache/go, not a visible ~/go,
 # and their temporary files on the disk instead of in memory.
 export GOPATH="${XDG_CACHE_HOME:-$HOME/.cache}/go"
 export GOTMPDIR=/var/tmp
+# No extra "-debug" package with each one.
+OPTIONS+=(!debug)
 EOF
+}
+
+# pacman and yay never throw a download away by themselves.
+configure_package_tidying() {
+  local assets_dir="$1"
+  echo "Setting up the weekly removal of old package downloads..."
+  sudo install -Dm755 "$assets_dir/khione-tidy-packages" /usr/local/bin/khione-tidy-packages
+  sudo install -m644 "$assets_dir"/khione-tidy-packages.{service,timer} /etc/systemd/system/
+  systemctl_live daemon-reload
+  sudo systemctl enable khione-tidy-packages.timer
+}
+
+# What was only needed to install: every package's download, programs that only built others,
+# and those builds. From the ISO, all of it came from this install. On a PC that was there
+# already some may be somebody's, so there it's left to khione-tidy-packages.
+clean_up_after_install() {
+  in_chroot || return 0
+  echo "Removing what was only needed to install..."
+  local unneeded
+  mapfile -t unneeded < <(pacman -Qdtq)
+  if ((${#unneeded[@]})); then
+    sudo pacman -Rns --noconfirm "${unneeded[@]}" || echo "WARNING: these could be removed: ${unneeded[*]}"
+  fi
+  sudo find /var/cache/pacman/pkg -mindepth 1 -delete
+  # yay's own list of versions stays: it's how it knows when a -git package has changed.
+  if [[ -d "$USER_HOME/.cache/yay" ]]; then
+    sudo find "$USER_HOME/.cache/yay" -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
+  fi
+  sudo rm -rf "$USER_HOME"/.cache/{go,go-build,pip} "$USER_HOME"/.{bun,cargo}
 }
 
 install_yay() {

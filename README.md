@@ -54,7 +54,7 @@ Role       Gaming + dev + creative
 DE         KDE Plasma
 Terminal   kitty
 Est. Size  ~34 GB
-Packages   90 (pacman)
+Packages   91 (pacman)
 ```
 Khione Desktop is a full daily-driver environment with programming, productivity, gaming, and creative tools already installed.
 
@@ -309,7 +309,7 @@ Role       Always-on kiosk
 DE         KDE Plasma
 Terminal   kitty
 Est. Size  ~10.5 GB
-Packages   37 (pacman)
+Packages   38 (pacman)
 ```
 
 Node is... minimal. Its entire job is to show the Server's dashboard on a dedicated screen - and it shares the same ufw firewall baseline as the other editions. It's theme is pretty cute though.
@@ -342,7 +342,7 @@ Role       Ultra-Lightweight, build-it-yourself
 DE         Xfce
 Terminal   kitty
 Est. Size  ~7 GB
-Packages   51 (pacman)
+Packages   52 (pacman)
 ```
 
 ULW means Ultra-Lightweight. It uses Xfce instead of KDE Plasma, and otherwise comes as a pretty much blank slate.  Just the bare essentials like a file manager and browser.

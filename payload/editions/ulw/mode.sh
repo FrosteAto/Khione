@@ -14,6 +14,7 @@ OFFICIAL_PACKAGES=(
   playerctl pipewire-pulse wireplumber network-manager-applet adw-gtk-theme picom
   xfce4-screenshooter xfce4-taskmanager
   arch-audit informant audit
+  pacman-contrib      # khione-tidy-packages removes old downloads with it
 )
 
 AUR_PACKAGES=( aide )

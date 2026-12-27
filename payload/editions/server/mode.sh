@@ -15,7 +15,7 @@ OFFICIAL_PACKAGES=(
   pyside6             # Khione's own windows
   noto-fonts noto-fonts-cjk noto-fonts-emoji ttf-dejavu ttf-jetbrains-mono
   samba cockpit smartmontools
-  pacman-contrib
+  pacman-contrib      # checkupdates for the dashboard, and khione-tidy-packages
   arch-audit          # feeds khione-system's security_updates/security_detail attributes AND the daily CVE-check timer
   docker              # runs the Home Assistant container
   docker-compose      # the `docker compose` plugin -- Immich's multi-container stack

@@ -1,0 +1,12 @@
+[Unit]
+Description=Remove old package downloads
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/khione-tidy-packages
+Nice=19
+IOSchedulingClass=idle
+PrivateNetwork=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ReadWritePaths=/var/cache/pacman -/home
