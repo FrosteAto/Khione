@@ -36,6 +36,10 @@ echo "$iso_label" >"$out/$iso_name-$iso_version-x86_64.iso"
 """
 
 
+LEFT_BEHIND = ("payload/common/ui/__pycache__/khione_ui.pyc",
+               "payload/editions/desktop/dotfiles/config/obs-studio/plugin_config/obs-websocket/config.json")
+
+
 def tracked():
     names = subprocess.run(["git", "-C", REPO, "ls-files", "-z", "build-iso.sh", "install.sh", "payload", "iso-common"],
                            capture_output=True, text=True, check=True).stdout.split("\0")
@@ -53,9 +57,12 @@ class Iso(unittest.TestCase):
             (cls.repo / name).parent.mkdir(parents=True, exist_ok=True)
             if os.path.lexists(REPO / name):
                 shutil.copy2(REPO / name, cls.repo / name, follow_symlinks=False)
-        # What running the tests leaves behind, which isn't for anyone's ISO.
-        (cls.repo / "payload/common/ui/__pycache__").mkdir()
-        (cls.repo / "payload/common/ui/__pycache__/khione_ui.pyc").write_text("x")
+        # What running the tests and apps leaves behind, which isn't for anyone's ISO.
+        for name in LEFT_BEHIND:
+            (cls.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (cls.repo / name).write_text("x")
+        shutil.copy2(REPO / ".gitignore", cls.repo)
+        subprocess.run(["git", "init", "-q", cls.repo], check=True)
         (cls.folder / "bin").mkdir()
         (cls.folder / "bin/mkarchiso").write_text(MKARCHISO)
         (cls.folder / "bin/mkarchiso").chmod(0o755)
@@ -130,6 +137,15 @@ class OneAtATime(Iso):
         shutil.rmtree(self.repo / "out")
         self.assertEqual(self.build("node").returncode, 0)
         self.assertEqual([path.name for path in (self.repo / "out").iterdir()], ["Khione_Node.iso"])
+
+    def test_from_a_copy_without_git(self):
+        shutil.move(self.repo / ".git", self.folder / "git")
+        self.addCleanup(shutil.move, self.folder / "git", self.repo / ".git")
+        self.assertEqual(self.build("node").returncode, 0)
+        inside = self.kept("node", "airootfs/root/installer-src")
+        there = {str(path.relative_to(inside)) for path in inside.rglob("*") if path.is_symlink() or not path.is_dir()}
+        self.assertEqual({name for name in tracked() if name.startswith("payload/")} - there, set())
+        self.assertFalse([name for name in there if "__pycache__" in name])
 
     def test_an_edition_that_isnt_one(self):
         done = self.build("dekstop")

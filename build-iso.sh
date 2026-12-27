@@ -24,7 +24,7 @@ cleanup() {
 	rm -rf "$TMP_PROFILE_ROOT"
 }
 
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
 
 # Per-edition values that vary across the otherwise-identical archiso profile:
 # edition name, iso_label suffix, archinstall hostname, kernel package.
@@ -39,21 +39,26 @@ render_template() {
 		"$template" > "$dest"
 }
 
+# Copies files and folders of this one into another, without what git ignores:
+# apps and tests leave things behind here, and once there was a password in one.
+# A copy downloaded without git only has what belongs.
+copy_without_ignored() {
+	local dest="$1"
+	shift
+	if [[ -e "$REPO_ROOT/.git" ]]; then
+		git -c safe.directory="$REPO_ROOT" -C "$REPO_ROOT" ls-files -z --cached --others --exclude-standard -- "$@"
+	else
+		(cd "$REPO_ROOT" && find "$@" -name __pycache__ -prune -o ! -type d -print0)
+	fi | tar -C "$REPO_ROOT" --null --files-from=- --ignore-failed-read -cf - | tar -C "$dest" -xf -
+}
+
 prepare_profile() {
 	local edition="$1" iso_label_suffix="$2" hostname="$3" kernel="$4"
 	local dest_profile="$TMP_PROFILE_ROOT/iso-$edition"
 	local installer_dir="$dest_profile/airootfs/root/installer-src"
 
-	rm -rf "$dest_profile"
 	mkdir -p "$dest_profile"
-
-	tar \
-		--exclude='work' \
-		--exclude='x86_64' \
-		--exclude='airootfs/root/installer-src' \
-		--exclude='*.tmpl' \
-		--exclude='splash-variants' \
-		-C "$ISO_COMMON" -cf - . | tar -C "$dest_profile" -xf -
+	tar --exclude='*.tmpl' --exclude='splash-variants' -C "$ISO_COMMON" -cf - . | tar -C "$dest_profile" -xf -
 
 	# Per-edition boot splash: same cat icon, edition-specific wordmark.
 	cp "$ISO_COMMON/splash-variants/splash-$edition.png" "$dest_profile/syslinux/splash.png"
@@ -66,13 +71,8 @@ prepare_profile() {
 		"$dest_profile/airootfs/root/arch-install-config.json" "$edition" "$iso_label_suffix" "$hostname" "$kernel"
 	chmod 644 "$dest_profile/airootfs/root/arch-install-config.json"
 
-	rm -rf "$installer_dir"
-	mkdir -p "$installer_dir/payload"
-
-	cp -a "$REPO_ROOT/install.sh" "$installer_dir/install.sh"
-	cp -a "$REPO_ROOT/payload/." "$installer_dir/payload/"
-	# Left behind by running the tests, with this computer's folder names inside.
-	find "$installer_dir" -name __pycache__ -type d -prune -exec rm -rf {} +
+	mkdir -p "$installer_dir"
+	copy_without_ignored "$installer_dir" install.sh payload
 	chmod -R a+rX "$installer_dir"
 }
 
@@ -109,31 +109,6 @@ for edition in "${EDITIONS[@]}"; do
 	prepare_profile "$edition" "$suffix" "$hostname" "$kernel"
 done
 
-for edition in "${EDITIONS[@]}"; do
-	"${AS_BUILDER[@]}" mkarchiso -v -w "$WORK_ROOT/work-$edition" -o "$OUT_DIR" "$TMP_PROFILE_ROOT/iso-$edition"
-	# mkarchiso's work dir holds a full airootfs copy plus squashfs staging,
-	# several GB per edition. Clean it up right after this edition's build
-	# instead of leaving it to pile up in RAM across all 4 editions (confirmed
-	# live: that's what was eating 20+GB permanently -- nothing used to free it
-	# until next reboot or a manual rm).
-	"${AS_OWNER[@]}" rm -rf "$WORK_ROOT/work-$edition"
-done
-
-rename_iso() {
-	local pattern="$1"
-	local target_name="$2"
-	local source_iso
-
-	source_iso="$(ls -1t "$OUT_DIR"/$pattern 2>/dev/null | head -n 1 || true)"
-	if [[ -z "$source_iso" ]]; then
-		echo "WARNING: No ISO matched pattern '$pattern' in $OUT_DIR"
-		return 0
-	fi
-
-	rm -f "$OUT_DIR/$target_name"
-	mv "$source_iso" "$OUT_DIR/$target_name"
-}
-
 declare -A ISO_NAME=(
 	[desktop]="Khione_Desktop.iso"
 	[server]="Khione_Server.iso"
@@ -141,7 +116,12 @@ declare -A ISO_NAME=(
 	[ulw]="Khione_ULW.iso"
 )
 for edition in "${EDITIONS[@]}"; do
-	rename_iso "Khione-$edition-*.iso" "${ISO_NAME[$edition]}"
+	rm -f "$OUT_DIR/Khione-$edition-"*.iso
+	"${AS_BUILDER[@]}" mkarchiso -v -w "$WORK_ROOT/work-$edition" -o "$OUT_DIR" "$TMP_PROFILE_ROOT/iso-$edition"
+	# Several GB per edition, which may be in RAM.
+	"${AS_OWNER[@]}" rm -rf "$WORK_ROOT/work-$edition"
+	# mkarchiso puts the date in the name.
+	mv -f "$OUT_DIR/Khione-$edition-"*.iso "$OUT_DIR/${ISO_NAME[$edition]}"
 done
 
 ls -lah "$OUT_DIR"
