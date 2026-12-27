@@ -380,7 +380,7 @@ const PAGE_SHELL_HTML = `
            actually sit in a row, and a full-width-spanning sibling here kept
            3+ extra tracks "non-empty" so they never collapsed, leaving the
            Identity/Macros/Logistics row stuck narrow with dead space beside
-           it on a wide screen (confirmed via a real rendered screenshot) -->
+           it on a wide screen -->
       <fieldset class="group content">
         <legend><div class="icon-badge badge-1"><span class="blob"></span><svg class="icon"><use href="#ic-pot"/></svg></div>Ingredients &amp; instructions</legend>
         <div class="field-row">

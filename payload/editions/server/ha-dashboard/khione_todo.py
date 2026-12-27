@@ -129,9 +129,7 @@ def khione_todo_delete_card(id=None):
         log.error("khione_todo_delete_card: missing id")
         return
     cards = load_cards()
-    # pyscript's restricted interpreter doesn't implement bare generator
-    # expressions (confirmed live: NotImplementedError ast_generatorexp) --
-    # needs the explicit list brackets, same as khione_meals.py's any([...]).
+    # A list, as pyscript can't run generator expressions.
     if not any([c["id"] == cid for c in cards]):
         log.error(f"khione_todo_delete_card: no card with id {cid!r}")
         return

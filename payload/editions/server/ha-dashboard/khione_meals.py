@@ -1,10 +1,7 @@
 """Khione Meals: 12-week recipe rotation, macros, weigh-in tracking.
 
-Ported from the Glance-based glance-meals / glance-weight-server scripts.
 Data lives under /config/meals/ (recipes.json, meal-plan.json,
-weight-log.json, weight-profile.json) -- same shapes as the Glance
-versions, so a straight file copy from /var/lib/glance/*.json carries
-everything over.
+weight-log.json, weight-profile.json).
 
 Everything above the "pyscript glue" marker below is plain Python with no
 pyscript dependency -- testable with a normal python3 interpreter. Only

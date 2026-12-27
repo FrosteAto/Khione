@@ -724,7 +724,7 @@ def main():
             sys.exit("Steam hasn't been opened yet. Open it once first.")
         build(files, "client.css", header)
     elif mode == "web":
-        # shortcut: store chunk~*.css names change on Valve deploys; stale ones 404 and are skipped
+        # Valve renames the store's chunk~*.css now and then. The old names are skipped.
         for site in ("store", "community"):
             with tempfile.TemporaryDirectory() as tmp:
                 paths = []

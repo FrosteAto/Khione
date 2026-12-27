@@ -1,30 +1,11 @@
 #!/bin/bash
-# discord-launcher-guard: keeps Discord's launcher forcing --ozone-platform=x11.
+# discord-launcher-guard: keeps Discord starting through Khione's own launcher.
 #
-# WHY THIS EXISTS (2026-09-11): Discord boots via
-# ~/.local/share/applications/discord.desktop, which overrides the vanilla
-# /usr/share/applications/discord.desktop shipped by the pacman package to add
-# --ozone-platform=x11 (native Wayland ozone renders Discord's window far too
-# small with its current Electron build -- a separate, known-bad path, don't
-# switch back without re-testing). ~/.local/bin/discord is a second, matching
-# override for anyone launching `discord` from a terminal (shadows
-# /usr/bin/discord in PATH).
-#
-# Electron apps -- Discord included -- sometimes call `xdg-desktop-menu
-# install` on self-update to refresh their .desktop entry, which can silently
-# overwrite our override with Discord's stock version and drop the x11 flag,
-# quietly reintroducing the scaling bug on the next boot. This guard re-checks
-# both files any time either changes (or once at login) and restores them if
-# drifted, so a Discord self-update or package update can't undo the fix. It
-# does NOT touch monitor/output scale.
-#
-# UPDATED (2026-11-07): ~/.local/bin/discord is no longer a dumb 1-line x11
-# wrapper -- it's now a supervising launcher that auto-recovers from a
-# BetterDiscord patch breaking Discord's startup (see that file's own
-# header). discord.desktop's Exec= now points there too instead of calling
-# /usr/bin/discord directly, so both launch paths go through supervision.
-# The checks below compare it with THAT wrapper, not just the x11 flag -- a
-# bare x11-only wrapper or an older version is drift, same as a missing one.
+# On Wayland Discord draws its window far too small, so it has to be told to use
+# X11. Two files see to that: discord.desktop, for the menu and the panel, and
+# ~/.local/bin/discord, for a terminal, which the first one runs. Discord writes
+# its own discord.desktop back when it updates itself, so this runs at login and
+# whenever either file changes, and puts back what isn't as it should be.
 
 set -euo pipefail
 
@@ -66,41 +47,18 @@ fi
 wrapper_text() {
     cat <<'EOF'
 #!/bin/bash
-# Launches Discord with x11 ozone, then supervises its own log output for a
-# silent hang before handing control back.
+# Starts Discord on X11, and starts it again without BetterDiscord if it freezes.
 #
-# WHY THIS EXISTS (2026-11-07): a Discord launch once froze on the splash
-# screen for 25+ minutes with zero indication to the user -- the process
-# stayed alive but stopped logging anything entirely. First guess was a
-# BetterDiscord patch throwing "Uncaught TypeError: i.A is not a constructor"
-# and breaking init. That guess was WRONG: a healthy Discord boot logs that
-# exact same line too (confirmed by testing with BetterDiscord disabled --
-# still logged it, booted fine regardless, reached renderer-full-interactive
-# and ran normally). It's routine, non-fatal noise, not a crash signature.
+# When an update to Discord breaks BetterDiscord, the splash screen can stay up
+# for good. Discord says something in its log every few seconds while it's all
+# right, whatever errors are in between, so a freeze is SILENCE_LIMIT seconds of
+# nothing with the splash screen still up. (Signed out, it's quiet too, but then
+# its page is up.)
 #
-# What actually distinguishes the real hang is total silence: a healthy
-# client keeps emitting ambient log activity (RunningGameStore polling etc.)
-# roughly every 5-10s indefinitely, hang or no "Uncaught". So detection here
-# is: did logging go fully quiet for SILENCE_LIMIT seconds anywhere in the
-# startup window. This also means it isn't tied to one specific error string
-# -- it should catch a differently-worded future hang too.
-#
-# Silence only counts while the splash screen is still up, though (2026-12-26):
-# signed out, a healthy Discord shows its sign-in page and says nothing more.
-#
-# On detecting a hang, this script's first guess is still BetterDiscord
-# (common pattern: injected mods breaking after an app update) -- it takes
-# BetterDiscord out of Discord and relaunches once, clean. Renaming its asar
-# isn't enough: Discord then stops at a fatal error, as its index.js still
-# asks for the file. The note it leaves keeps betterdiscord-guard.sh from
-# putting BetterDiscord straight back. If the clean relaunch ALSO hangs,
-# BetterDiscord wasn't the cause -- it gives up retrying rather than
-# thrashing, and says so via notify-send.
-#
-# Lives in ~/.local/bin (ahead of /usr/bin in PATH) so it shadows the
-# pacman-owned /usr/bin/discord bootstrap. discord.desktop's Exec= also
-# points here (see discord-launcher-guard.sh's write_desktop()), so both the
-# app-menu/taskbar launch and a terminal `discord` get the same supervision.
+# BetterDiscord is taken out of Discord for the second start: without its asar
+# alone, Discord stops with an error. The note this leaves (BD_OFF) keeps
+# betterdiscord-guard.sh from putting it straight back. If Discord freezes again,
+# it wasn't BetterDiscord, and this says so and stops trying.
 
 REAL=/usr/bin/discord
 BD_OFF="$HOME/.config/BetterDiscord/off-after-a-freeze"  # betterdiscord-guard.sh looks for this too

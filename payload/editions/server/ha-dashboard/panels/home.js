@@ -164,8 +164,7 @@ main{ flex:1 1 auto; display:grid; grid-template-columns: 1.65fr 1fr; gap: 1.4re
 .weather-main, .hero-note, .weather-stats, .clothing-head{ position:relative; z-index:1; }
 
 /* Wind compass -- a small dial next to the wind reading, needle rotated
-   to the real wind_bearing attribute (confirmed present on this HA
-   instance's weather entity, unlike a forecast attribute). */
+   to the weather's wind_bearing. */
 .wind-stat{ display:flex; align-items:center; gap:.6rem; }
 .wind-compass{ width:30px; height:30px; flex:none; }
 .wc-ring{ fill:none; stroke:rgba(var(--ink-rgb),.25); stroke-width:1; }
