@@ -135,7 +135,7 @@ EOF
       fi
     done
   } | sudo tee /etc/fail2ban/jail.d/99-khione.conf >/dev/null
-  sudo systemctl enable fail2ban.service
+  switch_on fail2ban.service
   systemctl_live restart fail2ban.service
 }
 
@@ -157,7 +157,7 @@ configure_crowdsec() {
 Wants=network-online.target
 After=network-online.target khione-post-boot-tasks.service
 EOF
-  sudo systemctl enable crowdsec.service
+  switch_on crowdsec.service
   # The rest is in its own files and accounts, and may have been changed there since. If a new
   # version needs any of it done again, that's a one-off step.
   updating && return 0
@@ -181,7 +181,7 @@ EOF
       # sed argument, so the key never appears in `ps` output.
       printf 's/^api_key: *$/api_key: %s/\n' "$key" | sudo sed -i -f /dev/stdin "$bouncer_cfg"
     fi
-    sudo systemctl enable crowdsec-firewall-bouncer.service
+    switch_on crowdsec-firewall-bouncer.service
     systemctl_live restart crowdsec-firewall-bouncer.service
   fi
 
@@ -252,7 +252,7 @@ configure_file_integrity_monitoring() {
   sudo sed -i 's|^/boot\s\+NORMAL$|/boot DATAONLY|' /etc/aide.conf
 
   # The package brings the daily check itself: `journalctl -u aidecheck`.
-  sudo systemctl enable aidecheck.timer
+  switch_on aidecheck.timer
 }
 
 # The first picture of the system's files, which the daily check compares with. It's the last
@@ -290,7 +290,7 @@ configure_auditd() {
     done
   } | sudo tee /etc/audit/rules.d/99-khione.rules >/dev/null
   echo "-e 2" | sudo tee /etc/audit/rules.d/999-khione-finalize.rules >/dev/null
-  sudo systemctl enable auditd.service
+  switch_on auditd.service
 
   if in_chroot; then
     return 0   # the kernel here is the installer's
@@ -391,11 +391,11 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 EOF
-    sudo systemctl enable khione-arch-audit-check.timer
+    switch_on khione-arch-audit-check.timer
   fi
 
   systemctl_live daemon-reload
-  sudo systemctl enable khione-auto-update.timer
+  switch_on khione-auto-update.timer
 }
 
 # ---------------------------------------------------------------------
@@ -568,5 +568,5 @@ ExecStart=/usr/local/bin/khione-post-boot-tasks
 WantedBy=multi-user.target
 EOF
   systemctl_live daemon-reload
-  sudo systemctl enable khione-post-boot-tasks.service
+  switch_on khione-post-boot-tasks.service
 }

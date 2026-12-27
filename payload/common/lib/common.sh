@@ -158,7 +158,7 @@ configure_package_tidying() {
   sudo install -Dm755 "$assets_dir/khione-tidy-packages" /usr/local/bin/khione-tidy-packages
   sudo install -m644 "$assets_dir"/khione-tidy-packages.{service,timer} /etc/systemd/system/
   systemctl_live daemon-reload
-  sudo systemctl enable khione-tidy-packages.timer
+  switch_on khione-tidy-packages.timer
 }
 
 # What was only needed to install: every package's download, programs that only built others,
@@ -291,12 +291,22 @@ systemctl_live() {
   sudo systemctl "$@"
 }
 
+# Switches a service on. In an update, one that somebody has masked stays off: systemctl refuses to
+# switch those on, which would be the end of the update.
+switch_on() {
+  if updating && [[ "$(readlink "/etc/systemd/system/$1")" == /dev/null ]]; then
+    echo "$1 is masked, so it stays off."
+    return 0
+  fi
+  sudo systemctl enable "$1"
+}
+
 enable_services() {
   local -n svcs="$1"
   [ ${#svcs[@]} -eq 0 ] && return 0
   echo "Enabling services..."
   for s in "${svcs[@]}"; do
-    sudo systemctl enable "$s"
+    switch_on "$s"
   done
 }
 
@@ -890,7 +900,7 @@ EOF
       /usr/local/bin/khione-immich-docker-user-lockdown
   fi
   systemctl_live daemon-reload
-  sudo systemctl enable khione-docker-user-lockdown.service
+  switch_on khione-docker-user-lockdown.service
   systemctl_live restart khione-docker-user-lockdown.service
 }
 
