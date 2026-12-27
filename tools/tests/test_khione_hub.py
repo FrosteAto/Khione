@@ -11,9 +11,12 @@ import importlib.util
 import json
 import os
 import re
+import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -31,6 +34,58 @@ try:
     import PySide6
 except ImportError:
     PySide6 = None
+
+
+# Opens one of the windows Xfce gets, presses everything in it and tells what it saw. GTK draws
+# itself for a web browser, which needs no screen, and nobody has to be looking.
+GTK = """
+import importlib.machinery, importlib.util, json, sys
+program, folder, library = sys.argv[1:]
+sys.dont_write_bytecode = True
+sys.path.insert(0, library)
+import khione_launch  # before the program finds one that's installed here
+import gi
+gi.require_version("Adw", "1")
+gi.require_version("Gtk", "4.0")
+from gi.repository import Adw, GLib, Gtk
+loader = importlib.machinery.SourceFileLoader("window", program)
+window = importlib.util.module_from_spec(importlib.util.spec_from_loader("window", loader))
+loader.exec_module(window)
+seen = {"ran": []}
+window.run = lambda tool: seen["ran"].append(tool["label"])
+
+def inside(widget):
+    yield widget
+    child = widget.get_first_child()
+    while child:
+        yield from inside(child)
+        child = child.get_next_sibling()
+
+def look():
+    top, = Gtk.Window.list_toplevels()
+    shown = [widget for widget in inside(top) if widget.get_mapped()]
+    seen["text"] = [widget.get_text() for widget in shown if isinstance(widget, Gtk.Label)]
+    seen["pictures"] = [widget.get_height() for widget in shown if isinstance(widget, Gtk.Picture) and widget.get_paintable()]
+    for widget in shown:
+        if isinstance(widget, Adw.ActionRow) and widget.get_activatable():
+            widget.activate()
+        elif isinstance(widget, Gtk.Button) and widget.get_label() and widget.get_sensitive():
+            widget.emit("clicked")
+    top.close()
+
+GLib.timeout_add(1000, look)
+with open(f"{folder}/welcome.json") as file:
+    welcome = json.load(file)
+code = window.gtk_window(folder, window.groups(folder) if "groups" in dir(window) else welcome)
+print(json.dumps(seen))
+sys.exit(code)
+"""
+try:
+    import gi
+    gi.require_version("Adw", "1")
+    BROADWAY = shutil.which("gtk4-broadwayd")
+except (ImportError, ValueError):
+    BROADWAY = None
 
 
 def load(path, name):
@@ -321,6 +376,50 @@ class Launch(unittest.TestCase):
     def test_a_job_that_is_a_plain_command(self):
         self.assertEqual(launch.do({"job": ["true"]}), ("Done.", None))
         self.assertEqual(launch.do({"job": ["sh", "-c", "echo first; echo why >&2; exit 3"]}), ("That didn't work: why", None))
+
+
+@unittest.skipUnless(BROADWAY, "GTK 4 and libadwaita aren't installed")
+class OnXfce(Installed):
+    def open(self, program):
+        """What ULW's own copy of a window shows, and what pressing everything in it starts."""
+        with tempfile.TemporaryDirectory() as run, socket.create_server(("127.0.0.1", 0)) as free:
+            port = free.getsockname()[1]
+            free.close()
+            screen = subprocess.Popen([BROADWAY, "--address=127.0.0.1", f"--port={port}", ":7"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                      env={"PATH": "/usr/bin", "XDG_RUNTIME_DIR": run})
+            try:
+                until = time.monotonic() + 10
+                while not (Path(run) / "broadway8.socket").exists() and time.monotonic() < until:
+                    time.sleep(0.05)
+                root = self.roots["ulw"]
+                done = subprocess.run([sys.executable, "-I", "-c", GTK, root / f"usr/local/bin/{program}", root / "usr/local/share/khione/welcome",
+                                       PAYLOAD / "common/ui"], capture_output=True, text=True, timeout=60,
+                                      env={"PATH": "/usr/bin", "XDG_RUNTIME_DIR": run, "HOME": run, "GDK_BACKEND": "broadway", "BROADWAY_DISPLAY": ":7",
+                                           "XDG_DATA_DIRS": f"{root}/usr/share:/usr/share", "XDG_DATA_HOME": f"{root}/home/tester/.local/share",
+                                           "GSETTINGS_BACKEND": "memory", "DBUS_SESSION_BUS_ADDRESS": "disabled:", "LANG": "C.UTF-8"})
+            finally:
+                screen.terminate()
+                screen.wait()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def test_the_hub(self):
+        seen = self.open("khione-hub")
+        content = self.roots["ulw"] / "usr/local/share/khione/welcome"
+        with mock.patch.dict(os.environ, {"XDG_DATA_DIRS": str(self.roots["ulw"] / "usr/share")}):
+            tools = [tool for _, tools in hub.groups(content) for tool in tools]
+        self.assertGreater(len(tools), 2)
+        self.assertEqual(seen["ran"], [tool["label"] for tool in tools])
+        for tool in tools:
+            self.assertIn(tool["text"], seen["text"])
+        self.assertEqual(seen["pictures"], [64])
+
+    def test_the_welcome(self):
+        seen = self.open("khione-welcome")
+        steps = json.loads((PAYLOAD / "editions/ulw/welcome/welcome.json").read_text())
+        self.assertEqual(seen["ran"], [button["label"] for step in steps["steps"] for button in step["buttons"]])
+        for text in (steps["title"], steps["intro"], *(step["text"] for step in steps["steps"])):
+            self.assertIn(text, seen["text"])
 
 
 class FirstLogin(unittest.TestCase):

@@ -18,6 +18,8 @@ REPO = Path(__file__).resolve().parents[2]
 PAYLOAD = REPO / "payload"
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 try:
+    from PySide6.QtCore import QBuffer, Qt
+    from PySide6.QtGui import QPixmap
     from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QLineEdit, QMessageBox, QPushButton, QRadioButton
 except ImportError:
     raise SystemExit("OK: skipped, PySide6 isn't installed")
@@ -63,6 +65,33 @@ def set_up():
 sys.exit(ks.main(ABOUT, set_up))
 """
 
+# Everything a tool can show that doesn't ask for anything.
+SHOWS = TOOL.split("def set_up")[0].replace('"steps": ["Ask", "End"]', '"again": "Add Another", "steps": ["Show"]') + """
+import base64, subprocess
+real = subprocess.run
+def run(command, **rest):  # qrencode, which only the server has
+    if command[0] != "qrencode":
+        return real(command, **rest)
+    assert rest["input"] == b"[Interface]\\nPrivateKey = secret\\n", rest
+    return subprocess.CompletedProcess(command, 0, base64.b64decode(PICTURE))
+subprocess.run = run
+def set_up():
+    ks.step(1, ABOUT["steps"])
+    print("a program's own words")
+    ks.log("for the curious")
+    ks.steps("Open the box", "Close the box")
+    ks.open_link("Sign in there", "https://example.org/sign-in")
+    if not ks.ask_yes("Did you?", False):
+        return 5
+    nickname = ks.ask("Nickname", optional=True)
+    ks.finish("Ready" + nickname)
+    ks.pages([("Jellyfin", "http://10.73.0.1:8096", "Films")])
+    ks.copyable("Key", "abc def")
+    ks.device_config("phone.conf", "[Interface]\\nPrivateKey = secret\\n")
+    return 0
+sys.exit(ks.main(ABOUT, set_up))
+"""
+
 
 class Windows(unittest.TestCase):
     def setUp(self):
@@ -100,8 +129,8 @@ class Windows(unittest.TestCase):
 
 
 class SetupWindow(Windows):
-    def open(self, root=False, as_root='#!/bin/sh\nexec "$@"\n'):
-        self.script("try", TOOL.replace("ROOT", str(root)))
+    def open(self, root=False, as_root='#!/bin/sh\nexec "$@"\n', tool=TOOL):
+        self.script("try", tool.replace("ROOT", str(root)))
         for name, value in (("TOOLS", str(self.tmp)), ("AS_ROOT", self.script("as-root", as_root))):
             patch = mock.patch.object(setup, name, value)
             patch.start()
@@ -171,6 +200,92 @@ class SetupWindow(Windows):
         self.assertIn("Nothing was changed", self.texts(window))
         self.assertIn("Start", self.buttons(window))
         window.close()
+
+    def shows(self):
+        """A window at the question in the middle of SHOWS, with the links it opens and what was copied."""
+        dot = QPixmap(7, 7)
+        dot.fill(Qt.GlobalColor.black)
+        data = QBuffer()
+        dot.save(data, "PNG")
+        self.opened = []
+        patch = mock.patch.object(setup.QDesktopServices, "openUrl", lambda url: self.opened.append(url.toString()))
+        patch.start()
+        self.addCleanup(patch.stop)
+        window = self.open(tool=SHOWS.replace("PICTURE", repr(bytes(data.data().toBase64()))))
+        self.press(window, "Start")
+        self.until(lambda: "Yes" in self.buttons(window), "the question")
+        return window
+
+    def test_what_a_tool_shows(self):
+        window = self.shows()
+        for text in ("Open the box", "2.", "Close the box"):
+            self.assertIn(text, self.texts(window))
+        self.assertTrue(self.buttons(window)["No"].isDefault())
+        self.press(window, "Sign in there")
+        self.assertEqual(self.opened, ["https://example.org/sign-in"])
+        self.assertTrue(window.log.isHidden())
+        self.press(window, "Details")
+        self.assertFalse(window.log.isHidden())
+        self.assertIn("a program's own words", window.log.toPlainText())
+        self.assertIn("for the curious", window.log.toPlainText())
+        self.press(window, "Yes")
+        self.press(window, "Skip")
+        self.until(lambda: window.process is None, "the end")
+        self.assertEqual(window.title.text(), "Ready")
+        for text in ("Jellyfin", "http://10.73.0.1:8096", "Films"):
+            self.assertIn(text, self.texts(window))
+        self.press(window, "Copy")
+        self.assertEqual((app.clipboard().text(), "Copied" in self.buttons(window)), ("abc def", True))
+        self.assertIn(7, [label.pixmap().width() for label in window.findChildren(QLabel)])  # the code to scan
+        self.press(window, "Add Another")
+        self.until(lambda: "Yes" in self.buttons(window), "the question again")
+        self.close_halfway(window)
+
+    def test_a_devices_file_is_for_nobody_else(self):
+        window = self.shows()
+        self.press(window, "Yes")
+        self.press(window, "Skip")
+        self.until(lambda: window.process is None, "the end")
+        file = self.tmp / "phone.conf"
+        with mock.patch.object(setup.QFileDialog, "getSaveFileName", return_value=("", "")) as asked:
+            self.press(window, "Save the File…")
+        self.assertTrue(asked.call_args[0][2].endswith("/phone.conf"))
+        self.assertIn("Save the File…", self.buttons(window))
+        with mock.patch.object(setup.QFileDialog, "getSaveFileName", return_value=(str(file), "")):
+            self.press(window, "Save the File…")
+        self.assertIn("Saved", self.buttons(window))
+        self.assertEqual((file.read_text(), file.stat().st_mode & 0o777), ("[Interface]\nPrivateKey = secret\n", 0o600))
+
+    def test_one_that_stops_without_a_word_shows_the_details(self):
+        window = self.shows()
+        self.press(window, "No")
+        self.until(lambda: window.process is None, "the end")
+        self.assertIn("for the curious", self.texts(window))  # the last thing it said
+        self.assertFalse(window.log.isHidden())
+        self.assertIn("Try Again", self.buttons(window))
+
+    def test_a_folder_can_be_looked_for(self):
+        window = self.open(tool=TOOL.replace('ks.ask_folder("Which folder?", ["/usr"], "/usr", "None of them")', '"-"').replace(
+            "got = []", 'got = []; print(ks.ask_folder("Where?", [], "", "Nowhere"), flush=True)'))
+        self.press(window, "Start")
+        self.choose(window, QRadioButton, "This folder")
+        with mock.patch.object(setup.QFileDialog, "getExistingDirectory", return_value=str(self.tmp)):
+            self.press(window, "Browse…")
+        self.assertEqual(self.boxes(window)[0].text(), str(self.tmp))
+        self.fill(window, "/not/there")
+        self.press(window, "Continue")
+        self.until(lambda: "There's no folder called /not/there" in self.texts(window), "the complaint")
+        self.choose(window, QRadioButton, "Nowhere")
+        self.press(window, "Continue")
+        self.until(lambda: "None" in window.log.toPlainText().split(), "the answer")
+        self.close_halfway(window)
+
+    def test_without_the_password_program(self):
+        window = self.open(root=True)
+        setup.AS_ROOT = str(self.tmp / "gone")
+        self.press(window, "Start")
+        self.until(lambda: window.process is None, "the end")
+        self.assertIn("gone isn't installed.", self.texts(window))
 
     def close_halfway(self, window):
         process = window.process

@@ -20,6 +20,7 @@ import unittest
 import zipfile
 from hashlib import sha256
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 AUDIO = REPO / "payload/editions/desktop/audio"
@@ -65,6 +66,7 @@ exit 0
 YABRIDGECTL = r'''#!/usr/bin/python3 -I
 import os, sys
 from pathlib import Path
+from unittest import mock
 home, args = Path(os.environ["HOME"]), sys.argv[1:]
 with open(os.environ["LOG"], "a") as log:
     print("yabridgectl", *args, file=log)
@@ -562,6 +564,97 @@ class TheWindow(Bottles):
         self.assertEqual(window.step.text(), "That didn't work")
         self.assertEqual(window.hint.text(), "There's no Windows installer or plugin in Presets.zip.")
         self.assertTrue(window.details.isChecked())
+
+    def choosing(self, *files, maker=("Maker", True)):
+        """Stands in for the person at the file window and the question who makes it."""
+        from PySide6.QtWidgets import QFileDialog, QInputDialog
+        files = [str(file) for file in files]
+        for where, name, answer in ((QFileDialog, "getOpenFileNames", (files, "")), (QFileDialog, "getOpenFileName", (files[0] if files else "", "")),
+                                    (QInputDialog, "getItem", maker)):
+            patch = mock.patch.object(where, name, return_value=answer)
+            self.asked = patch.start()  # the last one: who makes it
+            self.addCleanup(patch.stop)
+
+    def test_adding_one_with_the_button(self):
+        os.environ["INSTALLS"] = f"Setup.exe|{VST3}/Synth.vst3"
+        self.bottle("vst-surge")
+        window = self.plugins.Window()
+        self.choosing()
+        window.choose_files()  # closed without choosing
+        self.assertIsNone(window.process)
+        self.choosing(self.file(self.downloads / "Setup.exe"), maker=("Maker", False))
+        window.choose_files()  # changed their mind at the question
+        self.assertIsNone(window.process)
+        self.choosing(self.downloads / "Setup.exe")
+        window.choose_files()
+        self.assertEqual(self.asked.call_args[0][3], ["", "Surge"])
+        self.wait(lambda: window.process is None)
+        self.assertEqual(window.step.text(), "Added: Synth")
+
+    def test_dropping_files_on_the_window(self):
+        from PySide6.QtCore import QMimeData, QUrl
+        os.environ["INSTALLS"] = f"Setup.exe|{VST3}/Synth.vst3"
+        window = self.plugins.Window()
+        self.choosing()
+
+        def dropped(*urls):
+            data = QMimeData()
+            data.setUrls([QUrl(url) for url in urls])
+            event = mock.Mock(mimeData=lambda: data)
+            window.dragEnterEvent(event)
+            if event.acceptProposedAction.called:
+                window.dropEvent(event)
+            return event.acceptProposedAction.called
+
+        self.assertFalse(dropped("https://example.org/Setup.exe"))
+        file = self.file(self.downloads / "Setup.exe")
+        self.assertTrue(dropped(file.as_uri()))
+        self.assertFalse(dropped(file.as_uri()), "it's busy with the first one")
+        self.wait(lambda: window.process is None)
+        self.assertEqual(window.step.text(), "Added: Synth")
+
+    def test_removing_a_maker_asks_first(self):
+        from PySide6.QtWidgets import QMessageBox
+        self.bottle("vst-maker", f"{VST3}/Synth.vst3")
+        self.vst("sync")
+        window = self.plugins.Window()
+        self.assertFalse(window.remove_button.isEnabled())
+        window.tree.topLevelItem(0).child(0).setSelected(True)  # its plugin will do, too
+        self.assertTrue(window.remove_button.isEnabled())
+        with mock.patch.object(QMessageBox, "warning", return_value=QMessageBox.StandardButton.Cancel) as asked:
+            window.remove_button.click()
+        self.assertIn("Synth", asked.call_args[0][2])
+        self.assertIsNone(window.process)
+        with mock.patch.object(QMessageBox, "warning", return_value=QMessageBox.StandardButton.Yes):
+            window.remove_button.click()
+        self.wait(lambda: window.process is None)
+        window.show_plugins()
+        self.assertEqual(window.makers, {})
+
+    def test_miku_goes_to_her_own_program(self):
+        window = self.plugins.Window()
+        self.choosing()
+        window.choose_miku()
+        self.assertIsNone(window.process)
+        self.choosing(self.zip("Wrong.zip", "a.txt"))
+        window.choose_miku()
+        self.assertEqual(window.process.program(), self.plugins.MIKU)
+        self.wait(lambda: window.process is None)
+        self.assertEqual(window.step.text(), "That didn't work")
+
+    def test_closing_halfway_asks_and_stops_it(self):
+        from PySide6.QtWidgets import QMessageBox
+        self.bottle("vst-x")
+        window = self.plugins.Window()
+        window.show()
+        window.run([self.plugins.ENGINE, "install", "x", str(self.file(self.downloads / "stays-open.exe"))])
+        self.wait(lambda: not window.finished_button.isHidden())
+        process = window.process
+        for answer, open_after in ((QMessageBox.StandardButton.No, True), (QMessageBox.StandardButton.Yes, False)):
+            with mock.patch.object(QMessageBox, "question", return_value=answer):
+                window.close()
+            self.assertEqual(window.isVisible(), open_after)
+        self.assertEqual(process.state(), process.ProcessState.NotRunning)
 
     def test_a_missing_engine_shows_why(self):
         window = self.plugins.Window()
