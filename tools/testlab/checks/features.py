@@ -141,7 +141,7 @@ def printing(m):
 
 @check("Feishin is in Khione Mocha without anyone choosing it", "features", only=("desktop",))
 def feishin(m):
-    said = m.as_user("journalctl --user -b -u khione-feishin-theme.service -o cat --no-pager")[1]
+    said = m.as_user("journalctl --user -u khione-feishin-theme.service -o cat --no-pager")[1]
     if "Khione Mocha is on" not in said:
         raise Wrong(said[-300:] or "It wasn't chosen at the first sign-in")
     # The theme colours Feishin's parts by their names, which a new Feishin may have changed.
