@@ -13,6 +13,36 @@ There are four editions to choose:
 
 ---
 
+<h2 align="center">Compatibility</h2>
+
+Khione runs on ordinary 64-bit Intel and AMD PCs and laptops, old or new.
+
+| | Desktop | Server | Node | ULW |
+| --- | --- | --- | --- | --- |
+| Memory to install | 8 GB | 6 GB | 4 GB | 4 GB |
+| Memory to run | 4 GB | 6 GB | 4 GB | 2 GB |
+| Used when idle | 1.1 GB | 3.3 GB | 1 GB | 0.8 GB |
+| Disk space to give it | 64 GB | 64 GB | 32 GB | 16 GB |
+| Used after installing | 34 GB | 25 GB | 10.5 GB | 7 GB |
+
+The memory to install and run is what every edition is tested with, so more is better, especially for games, Blender or a Server with the download apps switched on. The Server's films, shows, music and photos need room of their own.
+
+| | Works? | |
+| --- | --- | --- |
+| **AMD and Intel graphics** | Yes | Vulkan and hardware video decoding are set up for you |
+| **NVIDIA graphics** | Partly | Gets the open-source nouveau driver, which is slower in games. Khione doesn't set up NVIDIA's own |
+| **UEFI and older BIOS** | Yes | The USB starts on both |
+| **Secure Boot** | No | Switch it off in the firmware settings before you start |
+| **ARM** (Raspberry Pi, Apple M-series) | No | |
+| **Virtual machines** | Yes | Every edition is tested in QEMU |
+| **Wi-Fi** | Mostly | Some older Broadcom cards work in the installer, but need `broadcom-wl-dkms` afterwards, so have a network cable ready |
+| **Windows games** | Mostly | Desktop runs them through Steam and Proton. Games whose anti-cheat shuts out Linux don't work |
+| **Windows music plugins** | Mostly | Desktop adds them to Bitwig. See [Music Production Support](#music-production-support) |
+
+The Server works with whatever you already have: its pages open in any browser, its shared folders show up on Windows, macOS and Linux, and phones reach it through WireGuard.
+
+---
+
 <p align="center">
   <img width="420" height="150" alt="Screenshot_20260112_200906" src="./docs/images/KhioneLogov2Desktop.png" />
 </p>
@@ -24,7 +54,7 @@ OS         Khione Desktop
 Role       Gaming + dev + creative
 DE         KDE Plasma
 Terminal   kitty
-Est. Size  ~16.7 GB
+Est. Size  ~34 GB
 Packages   90 (pacman)
 ```
 Khione Desktop is a full daily-driver environment with programming, productivity, gaming, and creative tools already installed.
@@ -68,8 +98,8 @@ OS         Khione Server
 Role       Self-hosted services
 DE         KDE Plasma
 Terminal   kitty
-Est. Size  ~6.2 GB
-Packages   56 (pacman)
+Est. Size  ~25 GB
+Packages   57 (pacman)
 ```
 
 Khione Server is, as the name implies, a server-focused edition. It is a lean profile tuned for long-running services, including Jellyfin and enough local tooling to debug directly on the machine. Using Arch Linux as a server is somewhat unconventional, but if you know what you're doing, it works just fine.
@@ -84,7 +114,7 @@ Jellyfin is installed and enabled from first boot, from the official repos, so i
 
 **Downloads**
 
-Sonarr, Radarr and Lidarr find new episodes, films and albums, Prowlarr searches torrent sites for them, and qBittorrent downloads them. If your system drive is an SSD with 150 GB free and your media is on a hard drive, unfinished downloads stay on the SSD, because a hard drive is very slow at the small random writes torrents make. Finished ones are renamed and moved straight into your Jellyfin libraries, and Bazarr adds subtitles. A small Khione helper lets Lidarr find artists whose names aren't in Latin letters, such as Japanese ones, and another replaces music downloads that receive nothing for 6 hours. If you switch it on, Lidarr can also take an album from YouTube when no site has it: each song is recognised by its sound before it's kept, and a better copy from a site replaces it later. YouTube often refuses VPN addresses, so this part uses your home connection. Seerr lets anyone with a Jellyfin account ask for a show or film. The apps run in Docker, and Gluetun sends qBittorrent and Prowlarr through ProtonVPN with port forwarding and acts as a kill switch: if the VPN drops, those two have no internet at all, so torrents never show your home address. One KRunner entry, Set Up Downloads, asks for a ProtonVPN WireGuard key (a paid plan, for its P2P servers) and one login, checks the VPN works, then wires every app together. The web pages are LAN + VPN only and themed in Catppuccin Mocha, and the dashboard shows each app and the VPN.
+Sonarr, Radarr and Lidarr find new episodes, films and albums, Prowlarr searches torrent sites for them, and qBittorrent downloads them. If your system drive is an SSD with 150 GB free and your media is on a hard drive, unfinished downloads stay on the SSD, because a hard drive is very slow at the small random writes torrents make. Finished ones are renamed and moved straight into your Jellyfin libraries, and Bazarr adds subtitles. A small Khione helper lets Lidarr find artists whose names aren't in Latin letters, such as Japanese ones. Others replace downloads that have stalled, and sort out the music Lidarr downloads but won't import: packed files, one long file per disc, or a different edition. If you switch it on, Lidarr can also take an album from YouTube when no site has it: each song is recognised by its sound before it's kept, and a better copy from a site replaces it later. YouTube often refuses VPN addresses, so this part uses your home connection. Seerr lets anyone with a Jellyfin account ask for a show or film. The apps run in Docker, and Gluetun sends qBittorrent and Prowlarr through ProtonVPN with port forwarding and acts as a kill switch: if the VPN drops, those two have no internet at all, so torrents never show your home address. One KRunner entry, Set Up Downloads, asks for a ProtonVPN WireGuard key (a paid plan, for its P2P servers) and one login, checks the VPN works, then wires every app together. The web pages are LAN + VPN only and themed in Catppuccin Mocha, and the dashboard shows each app and the VPN.
 
 **Photos**
 
@@ -279,7 +309,7 @@ OS         Khione Node
 Role       Always-on kiosk
 DE         KDE Plasma
 Terminal   kitty
-Est. Size  ~5.6 GB
+Est. Size  ~10.5 GB
 Packages   37 (pacman)
 ```
 
@@ -312,7 +342,7 @@ OS         Khione ULW
 Role       Ultra-Lightweight, build-it-yourself
 DE         Xfce
 Terminal   kitty
-Est. Size  ~3.7 GB
+Est. Size  ~7 GB
 Packages   51 (pacman)
 ```
 
