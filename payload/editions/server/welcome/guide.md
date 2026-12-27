@@ -161,6 +161,7 @@ To put back Jellyfin's users, playlists and history, stop Jellyfin and copy its 
 - Khione's own programs and services are replaced. To change a service and keep it that way, use `sudo systemctl edit` and its name.
 - What changed starts again, so Home Assistant or the download apps may be away for a minute. The server itself doesn't restart.
 - **Undo the Update** puts Khione's files back as they were. Arch's packages stay new.
+- The next morning, **AIDE** on the dashboard's Security page lists every file the update replaced. If that's all it lists, accept it there.
 - To get new versions while they're still being tried, put `channel=early` in `/etc/khione/updates.conf`.
 
 **Arch's packages** update by themselves every day, unless Arch has news you should read first. **Home Assistant** updates when you ask, and Immich and the download apps every night.
