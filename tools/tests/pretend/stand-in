@@ -20,7 +20,7 @@ as_user() { ((EUID != 0)) || fail "refusing to run as root."; }
 # Everything a pretend package brings is in /pretend/packages/<name>.
 install_package() {
   local from="/pretend/packages/$1"
-  [[ -d "$from" ]] && cp -r --update=none "$from/." /
+  [[ -d "$from" ]] && cp -R --update=none "$from/." /
   if [[ -f "/pretend/users/$1" ]]; then
     local user folders
     read -r user folders <"/pretend/users/$1"

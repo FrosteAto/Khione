@@ -9,6 +9,7 @@ in four stages, on a fresh copy of the install:
     features   using things, one after the other
     restart    after a restart, signed in again
 """
+import importlib
 import json
 import subprocess
 import time
@@ -68,10 +69,15 @@ def hub_tools(edition):
     return [tool for group in groups for tool in group["tools"]]
 
 
+def load():
+    """They add themselves to CHECKS, and run in this order."""
+    for name in ("common", "desktop", "server", "features"):
+        importlib.import_module(f".{name}", __name__)
+
+
 def run(edition, job, keep=False, wanted=""):
     """Runs the checks on a fresh copy. Returns [{text, stage, ok, detail}]."""
-    # They add themselves to CHECKS, and run in this order.
-    from . import common, desktop, server, features  # noqa: F401
+    load()
     machine = Machine(edition, "test")
     machine.settings, machine.tools = settings(edition), hub_tools(edition)
     machine.unplug()  # left behind by tests that were stopped

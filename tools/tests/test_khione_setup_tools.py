@@ -6,7 +6,6 @@ and servers they talk to.
 """
 import http.server
 import json
-import os
 import subprocess
 import sys
 import tempfile

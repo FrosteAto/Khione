@@ -5,7 +5,6 @@ at what that leaves behind. Then installs it again, as an update of a computer t
 """
 import configparser
 import contextlib
-import json
 import os
 import re
 import subprocess
@@ -31,7 +30,7 @@ LATER = {"/etc/khione/local-news", "/etc/systemd/system/arr.service.d/khione-med
 def lists(edition):
     """An edition's own lists, from its mode.sh."""
     names = ("OFFICIAL_PACKAGES", "AUR_PACKAGES", "FLATPAK_PACKAGES", "SERVICES_ENABLE", "SERVICES_MASK")
-    script = f'source "$1"; ' + " ".join(f'printf "%s " "${{{name}[@]-}}"; echo;' for name in names)
+    script = 'source "$1"; ' + " ".join(f'printf "%s " "${{{name}[@]-}}"; echo;' for name in names)
     out = subprocess.run(["bash", "-c", script, "_", REPO / "payload/editions" / edition / "mode.sh"],
                          capture_output=True, text=True, check=True).stdout
     return {name: line.split() for name, line in zip(names, out.splitlines())}

@@ -56,7 +56,7 @@ copy_plugin() {
   say "Copying $base into the bottle"
   mkdir -p "$dest"
   rm -rf -- "${dest:?}/$base"
-  cp -r -- "$file" "$dest/"
+  cp -R -- "$file" "$dest/"
 }
 
 # An unpacked download: run its installer, or copy the plugins in it.

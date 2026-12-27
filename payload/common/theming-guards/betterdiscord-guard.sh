@@ -29,7 +29,7 @@ if [ -f "$BD_DIR/data/betterdiscord.asar.disabled-by-guard" ] && [ ! -f "$BD_DIR
     mv "$BD_DIR/data/betterdiscord.asar.disabled-by-guard" "$BD_DIR/data/betterdiscord.asar"
 fi
 
-if betterdiscordctl status 2>/dev/null | grep -q '^Discord "index.js" injected: yes$'; then
+if grep -q '^Discord "index.js" injected: yes$' < <(betterdiscordctl status 2>/dev/null); then
     log "BetterDiscord still injected into $APP_DIR, nothing to do"
     rm -f "$OFF"
 elif [ -f "$OFF" ]; then

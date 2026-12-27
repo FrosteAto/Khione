@@ -226,8 +226,8 @@ refresh_plasma_theme() {
     if [ -d "$kara_qml" ]; then
       local kara_env="$HOME/.config/plasma-workspace/env/kara.sh"
       if [ -f "$kara_env" ]; then
-        # shellcheck source=/dev/null
         set +u
+        # shellcheck source=/dev/null
         source "$kara_env" || true
         set -u
       else
@@ -469,8 +469,8 @@ main() {
 
   local row
   for row in "${entry_rows[@]}"; do
-    local id name desc knsv profile_name color_scheme wallpaper dotfiles
-    IFS="$ENTRY_SEP" read -r id name desc knsv profile_name color_scheme wallpaper dotfiles <<<"$row"
+    local id name knsv profile_name color_scheme wallpaper dotfiles
+    IFS="$ENTRY_SEP" read -r id name _ knsv profile_name color_scheme wallpaper dotfiles <<<"$row"
     if [ -z "$dotfiles" ]; then
       dotfiles="$id"
     fi

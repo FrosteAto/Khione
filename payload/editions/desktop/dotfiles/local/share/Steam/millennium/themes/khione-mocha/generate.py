@@ -288,7 +288,6 @@ def flat_gradient(func, translucent_too=True):
     if not stops:
         return func
     colors = [c for c, _ in stops]
-    hexes = [fmt(c[:3], 1) for c in colors]
     if all(c[3] >= 0.999 for c in colors) and "transparent" not in func.lower():
         flat = fmt(dominant(stops)[:3], 1)
         if flat not in NEUTRAL_HEXES | ACCENT_HEXES:

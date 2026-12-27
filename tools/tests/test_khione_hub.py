@@ -123,7 +123,7 @@ export -f sudo
 def install(edition, root):
     """This edition's windows, tools and menu entries, installed under root."""
     folder = PAYLOAD / "editions" / edition
-    script = [INSTALL, f'mkdir -p "$ROOT"/usr/local/bin "$ROOT"/usr/share/applications',
+    script = [INSTALL, 'mkdir -p "$ROOT"/usr/local/bin "$ROOT"/usr/share/applications',
               f'install_window_library "{PAYLOAD}/common/ui"',
               f'install_welcome_and_hub tester "{PAYLOAD}/common" "{folder}/welcome"']
     if edition != "ulw":

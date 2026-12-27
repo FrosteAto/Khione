@@ -341,7 +341,7 @@ configure_auditd() {
   # afterward closes it, since "already loaded" is the correct outcome
   # either way, not a failure to surface.
   sudo augenrules --load || true
-  if ! sudo auditctl -l | grep -q "khione_exec_from_tmp"; then
+  if ! grep -q "khione_exec_from_tmp" < <(sudo auditctl -l); then
     echo "WARNING: auditd rules did not load -- check with: sudo auditctl -l"
   fi
 
@@ -406,13 +406,13 @@ EOF
   # the installer later to tweak something unrelated) can no longer
   # reload rules live -- checked first so that case gets a clear message
   # instead of a confusing failure from the commands above.
-  if sudo auditctl -s 2>/dev/null | grep -q "^enabled 2"; then
+  if grep -q "^enabled 2" < <(sudo auditctl -s 2>/dev/null); then
     echo "Audit ruleset is already immutable (that takes a reboot to"
     echo "change) -- rules.d files are current and will apply fresh on"
     echo "the next boot."
   else
     sudo augenrules --load || true
-    if sudo auditctl -s 2>/dev/null | grep -q "^enabled 2"; then
+    if grep -q "^enabled 2" < <(sudo auditctl -s 2>/dev/null); then
       echo "Audit ruleset is now immutable until the next reboot."
     else
       echo "WARNING: expected the audit ruleset to be immutable now --"

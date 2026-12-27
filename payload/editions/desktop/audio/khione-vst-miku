@@ -93,6 +93,7 @@ install_part() {
   say "Next: $label"
   run_installer "$installer"
   settle
+  # shellcheck disable=SC2034  # wait_for, in vst-lib.sh, reads it
   stop_waiting=""
   "$check" || missing+=("$label")
 }

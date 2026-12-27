@@ -20,7 +20,9 @@ os.environ["KHIONE_TEST_LAB"] = SCRATCH.name  # never the real machines
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(REPO / "tools"))
 from testlab import DATA, EDITIONS, Failed, checks, commands, installs, jobs, machine, window  # noqa: E402
-from testlab.checks import common, desktop, features, server  # noqa: E402, F401
+from testlab.checks import common, server  # noqa: E402
+
+checks.load()
 
 
 def tearDownModule():

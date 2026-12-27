@@ -19,6 +19,7 @@ init_paths() {
 
   # Every edition carries its dotfiles at editions/<mode>/dotfiles by
   # convention; MODE_NAME is set by the mode.sh sourced before this runs.
+  # shellcheck disable=SC2034  # install.sh uses it
   DOTFILES_DIR="$repo_root/editions/$MODE_NAME/dotfiles"
 
   USER_HOME="/home/$arch_user"
@@ -98,14 +99,14 @@ gpu_driver_packages() {
 }
 
 install_official_packages() {
-  local -n pkgs="$1"
+  local -n official="$1"
   echo "Installing official packages..."
   # The two JACKs can't be installed together, and --noconfirm answers "no" to
   # swapping them, which would stop everything.
-  if [[ " ${pkgs[*]} " == *" pipewire-jack "* ]] && pacman -Qq jack2 &>/dev/null; then
+  if [[ " ${official[*]} " == *" pipewire-jack "* ]] && pacman -Qq jack2 &>/dev/null; then
     sudo pacman -Rdd --noconfirm jack2
   fi
-  sudo pacman -S --needed --noconfirm "${pkgs[@]}"
+  sudo pacman -S --needed --noconfirm "${official[@]}"
 }
 
 # Go's default GOPATH is a visible ~/go, and AUR builds of Go programs (yay
@@ -1243,7 +1244,7 @@ with open(path, "wb") as f:
     f.write(re.sub(rb"@HOME@([^\0]*)\0+", fill, data))
 PY
   done
-  if [[ -f "$profile" ]] && ! gpu_driver_packages 2>/dev/null | grep -qE '^(vulkan-radeon|vulkan-intel)$'; then
+  if [[ -f "$profile" ]] && ! grep -qE '^(vulkan-radeon|vulkan-intel)$' < <(gpu_driver_packages 2>/dev/null); then
     sudo -u "$arch_user" sed -i 's/^RecEncoder=ffmpeg_vaapi_tex$/RecEncoder=obs_x264/' "$profile"
   fi
 }
@@ -1598,10 +1599,10 @@ install_theme_switcher_required() {
   local -a required_knsv_files=()
   local -a required_wallpapers=()
   local -a required_dotfiles=()
-  local row id knsv wallpaper dotfiles
+  local row knsv wallpaper dotfiles
 
   for row in "${metadata_rows[@]}"; do
-    IFS="$entry_sep" read -r id knsv wallpaper dotfiles <<<"$row"
+    IFS="$entry_sep" read -r _ knsv wallpaper dotfiles <<<"$row"
     required_knsv_files+=("$knsv")
     required_dotfiles+=("$dotfiles")
 

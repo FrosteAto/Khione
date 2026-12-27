@@ -88,7 +88,7 @@ auditd_immutable=false
 auditd_recent_raw=""
 if command -v auditctl &>/dev/null; then
   systemctl is-active --quiet auditd.service && auditd_active=true
-  if auditctl -s 2>/dev/null | grep -q "^enabled 2"; then
+  if grep -q "^enabled 2" < <(auditctl -s 2>/dev/null); then
     auditd_immutable=true
   fi
   if [[ "$auditd_active" == true ]] && command -v ausearch &>/dev/null; then

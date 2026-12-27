@@ -22,7 +22,7 @@ try:
     from PySide6.QtGui import QPixmap
     from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QLineEdit, QMessageBox, QPushButton, QRadioButton
 except ImportError:
-    raise SystemExit("OK: skipped, PySide6 isn't installed")
+    raise unittest.SkipTest("PySide6 isn't installed")
 
 
 def load(path, name):

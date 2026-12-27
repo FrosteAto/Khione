@@ -4,12 +4,10 @@
 
 Checks that need a program this computer doesn't have are skipped.
 """
-import ast
 import json
 import re
 import shutil
 import subprocess
-import sys
 import tarfile
 import tempfile
 import unittest
@@ -74,6 +72,8 @@ class Text(unittest.TestCase):
 
 
 class Programs(unittest.TestCase):
+    maxDiff = None
+
     def test_shell(self):
         self.assertGreater(len(SHELL), 30)
         for path in SHELL:
@@ -83,8 +83,10 @@ class Programs(unittest.TestCase):
     @needs("shellcheck")
     def test_shell_with_shellcheck(self):
         scripts = [path for path in SHELL if path.name != "PKGBUILD" and "iso-common" not in path.parts]
-        done = subprocess.run(["shellcheck", "--severity=warning", "--shell=bash", "--format=gcc", *scripts], capture_output=True, text=True)
-        self.assertEqual(done.stdout.replace(f"{REPO}/", ""), "")
+        settings = [path for path in scripts if path.name == "mode.sh"]  # all their variables are for install.sh
+        for some, more in ((settings, ["--exclude=SC2034"]), ([path for path in scripts if path not in settings], [])):
+            done = subprocess.run(["shellcheck", "--severity=warning", "--shell=bash", "--format=gcc", *more, *some], capture_output=True, text=True)
+            self.assertEqual(done.stdout.replace(f"{REPO}/", ""), "")
 
     def test_python(self):
         self.assertGreater(len(PYTHON), 50)
