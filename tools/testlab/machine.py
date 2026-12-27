@@ -352,8 +352,9 @@ class Machine:
         else:
             self.screenshot("stuck.png")
             raise Failed(f"signing in didn't work. See {self.folder}/stuck.png")
-        panel = "plasmashell|xfce4-panel"
-        if self.run(f"timeout 180 bash -c 'until pgrep -u {USER} \"{panel}\"; do sleep 0.5; done'", 200)[0]:
+        # Its programs are there before it is: on a busy PC the screen stays black for a while.
+        there = "pgrep xfce4-panel || { systemctl --user -q is-active plasma-plasmashell && busctl --user status org.kde.KWin; }"
+        if self.as_user(f"timeout 240 bash -c 'until {there}; do sleep 0.5; done'", 260)[0]:
             self.screenshot("stuck.png")
             raise Failed(f"the desktop didn't appear. See {self.folder}/stuck.png")
         return time.monotonic() - began

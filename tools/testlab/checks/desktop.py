@@ -35,12 +35,25 @@ def app_scopes(m):
     return set(m.as_user("systemctl --user list-units --type=scope --plain --no-legend | awk '{print $1}'")[1].split())
 
 
-def opens(m, command, seconds=25):
-    """Starts something, waits for its window, closes it again. Returns the window's title."""
-    before, scopes = windows(m), app_scopes(m)
+def start(m, command):
+    """Starts something. Returns what close() needs."""
+    scopes = app_scopes(m)
     m.as_user("rm -f /tmp/khione-opened; systemctl --user reset-failed khione-opened.scope 2>/dev/null; true")
     in_desktop(m, f"setsid systemd-run --user --scope --collect --unit=khione-opened -- {command} "
                   ">/tmp/khione-opened 2>&1 </dev/null &")
+    return scopes
+
+
+def close(m, scopes):
+    """All of it at once: asked to stop, an Electron app sees its helpers go first and calls that a crash.
+    Some move their main program to a scope of its own, so that one goes before the helpers."""
+    own = " ".join(quoted(scope) for scope in app_scopes(m) - scopes - {"khione-opened.scope"})
+    m.as_user(f"systemctl --user kill -s KILL {own} khione-opened.scope")
+
+
+def opens(m, command, seconds=25):
+    """Starts something, waits for its window, closes it again. Returns the window's title."""
+    before, scopes = windows(m), start(m, command)
     until, new = time.monotonic() + seconds, []
     while not new and time.monotonic() < until:
         time.sleep(1)
@@ -48,10 +61,7 @@ def opens(m, command, seconds=25):
         new = [title for title in now if now.count(title) > before.count(title)]
     time.sleep(1)
     said = m.text("cat /tmp/khione-opened")
-    # All of it at once: asked to stop, an Electron app sees its helpers go first and calls that a crash.
-    # Some move their main program to a scope of its own, so that one goes before the helpers.
-    own = " ".join(quoted(scope) for scope in app_scopes(m) - scopes - {"khione-opened.scope"})
-    m.as_user(f"systemctl --user kill -s KILL {own} khione-opened.scope")
+    close(m, scopes)
     if "Traceback" in said:
         raise Wrong(f"It crashed: {said.splitlines()[-1]}")
     if not new:

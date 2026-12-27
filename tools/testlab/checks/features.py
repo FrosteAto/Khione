@@ -5,7 +5,7 @@ import time
 from .. import PASSWORD, USER
 from ..installs import built_file
 from . import Wrong, check, wrong_if
-from .desktop import PLASMA, in_desktop, opens, windows
+from .desktop import PLASMA, close, in_desktop, opens, start, windows
 
 HOME = f"/home/{USER}"
 # They need an account or a big download before they show a window.
@@ -108,12 +108,12 @@ def every_app(m):
     m.run("pacman -Sy --noconfirm vulkan-swrast", 300)  # instead of the graphics card some apps insist on
     # After starting an app, gtk-launch calls it over D-Bus, and that can start File Roller a second time, as
     # a service without a window. Xfce's own launcher doesn't.
-    start = "exo-open /usr/share/applications/{}.desktop" if m.edition == "ulw" else "gtk-launch {}"
+    launch = "exo-open /usr/share/applications/{}.desktop" if m.edition == "ulw" else "gtk-launch {}"
     problems, slow = [], []
     for entry in entries:
         for tries in (1, 2):
             try:
-                opens(m, start.format(entry), 60)
+                opens(m, launch.format(entry), 60)
                 break
             except Wrong as found:
                 (slow if tries == 1 else problems).append(f"{entry}: {found}" if tries == 2 else entry)
@@ -138,14 +138,15 @@ def feishin(m):
             near = bytes(abs(value - wanted) <= 4 for value in range(256))
             matches &= int.from_bytes(bytes(pixels[channel::4]).translate(near))
         return matches.bit_count()
-    before = mauve()
-    in_desktop(m, "setsid systemd-run --user --scope --collect --unit=khione-feishin -- feishin >/dev/null 2>&1 </dev/null &")
+    m.control(("send-key", {"keys": [{"type": "qcode", "data": "ctrl"}]}))  # the screen dims when nobody's there
+    time.sleep(2)
+    before, scopes = mauve(), start(m, "feishin")
     until = time.monotonic() + 60
     while mauve() < before + 2000 and time.monotonic() < until:  # a button
         time.sleep(2)
     after = mauve()
     m.screenshot("feishin.png")
-    m.as_user("systemctl --user kill --signal=KILL khione-feishin.scope")
+    close(m, scopes)
     if after < before + 2000:
         raise Wrong("Its buttons aren't Mocha's mauve. See feishin.png")
 

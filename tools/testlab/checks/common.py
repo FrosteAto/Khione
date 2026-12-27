@@ -137,7 +137,8 @@ def owner(m):
 def file_check(m):
     stranger = "/usr/local/bin/khione-test-stranger"
     m.ok(f"touch {stranger}")
-    report = m.lines("aide --check", 900)
+    # Its own daily look is at 5:00, and there can only be one at a time.
+    report = m.lines("while pgrep -x aide >/dev/null; do sleep 2; done; aide --check", 1200)
     m.ok(f"rm {stranger}")
     changed = []
     for line in report:
@@ -146,7 +147,7 @@ def file_check(m):
         if (found := re.match(r"[fdl][^:]*: (/.*)", line)):
             changed.append(found[1])
     if stranger not in changed:
-        raise Wrong("It missed a new program")
+        raise Wrong(f"It missed a new program. It said: {' '.join(report[:4])[:300]}")
     if len(changed) > 100:
         raise Wrong(f"It lists {len(changed)} changes, like {', '.join(changed[::len(changed) // 8])}")
     return f"{len(changed) - 1} other changes"
