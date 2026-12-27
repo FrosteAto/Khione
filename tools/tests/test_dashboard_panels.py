@@ -357,17 +357,25 @@ class Home(Case):
                 self.show("home", {**self.states, "sensor.khione_downloads": sensor})
                 self.assertEqual((self.text("svc-downloads-status"), self.text("svc-vpn-status")), (downloads, vpn))
 
+    def test_a_new_khione(self):
+        self.show("home")
+        self.assertEqual(self.text("pat-khione"), "4.0.2 is out")
+        self.show("security")
+        self.assertEqual(self.text("updates-summary-khione"), "Khione 4.0.2 is out. To install it, open Khione Updates on the Server.")
+
     def test_when_all_is_well(self):
         fine = {name: dict(state) for name, state in self.states.items()}
         for name, changes in {"security": {"aide_status": "clean", "banned_ips": 0, "crowdsec_decisions": 0}, "netwatch": {"unusual_outbound": 0},
-                              "system": {"security_updates": 0}, "patching": {"news_unread": 0, "aur_updates": 0},
+                              "system": {"security_updates": 0}, "patching": {"news_unread": 0, "aur_updates": 0, "khione_new": None},
                               "backup": {"success": True}}.items():
             fine[f"sensor.khione_{name}"]["attributes"] = {**fine[f"sensor.khione_{name}"]["attributes"], **changes}
         self.show("home", fine)
         self.assertEqual((self.text("sec-headline"), self.text("bak-headline"), self.text("pat-news")), ("All clear", "ok", "read"))
+        self.assertEqual(self.text("pat-khione"), "4.0.0")
         self.assertEqual(self.js("return root.querySelectorAll('.urgent').length"), 0)
         self.show("security", fine)
         self.assertFalse(self.js("return at('critical-banner').checkVisibility()"))
+        self.assertEqual(self.text("updates-summary-khione"), "Khione: 4.0.0")
         self.assertRegex(self.text("aide-summary"), r"^Clean, last checked \d+h ago$")
         self.assertFalse(self.js("return at('btn-aide-accept').checkVisibility()"))
 

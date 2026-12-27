@@ -517,6 +517,7 @@ const PAGE_SHELL_HTML = `
         <div class="rail-group-body">
           <div class="rail-group-head">PATCHING</div>
           <div class="mini-stats">
+            <div class="mini-stat" id="pat-khione-stat"><b class="tabular" id="pat-khione">&mdash;</b><span>Khione</span></div>
             <div class="mini-stat"><b class="tabular" id="pat-official">&mdash;</b><span>official updates</span></div>
             <div class="mini-stat" id="pat-advisories-stat"><b class="tabular" id="pat-advisories">&mdash;</b><span>security advisories</span></div>
             <div class="mini-stat" id="pat-aur-stat"><b class="tabular" id="pat-aur">&mdash;</b><span>CrowdSec (AUR)</span></div>
@@ -1002,6 +1003,11 @@ class KhioneHomePanel extends KhionePanel {
 
     // ---- patching ----
     const patAttrs = (patching && patching.attributes) || {};
+    root.getElementById("pat-khione").textContent =
+      patAttrs.khione_new ? patAttrs.khione_new + " is out" : patAttrs.khione_version || "—";
+    const patKhioneStat = root.getElementById("pat-khione-stat");
+    patKhioneStat.className = "mini-stat" + (patAttrs.khione_new ? " warn" : "");
+    patKhioneStat.title = patAttrs.khione_new ? "To install it, open Khione Updates on the Server." : "";
     root.getElementById("pat-official").textContent = sysAttrs.updates ?? "—";
     root.getElementById("pat-advisories").textContent = securityCount;
     const patAdvisoriesStat = root.getElementById("pat-advisories-stat");

@@ -53,6 +53,7 @@ window = importlib.util.module_from_spec(importlib.util.spec_from_loader("window
 loader.exec_module(window)
 seen = {"ran": []}
 window.run = lambda tool: seen["ran"].append(tool["label"])
+window.waiting = lambda: "99.0.0"
 
 def inside(widget):
     yield widget
@@ -97,6 +98,7 @@ def load(path, name):
 
 
 launch = load("common/ui/khione_launch.py", "khione_launch")
+load("common/updates/khione_update.py", "khione_update")
 if PySide6:
     load("common/ui/khione_ui.py", "khione_ui")
 hub = load("common/hub/khione-hub", "hub")
@@ -125,6 +127,7 @@ def install(edition, root):
     folder = PAYLOAD / "editions" / edition
     script = [INSTALL, 'mkdir -p "$ROOT"/usr/local/bin "$ROOT"/usr/share/applications',
               f'install_window_library "{PAYLOAD}/common/ui"',
+              f'configure_updates "{PAYLOAD}/common/updates"',
               f'install_welcome_and_hub tester "{PAYLOAD}/common" "{folder}/welcome"']
     if edition != "ulw":
         script.append(f'USER_ICONS="$ROOT/home/tester/.icons"; install_theme_switcher_required tester "{PAYLOAD}/editions" '
@@ -269,6 +272,29 @@ class Buttons(Installed):
 
 
     @unittest.skipUnless(PySide6, "PySide6 isn't installed")
+    def test_a_new_version_is_at_the_top(self):
+        import khione_ui
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication, QLabel, QPushButton
+        app = QApplication.instance() or QApplication([])
+        seen, ran = [], []
+
+        def look():
+            window = next(w for w in app.topLevelWidgets() if w.isVisible())
+            seen.append("Khione 99.0.0 is out" in [label.text() for label in window.findChildren(QLabel)])
+            for button in window.findChildren(QPushButton):
+                if button.text().replace("&", "") == "See What's New":
+                    button.click()
+            window.close()
+
+        for version in ("99.0.0", None):
+            with mock.patch.object(khione_ui, "application", lambda *_: app), mock.patch.object(hub, "waiting", lambda version=version: version), \
+                    mock.patch.object(hub, "run", ran.append):
+                QTimer.singleShot(0, look)
+                hub.qt_window("", [("Do it now", [{"label": "Try", "text": "Tries.", "icon": "x", "run": ["true"]}])])
+        self.assertEqual((seen, [tool["app"] for tool in ran]), ([True, False], ["khione-updates"]))
+
+    @unittest.skipUnless(PySide6, "PySide6 isn't installed")
     def test_a_job_shows_how_it_went_and_can_run_again(self):
         import khione_ui
         from PySide6.QtCore import QTimer
@@ -394,7 +420,7 @@ class OnXfce(Installed):
                     time.sleep(0.05)
                 root = self.roots["ulw"]
                 done = subprocess.run([sys.executable, "-I", "-c", GTK, root / f"usr/local/bin/{program}", root / "usr/local/share/khione/welcome",
-                                       PAYLOAD / "common/ui"], capture_output=True, text=True, timeout=60,
+                                       root / "usr/local/lib/khione"], capture_output=True, text=True, timeout=60,
                                       env={"PATH": "/usr/bin", "XDG_RUNTIME_DIR": run, "HOME": run, "GDK_BACKEND": "broadway", "BROADWAY_DISPLAY": ":7",
                                            "XDG_DATA_DIRS": f"{root}/usr/share:/usr/share", "XDG_DATA_HOME": f"{root}/home/tester/.local/share",
                                            "GSETTINGS_BACKEND": "memory", "DBUS_SESSION_BUS_ADDRESS": "disabled:", "LANG": "C.UTF-8"})
@@ -410,7 +436,8 @@ class OnXfce(Installed):
         with mock.patch.dict(os.environ, {"XDG_DATA_DIRS": str(self.roots["ulw"] / "usr/share")}):
             tools = [tool for _, tools in hub.groups(content) for tool in tools]
         self.assertGreater(len(tools), 2)
-        self.assertEqual(seen["ran"], [tool["label"] for tool in tools])
+        self.assertEqual(seen["ran"], ["See What's New", *(tool["label"] for tool in tools)])
+        self.assertIn("Khione 99.0.0 is out", seen["text"])
         for tool in tools:
             self.assertIn(tool["text"], seen["text"])
         self.assertEqual(seen["pictures"], [64])

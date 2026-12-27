@@ -25,8 +25,13 @@
     },
     {
       "title": "Stay up to date",
-      "text": "Updates install by themselves every day. They wait only when Arch has news you should read first, and AUR apps update only when you ask.",
+      "text": "Arch's packages update by themselves every day, and AUR apps when you ask. When there's a new version of Khione you get a notification.",
       "buttons": [
+        {
+          "label": "Khione Updates",
+          "icon": "system-software-update",
+          "app": "khione-updates"
+        },
         {
           "label": "Update Everything Now",
           "icon": "system-software-update",

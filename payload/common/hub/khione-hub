@@ -5,6 +5,7 @@
     khione-hub <folder>   open it with another edition's hub.json
 
 hub.json lists the tools. An app is just its id: its name, description and icon are its own.
+A new version of Khione, found by the daily check of Khione Updates, is at the top.
 Plasma gets a Qt window. Xfce gets a GTK one, because ULW has no Qt.
 """
 import json
@@ -14,8 +15,10 @@ import threading
 
 sys.path.insert(0, "/usr/local/lib/khione")
 from khione_launch import do, entry, run
+from khione_update import waiting
 
 CONTENT = "/usr/local/share/khione/welcome"
+UPDATES = {"app": "khione-updates", "label": "See What's New"}
 
 
 def main():
@@ -34,7 +37,7 @@ def groups(folder):
 
 
 def qt_window(folder, groups):
-    from khione_ui import Tile, application, banner, column, heading, holding, paragraph, row, scrolling
+    from khione_ui import Tile, application, banner, card, column, heading, holding, paragraph, row, scrolling
     from PySide6.QtCore import QObject, Signal
     from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QGridLayout, QPushButton, QWidget
@@ -79,6 +82,12 @@ def qt_window(folder, groups):
         return made
 
     parts = []
+    if version := waiting():
+        see = QPushButton(UPDATES["label"])
+        see.clicked.connect(lambda: run(UPDATES))
+        line = row(heading(f"Khione {version} is out", 1), see)
+        line.setStretch(0, 1)
+        parts.append(card(line))
     for title, tools in groups:
         grid = QGridLayout()
         for number, tool in enumerate(tools):
@@ -121,6 +130,14 @@ def gtk_window(folder, groups):
         logo = Gtk.Picture.new_for_filename(f"{folder}/hub.png")
         logo.set_alternative_text("Khione Hub")
         page = Adw.PreferencesPage()
+        if version := waiting():
+            see = Gtk.Button(label=UPDATES["label"], valign=Gtk.Align.CENTER, css_classes=["suggested-action"])
+            see.connect("clicked", lambda _: run(UPDATES))
+            made = Adw.ActionRow(title=f"Khione {version} is out")
+            made.add_suffix(see)
+            group = Adw.PreferencesGroup()
+            group.add(made)
+            page.add(group)
         for title, tools in groups:
             group = Adw.PreferencesGroup(title=GLib.markup_escape_text(title))
             for tool in tools:

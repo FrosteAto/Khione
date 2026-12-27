@@ -31,6 +31,7 @@
   {
     "title": "Do it now",
     "tools": [
+      "khione-updates",
       {
         "label": "Update Everything Now",
         "text": "Shows any unread Arch news, then updates Arch's packages and AUR apps.",

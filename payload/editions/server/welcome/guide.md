@@ -153,6 +153,18 @@ It keeps the last 7 days, 4 weeks and 6 months.
 
 To put back Jellyfin's users, playlists and history, stop Jellyfin and copy its databases from `/var/lib/khione-backup/jellyfin-db/` in the backup to `/var/lib/jellyfin/data/`. Remove any `-wal` and `-shm` files there.
 
+## Updates
+
+**Khione itself:** you get a notification when there's a new version. **Khione Updates**, in Khione Hub, shows what's new and installs it. The dashboard's **Home** and **Security** pages say so too.
+
+- Settings you've changed stay yours. If Khione has a newer version of one, the window names it and shows what's different.
+- Khione's own programs and services are replaced. To change a service and keep it that way, use `sudo systemctl edit` and its name.
+- What changed starts again, so Home Assistant or the download apps may be away for a minute. The server itself doesn't restart.
+- **Undo the Update** puts Khione's files back as they were. Arch's packages stay new.
+- To get new versions while they're still being tried, put `channel=early` in `/etc/khione/updates.conf`.
+
+**Arch's packages** update by themselves every day, unless Arch has news you should read first. **Home Assistant** updates when you ask, and Immich and the download apps every night.
+
 ## If something's wrong
 
 - The start page shows which services are running, and Home Assistant's Security page shows what needs a look.
@@ -161,6 +173,7 @@ To put back Jellyfin's users, playlists and history, stop Jellyfin and copy its 
 
 ## What's new
 
+- **Khione Updates** brings new versions of Khione, so you don't have to install it again.
 - **Khione Hub** has every tool Khione adds in one window, and can run the nightly jobs right away. Press `Alt + Space` and type **Khione**.
 - The setup tools have proper windows now, and still work in a terminal over SSH.
 - Off-site backup can reach rsync.net again. Before, it never connected.

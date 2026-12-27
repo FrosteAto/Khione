@@ -147,6 +147,8 @@ command_line:
         - news_unread_items
         - aur_updates
         - aur_update_packages
+        - khione_version
+        - khione_new
       scan_interval: 60
   - sensor:
       name: Khione Backup

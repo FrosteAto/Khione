@@ -120,6 +120,7 @@ BUSY = {
     "systemctl list-unit-files khione-auto-update.timer": "khione-auto-update.timer enabled -\n",
     "systemctl show khione-auto-update.timer -p LastTriggerUSec --value": systemd_time(LATELY),
     "systemctl show khione-auto-update.timer -p NextElapseUSecRealtime --value": systemd_time(SOON),
+    "khione-update known": '{"version": "4.0.0", "new": "4.0.2"}\n',
     "informant list --unread": "\x1b[1m0: Something <i>needs doing\x1b[0m by hand 2026-12-26\n\x1b[1m1: And another\x1b[0m\n",
     "journalctl -k -g UFW BLOCK *": "\n".join([
         blocked("192.168.1.1", 1900, 50, "UDP"), blocked("203.0.113.50", 22, 40), blocked("198.51.100.4", 22, 30),
@@ -138,6 +139,7 @@ QUIET = {
     "auditctl -s": "enabled 1\n", "ausearch -k khione_watch_extra --format text": ["<no matches>\n", 1], "who": "",
     "ss -H -tnp state established": "", "journalctl -k -g UFW BLOCK *": ["-- No entries --\n", 1],
     "systemctl show khione-auto-update.timer -p LastTriggerUSec --value": "\n", "informant list --unread": "",
+    "khione-update known": '{"version": "4.0.0", "new": null}\n',
     "smartctl -H /dev/sdb": ["/dev/sdb: Unable to detect device type\nPlease specify device type with the -d option.\n", 1],
 }
 MOUNTS = "/dev/sda2 {0}/disks/one ext4 rw 0 0\nproc /proc proc rw 0 0\n/dev/sdb1 {0}/disks/the\\040second ext4 rw 0 0\n" \

@@ -151,7 +151,8 @@ const PAGE_SHELL_HTML = `
 
     <div class="card">
       <h2>Updates</h2>
-      <p id="updates-summary-official">—</p>
+      <p id="updates-summary-khione">—</p>
+      <p id="updates-summary-official" style="margin-top:.2rem;">—</p>
       <p id="updates-summary-aur" style="margin-top:.2rem;">—</p>
       <div class="detail-list" id="updates-detail"></div>
       <div class="actions-row">
@@ -347,6 +348,9 @@ class KhioneSecurityPanel extends KhionePanel {
     const newsUnread = Number(patAttrs.news_unread) || 0;
     const aurUpdatePackages = Array.isArray(patAttrs.aur_update_packages) ? patAttrs.aur_update_packages : [];
     const aurUpdates = Number(patAttrs.aur_updates) || aurUpdatePackages.length;
+    root.getElementById("updates-summary-khione").textContent = patAttrs.khione_new
+      ? "Khione " + patAttrs.khione_new + " is out. To install it, open Khione Updates on the Server."
+      : "Khione: " + (patAttrs.khione_version || "—");
     root.getElementById("updates-summary-official").textContent =
       "Official updates pending: " + officialUpdates +
       (newsUnread > 0 ? " — blocked by " + newsUnread + " unread Arch News item" + (newsUnread === 1 ? "" : "s") : "");

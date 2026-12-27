@@ -191,11 +191,17 @@ class Collectors(Case):
         server.run("khione-patching")
         self.assertEqual(server.snapshot("patching"), {
             "last_sync": LATELY, "next_run": SOON, "news_unread": 2, "aur_updates": 1, "aur_update_packages": ["crowdsec"],
+            "khione_version": "4.0.0", "khione_new": "4.0.2",
             "news_unread_items": [{"title": f"News {n}", "link": f"https://archlinux.org/{n}/"} for n in range(2)]})
 
     def test_patching_on_a_new_server(self):
         self.assertEqual(self.data("patching", QUIET), {
-            "last_sync": None, "next_run": SOON, "news_unread": 0, "news_unread_items": [], "aur_updates": 0, "aur_update_packages": []})
+            "last_sync": None, "next_run": SOON, "news_unread": 0, "news_unread_items": [], "aur_updates": 0, "aur_update_packages": [],
+            "khione_version": "4.0.0", "khione_new": None})
+
+    def test_patching_when_khiones_own_part_breaks(self):
+        data = self.data("patching", {**QUIET, "khione-update known": ["", 1]})
+        self.assertEqual((data["khione_version"], data["khione_new"], data["next_run"]), (None, None, SOON))
 
 
 class Publishing(Case):

@@ -35,7 +35,14 @@ Discord, Steam and Jellyfin Desktop apply Catppuccin Mocha on their own. To chan
 
 ## Updates
 
-Arch's packages update by themselves every day. Updates wait only when Arch has news you should read first. Apps from the AUR (Discord, Bitwig, Visual Studio Code and a few more) update only when you ask, so press **Update Everything Now** on the first page every week or two, or do it in a terminal:
+**Khione itself:** you get a notification when there's a new version. **Khione Updates**, in Khione Hub, shows what's new and installs it.
+
+- Settings you've changed stay yours. If Khione has a newer version of one, the window names it and shows what's different.
+- Khione's own programs and services are replaced. To change a service and keep it that way, use `sudo systemctl edit` and its name.
+- **Undo the Update** puts Khione's files back as they were. Arch's packages stay new.
+- To get new versions while they're still being tried, put `channel=early` in `/etc/khione/updates.conf`.
+
+**Arch's packages** update by themselves every day. Updates wait only when Arch has news you should read first. Apps from the AUR (Discord, Bitwig, Visual Studio Code and a few more) update only when you ask, so press **Update Everything Now** on the first page every week or two, or do it in a terminal:
 
 ```bash
 sudo informant read
@@ -46,6 +53,7 @@ The installer's logs are in `/var/log/khione/` and `/var/log/archinstall/install
 
 ## What's new
 
+- **Khione Updates** brings new versions of Khione, so you don't have to install it again.
 - **Khione Hub** has every tool Khione adds in one window. Press `Alt + Space` and type **Khione**.
 - This window is new, and the theme switcher has one too, with a picture of each theme.
 - Bitwig Studio is installed by default, and **Windows Plugins** adds your Windows VSTs to it.

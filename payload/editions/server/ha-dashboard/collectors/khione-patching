@@ -1,6 +1,6 @@
 #!/bin/bash
-# When Arch's updates last went in and go in next, its unread news, and what the
-# AUR has newer versions of, for the Security page.
+# When Arch's updates last went in and go in next, its unread news, what the AUR has
+# newer versions of, and whether Khione itself has one, for the Security page.
 set -euo pipefail
 
 # As seconds: browsers can't read systemd's own way of writing a time. It says
@@ -24,7 +24,9 @@ if command -v informant &>/dev/null; then
   news_unread="$(informant list --unread 2>/dev/null | sed -E 's/\x1b\[[0-9;]*m//g' | grep -c '^[0-9]\+:' || true)"
 fi
 
-python3 - "$last_sync" "$next_run" "$news_unread" <<'PYEOF' | khione-publish patching
+khione="$(khione-update known || echo '{}')"
+
+python3 - "$last_sync" "$next_run" "$news_unread" "$khione" <<'PYEOF' | khione-publish patching
 import json, sys
 
 def collected(name):
@@ -34,7 +36,8 @@ def collected(name):
     except (OSError, ValueError):
         return {}
 
-last_sync, next_run, news_unread = sys.argv[1:]
+last_sync, next_run, news_unread, khione = sys.argv[1:]
+khione = json.loads(khione)
 # The titles come from the news ha-rss fetched: informant cuts long ones up to
 # fit a terminal. Both have the newest first.
 news = collected("rss_archlinux").get("articles", [])[:int(news_unread)]
@@ -46,5 +49,7 @@ print(json.dumps({
     "news_unread_items": [{"title": item.get("title"), "link": item.get("link")} for item in news],
     "aur_updates": len(aur),
     "aur_update_packages": aur,
+    "khione_version": khione.get("version"),
+    "khione_new": khione.get("new"),
 }))
 PYEOF
