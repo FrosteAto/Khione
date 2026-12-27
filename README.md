@@ -36,7 +36,7 @@ Every edition is tested with this much RAM or less, except that ULW gets 4 GB wh
 | **Virtual machines** | Yes | Every edition is tested in QEMU |
 | **Wi-Fi** | Mostly | Some older Broadcom cards work in the installer, but need `broadcom-wl-dkms` afterwards, so have a network cable ready |
 | **Windows games** | Mostly | Desktop runs them through Steam and Proton. Games whose anti-cheat shuts out Linux don't work |
-| **Windows music plugins** | Mostly | Desktop adds them to Bitwig. See [Music Production Support](#music-production-support) |
+| **Windows music plugins** | Mostly | Desktop adds them to Bitwig. See [Windows plugins in Bitwig](#windows-plugins-in-bitwig) |
 
 The Server works with whatever you already have: its pages open in any browser, its shared folders show up on Windows, macOS and Linux, and phones reach it through WireGuard.
 
