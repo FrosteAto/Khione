@@ -197,5 +197,46 @@ class Ready(Case):
         self.assertIn("has files in it already", self.wrong())
 
 
+class WhatVersionsHave(unittest.TestCase):
+    """The lists that tell an update what each version installed."""
+
+    @staticmethod
+    def having(files, packages=()):
+        return {"packages": dict.fromkeys(packages, True), "services": {}, "firewall": {}, "files": files}
+
+    def setUp(self):
+        self.lists = {"versions": []} | {kind: {} for kind in lists.KINDS}
+        for version, now in (("4.0.0", self.having({"a": ["1"], "b": ["1"]}, ["vlc", "yt-dlp"])),
+                             ("4.0.1", self.having({"a": ["1"], "b": ["2"], "c": ["1"]}, ["vlc"])),
+                             ("4.0.2", self.having({"a": ["1"], "b": ["2"]}, ["vlc", "yt-dlp"]))):
+            self.lists = lists.added(self.lists, version, now)
+
+    def test_only_what_a_version_changed_is_added(self):
+        self.assertEqual(self.lists["files"], {"a": {"4.0.0": ["1"]}, "b": {"4.0.0": ["1"], "4.0.1": ["2"]},
+                                               "c": {"4.0.1": ["1"], "4.0.2": None}})
+        self.assertEqual(self.lists["packages"]["yt-dlp"], {"4.0.0": True, "4.0.1": None, "4.0.2": True})
+
+    def test_what_an_update_reads_from_it_is_what_each_version_had(self):
+        found = lists.ku.Lists(self.lists)
+        self.assertEqual(found.at("4.0.0"), {"a": ["1"], "b": ["1"]})
+        self.assertEqual(found.at("4.0.1"), {"a": ["1"], "b": ["2"], "c": ["1"]})
+        self.assertEqual(found.at("4.0.2"), {"a": ["1"], "b": ["2"]})
+        self.assertEqual(set(found.at("4.0.1", "packages")), {"vlc"})
+
+    def test_the_newest_can_be_made_again_but_not_one_before_it(self):
+        again = lists.added(self.lists, "4.0.2", self.having({"a": ["9"]}))
+        self.assertEqual(again["versions"], ["4.0.0", "4.0.1", "4.0.2"])
+        self.assertEqual(lists.ku.Lists(again).at("4.0.2"), {"a": ["9"]})
+        self.assertEqual(lists.added(again, "4.0.2", self.having({"a": ["1"], "b": ["2"]}, ["vlc", "yt-dlp"])), self.lists)
+        with self.assertRaisesRegex(SystemExit, "after 4.0.1"):
+            lists.added(self.lists, "4.0.1", self.having({}))
+
+    def test_it_reads_back_what_it_wrote(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "node.json").write_text(lists.text(self.lists))
+            self.assertEqual(lists.read("node", Path(folder)), self.lists)
+            self.assertEqual(lists.read("ulw", Path(folder))["versions"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

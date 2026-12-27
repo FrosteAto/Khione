@@ -126,7 +126,7 @@ class Updates:
             return self.offered(here, trouble)
         if self.saw_it and state in ("done", "undone"):
             title = f"Khione {version} is installed" if state == "done" else f"This is Khione {version} again"
-            return Page(title, (*trouble, *self.summary()), self.after())
+            return Page(title, (*trouble, *(self.summary() or (("text", "There's nothing else you need to do."),))), self.after())
         if self.busy == "look":
             return Page("Khione Updates", (("text", here),), (("Close", "close"),))
         if self.trouble:
@@ -355,6 +355,9 @@ def gtk_window(updates):
         return text(what[0], *["dim-label"] * (kind == "quiet"))
 
     def build(app):
+        # Letters in whole pixels, or GTK leaves a row of them behind where a text was.
+        looks = Gtk.Settings.get_default().props
+        looks.gtk_font_rendering, looks.gtk_hint_font_metrics = Gtk.FontRendering.MANUAL, True
         bar, doing = Gtk.ProgressBar(), text("")
         inside, buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12), Gtk.Box(spacing=8, halign=Gtk.Align.END)
         page_area = Gtk.ScrolledWindow(child=inside, hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)

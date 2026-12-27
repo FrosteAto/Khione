@@ -263,7 +263,8 @@ class AnUpdate(Computer):
         page = self.go(undoing | {"state": "failed", "why": "No."})
         self.assertEqual((page.title, page.buttons[0]), ("Undoing the update didn't work", ("Try Again", "undo")))
         self.release["VERSION"] = "4.0.0"
-        self.assertEqual(self.go(undoing | {"state": "undone", "began": 7}).title, "This is Khione 4.0.0 again")
+        page = self.go(undoing | {"state": "undone", "began": 7})
+        self.assertEqual(self.words(page), "This is Khione 4.0.0 again\nThere's nothing else you need to do.")
 
     def test_one_started_somewhere_else_shows_too(self):
         self.assertEqual(self.go(RUNNING).title, "Updating to Khione 4.0.2")
