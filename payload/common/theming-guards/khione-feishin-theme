@@ -1,0 +1,21 @@
+#!/bin/bash
+# Turns on Khione Mocha in Feishin, once. Which theme it uses is in its browser storage, where
+# no settings file reaches, so this borrows Feishin's own Electron to choose it there. After
+# that it's up to you: Settings > General > Theme.
+set -euo pipefail
+
+feishin=/usr/bin/feishin
+chosen="${XDG_STATE_HOME:-$HOME/.local/state}/khione/feishin-theme"
+
+[[ -x "$feishin" && ! -e "$chosen" ]] || exit 0
+if pgrep -u "$(id -u)" -f '/feishin/app\.asar' >/dev/null; then
+  echo "Feishin is open, and only one program can use its storage. Next time you sign in, then."
+  exit 0
+fi
+
+electron="$(grep -om1 'electron[0-9]*' "$feishin")"
+# Electron can't write to the system log by itself, so what it says goes through here.
+said="$("$electron" --ozone-platform=headless --disable-gpu /usr/local/lib/khione/feishin-theme)"
+echo "$said"
+mkdir -p "${chosen%/*}"
+touch "$chosen"

@@ -2084,6 +2084,21 @@ configure_discord_launcher_guard() {
     "$guard_dir/discord-launcher-guard.service"
 }
 
+# The theme itself is one of the desktop dotfiles. Nothing here waits for the desktop: it's
+# done before anyone can have opened Feishin.
+configure_feishin_theme() {
+  local arch_user="$1" guard_dir="$2"
+  local units="/home/$arch_user/.config/systemd/user"
+
+  echo "Having Feishin start in Khione Mocha..."
+  sudo install -Dm755 "$guard_dir/khione-feishin-theme" /usr/local/bin/khione-feishin-theme
+  sudo install -d -m755 /usr/local/lib/khione/feishin-theme
+  sudo install -m644 "$guard_dir"/feishin-theme/* /usr/local/lib/khione/feishin-theme/
+  sudo -u "$arch_user" mkdir -p "$units/default.target.wants"
+  sudo -u "$arch_user" cp "$guard_dir/khione-feishin-theme.service" "$units/"
+  sudo -u "$arch_user" ln -sf ../khione-feishin-theme.service "$units/default.target.wants/"
+}
+
 configure_millennium() {
   local arch_user="$1"
 

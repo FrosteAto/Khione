@@ -15,7 +15,7 @@ The full guide is at `/usr/local/share/doc/khione/music-production.md`.
 
 Music, films and shows stream from the Jellyfin server on your Khione Server.
 
-- **Music: Feishin.** Open it, choose **Jellyfin**, and enter `http://<server-ip>:8096` with your Jellyfin username and password. Then open **Settings → General → Theme** and pick **Khione Mocha** to match the rest of the desktop.
+- **Music: Feishin.** Open it, choose **Jellyfin**, and enter `http://<server-ip>:8096` with your Jellyfin username and password. It's already in Khione Mocha, like the rest of the desktop.
 - **Films and shows: Jellyfin Desktop.** Open it and enter the same server address. It's already themed: it shows the server's own Khione Mocha theme.
 
 Away from home, connect the VPN first and use `http://10.73.0.1:8096` instead. Both apps are pinned to the taskbar.
@@ -26,8 +26,8 @@ Away from home, connect the VPN first and use `http://10.73.0.1:8096` instead. B
 
 Discord, Steam and Jellyfin Desktop apply Catppuccin Mocha on their own. To change it:
 
-- **Feishin:** pick **Khione Mocha** (or any other theme) in **Settings →
-  General → Theme**.
+- **Feishin:** starts in **Khione Mocha**. Pick any other theme in **Settings →
+  General → Theme**; yours is kept.
 - **Steam:** open the **Steam** menu → **Millennium** to pick a different
   theme. If a big Steam update ever brings back its default blue, re-run
   `python3 -I ~/.local/share/Steam/millennium/themes/khione-mocha/generate.py client`

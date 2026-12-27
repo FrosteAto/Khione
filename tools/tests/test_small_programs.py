@@ -316,5 +316,68 @@ class TitleBars(Case):
             self.assertEqual((int.from_bytes(data[16:20]), int.from_bytes(data[20:24])), tuple(map(int, size)), path.name)
 
 
+class FeishinsTheme(unittest.TestCase):
+    GUARDS = REPO / "payload/common/theming-guards"
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.marker = self.folder / ".local/state/khione/feishin-theme"
+
+    def choose(self, saved):
+        """Runs choose.js where Feishin's settings are these. Returns what it said and the settings after."""
+        script = """const [code, saved] = process.argv.slice(1).map((each) => JSON.parse(each)), kept = {};
+          if (saved) kept.store_settings = JSON.stringify(saved);
+          const localStorage = { getItem: (name) => kept[name] ?? null, setItem: (name, value) => { kept[name] = value; } };
+          const said = require("vm").runInNewContext(code, { localStorage });
+          console.log(JSON.stringify([said, kept.store_settings && JSON.parse(kept.store_settings)]));"""
+        code = (self.GUARDS / "feishin-theme/choose.js").read_text()
+        out = subprocess.run(["node", "-e", script, json.dumps(code), json.dumps(saved)], capture_output=True, text=True, check=True).stdout
+        return json.loads(out)
+
+    @unittest.skipUnless(shutil.which("node"), "Node isn't installed")
+    def test_it_chooses_only_when_nobody_has(self):
+        ours = {"theme": "khione-mocha", "useThemeAccentColor": True, "useThemePrimaryShade": True}
+        self.assertEqual(self.choose(None), ["Khione Mocha is on", {"state": {"general": ours}}])
+        used = {"state": {"general": {"theme": "defaultDark", "language": "ja"}, "hotkeys": {"a": 1}}, "version": 34}
+        self.assertEqual(self.choose(used)[1], {"state": {"general": {**ours, "language": "ja"}, "hotkeys": {"a": 1}}, "version": 34})
+        for theme in ("nord", "khione-mocha"):
+            theirs = {"state": {"general": {"theme": theme, "useThemeAccentColor": False}}, "version": 34}
+            self.assertEqual(self.choose(theirs), [f"left on {theme}", theirs])
+
+    def test_the_theme_it_names_is_shipped(self):
+        theme = json.loads((REPO / "payload/editions/desktop/dotfiles/config/feishin/Themes/khione-mocha.json").read_text())
+        self.assertIn('theme: "khione-mocha"', (self.GUARDS / "feishin-theme/choose.js").read_text())
+        # Feishin makes ten shades of the main colour, and uses number 6 unless told otherwise. Number 2 is Mocha's own mauve.
+        self.assertEqual((theme["colors"]["primary"], theme["mantineOverride"]["primaryShade"]), ("#cba6f7", {"dark": 2, "light": 2}))
+
+    def start(self, electron="echo", is_open=False):
+        """Signs in, with a stand-in for Electron."""
+        for name, does in (("electron43", electron), ("pgrep", "true" if is_open else "false")):
+            (self.folder / name).write_text(f'#!/bin/bash\necho "{name} $*" >>"$HOME/calls"\n{does}\n')
+            (self.folder / name).chmod(0o755)
+        (self.folder / "feishin").write_text('#!/usr/bin/sh\nexec electron43 /usr/lib/feishin/app.asar "$@"\n')
+        (self.folder / "feishin").chmod(0o755)
+        (self.folder / "calls").write_text("")
+        code = (self.GUARDS / "khione-feishin-theme").read_text()
+        self.assertIn("feishin=/usr/bin/feishin\n", code)
+        done = subprocess.run(["bash", "-c", code.replace("feishin=/usr/bin/feishin\n", f"feishin={self.folder}/feishin\n")],
+                              env={"PATH": f"{self.folder}:/usr/bin", "HOME": str(self.folder)}, capture_output=True, text=True)
+        return done.returncode, [line for line in (self.folder / "calls").read_text().splitlines() if line.startswith("electron")]
+
+    def test_once_is_enough(self):
+        self.assertEqual(self.start(), (0, ["electron43 --ozone-platform=headless --disable-gpu /usr/local/lib/khione/feishin-theme"]))
+        self.assertTrue(self.marker.exists())
+        self.assertEqual(self.start(), (0, []))
+
+    def test_it_tries_again_after_trouble(self):
+        self.assertEqual(self.start(is_open=True), (0, []))
+        self.assertNotEqual(self.start("exit 1")[0], 0)
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(self.start()[0], 0)
+        self.assertTrue(self.marker.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

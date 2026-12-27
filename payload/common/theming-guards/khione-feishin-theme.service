@@ -1,0 +1,11 @@
+[Unit]
+Description=Turn on Khione Mocha in Feishin, once
+ConditionPathExists=!%h/.local/state/khione/feishin-theme
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/khione-feishin-theme
+TimeoutStartSec=60
+
+[Install]
+WantedBy=default.target

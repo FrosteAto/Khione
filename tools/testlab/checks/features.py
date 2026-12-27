@@ -124,6 +124,32 @@ def every_app(m):
     return f"{len(entries)} apps" + (f", but only at the second try: {', '.join(slow)}" if slow else "")
 
 
+@check("Feishin is in Khione Mocha without anyone choosing it", "features", only=("desktop",))
+def feishin(m):
+    said = m.as_user("journalctl --user -b -u khione-feishin-theme.service -o cat --no-pager")[1]
+    if "Khione Mocha is on" not in said:
+        raise Wrong(said[-300:] or "It wasn't chosen at the first sign-in")
+
+    def mauve():
+        """How many pixels have Mocha's main colour, or nearly: windows are very slightly see-through."""
+        _, _, pixels = m.picture()
+        matches = -1
+        for channel, wanted in enumerate(bytes.fromhex("f7a6cb")):  # blue first
+            near = bytes(abs(value - wanted) <= 4 for value in range(256))
+            matches &= int.from_bytes(bytes(pixels[channel::4]).translate(near))
+        return matches.bit_count()
+    before = mauve()
+    in_desktop(m, "setsid systemd-run --user --scope --collect --unit=khione-feishin -- feishin >/dev/null 2>&1 </dev/null &")
+    until = time.monotonic() + 60
+    while mauve() < before + 2000 and time.monotonic() < until:  # a button
+        time.sleep(2)
+    after = mauve()
+    m.screenshot("feishin.png")
+    m.as_user("systemctl --user kill --signal=KILL khione-feishin.scope")
+    if after < before + 2000:
+        raise Wrong("Its buttons aren't Mocha's mauve. See feishin.png")
+
+
 @check("Discord sets itself up, comes back with BetterDiscord, and stays", "features", only=("desktop",))
 def discord(m):
     m.as_user("rm -rf ~/.config/discord $XDG_RUNTIME_DIR/khione-discord-restarted")
