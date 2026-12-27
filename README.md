@@ -379,7 +379,7 @@ The Khione install flow is mostly automated, while keeping the key Archinstall c
   - Server Edition: lightweight setup with server defaults.
   - Node Edition: minimal setup with just the base system and Firefox.
   - Ultra-Lightweight Edition: bare-bones Xfce setup, build-it-yourself.
- 
+
 ## Step 1: Download the ISO
 
 Download the Desktop, Server, Node, or Ultra-Lightweight ISO from the Releases page.
@@ -519,9 +519,11 @@ All in **Khione Hub**. Press alt + space, type Khione and open it. Each tool is 
 
 Arch's own packages update by themselves every day. For everything else, press **Update Everything Now** in Khione Hub, or just type yay into the terminal. Very handy.
 
+Once a week, Khione deletes the old downloads that updates leave behind, so they don't fill your disk.
+
 ## How do I get new programs?
 
-Google "*program you need or problem to solve* Arch" and and it will probably appear. If it's part of the main Arch repos you can do 
+Google "*program you need or problem to solve* Arch" and it will probably appear. If it's part of the main Arch repos you can do
 
 ```
 sudo pacman -S *packageName*
