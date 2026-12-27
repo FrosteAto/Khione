@@ -13,7 +13,7 @@ OFFICIAL_PACKAGES=(
   xfce4-docklike-plugin xfce4-weather-plugin xfce4-genmon-plugin xfce4-pulseaudio-plugin
   playerctl pipewire-pulse wireplumber network-manager-applet adw-gtk-theme picom
   xfce4-screenshooter xfce4-taskmanager
-  arch-audit informant audit
+  arch-audit informant audit libnotify
   pacman-contrib      # khione-tidy-packages removes old downloads with it
 )
 

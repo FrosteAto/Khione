@@ -13,19 +13,24 @@ section() {
   echo
 }
 
-LOG_DIR="/var/log/khione"
-mkdir -p "$LOG_DIR"
-LOG_FILE="$LOG_DIR/install-$(date +%F_%H-%M-%S).log"
+# KHIONE_UPDATE is set when payload/update.py runs this on a computer that's in use. See updating
+# in common.sh. It keeps the log then, and the first text console is somebody's desktop.
+LOG_PID=""
+if [[ -z "${KHIONE_UPDATE:-}" ]]; then
+  LOG_DIR="/var/log/khione"
+  mkdir -p "$LOG_DIR"
+  LOG_FILE="$LOG_DIR/install-$(date +%F_%H-%M-%S).log"
 
-if [[ -w /dev/tty1 ]]; then
-  exec > >(tee -a "$LOG_FILE" /dev/tty1) 2>&1
-else
-  exec > >(tee -a "$LOG_FILE") 2>&1
+  if [[ -w /dev/tty1 ]]; then
+    exec > >(tee -a "$LOG_FILE" /dev/tty1) 2>&1
+  else
+    exec > >(tee -a "$LOG_FILE") 2>&1
+  fi
+  LOG_PID=$!
+
+  log "Running installer"
+  log "Logging to $LOG_FILE"
 fi
-LOG_PID=$!
-
-log "Running installer"
-log "Logging to $LOG_FILE"
 
 TEMP_SUDOERS=""
 SUDO_KEEPALIVE_PID=""
@@ -34,7 +39,7 @@ on_error() {
   local rc=$?
   echo
   echo "[$(timestamp)] ❌ Installer failed (exit $rc)."
-  echo "Check log: $LOG_FILE"
+  [[ -z "$LOG_PID" ]] || echo "Check log: $LOG_FILE"
   exit "$rc"
 }
 
@@ -56,7 +61,7 @@ cleanup() {
   # with this script, as it does in the ISO's chroot. Something left running may keep tee
   # going, so not for long.
   exec >/dev/null 2>&1
-  timeout 3 tail --pid="$LOG_PID" -f /dev/null || true
+  [[ -z "$LOG_PID" ]] || timeout 3 tail --pid="$LOG_PID" -f /dev/null || true
 }
 
 trap on_error ERR
@@ -136,7 +141,19 @@ write_sudoers_rule() {
   fi
 }
 
-write_sudoers_rule
+# Building from the AUR takes it. Nobody is signed in during an install. During an update somebody
+# is, along with everything they run, so then it's only there while something is being built.
+updating || write_sudoers_rule
+
+with_sudoers_rule() {
+  if ! updating; then
+    "$@"
+    return
+  fi
+  write_sudoers_rule
+  "$@"
+  sudo rm -f "$TEMP_SUDOERS"
+}
 
 # What an edition leaves out of its mode.sh. They are handed to functions by name.
 # shellcheck disable=SC2034
@@ -204,24 +221,37 @@ GREETD_SESSION_CMD="${GREETD_SESSION_CMD:-/usr/bin/startplasma-wayland}"
 log "Theme profiles source: $THEME_PROFILES_DIR"
 log "Theme wallpapers source: $THEME_WALLPAPERS_DIR"
 
-section "System setup"
-enable_multilib
-system_update
-ensure_git
-
-section "Installing official packages"
 mapfile -t GPU_PACKAGES < <(gpu_driver_packages "$GPU_DRIVERS_32BIT")
 OFFICIAL_PACKAGES+=("${GPU_PACKAGES[@]}")
-install_official_packages OFFICIAL_PACKAGES
-flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo ||
-  echo "WARNING: couldn't add Flathub, where Flatpak apps come from. Add it with: flatpak remote-add flathub https://flathub.org/repo/flathub.flatpakrepo"
+if updating; then
+  # What the version before had is there already, or somebody took it off.
+  only_new packages OFFICIAL_PACKAGES
+  only_new packages AUR_PACKAGES
+  only_new packages FLATPAK_PACKAGES
+  only_new services SERVICES_ENABLE
+  only_new services SERVICES_MASK "mask "
+  only_new firewall FIREWALL_RULES
+  only_new firewall FIREWALL_RULES_LAN "lan "
+else
+  section "System setup"
+  enable_multilib
+  system_update
+  ensure_git
+fi
 
-section "Installing yay"
-configure_package_builds
-install_yay "$ARCH_USER"
+section "Installing official packages"
+install_official_packages OFFICIAL_PACKAGES
+if ! updating || ((${#FLATPAK_PACKAGES[@]})); then
+  flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo ||
+    echo "WARNING: couldn't add Flathub, where Flatpak apps come from. Add it with: flatpak remote-add flathub https://flathub.org/repo/flathub.flatpakrepo"
+fi
 
 section "Installing AUR packages"
-install_aur_packages "$ARCH_USER" AUR_PACKAGES
+configure_package_builds
+if ! updating || ((${#AUR_PACKAGES[@]})); then
+  install_yay "$ARCH_USER"
+  with_sudoers_rule install_aur_packages "$ARCH_USER" AUR_PACKAGES
+fi
 
 section "Installing Flatpak packages"
 install_flatpak_packages FLATPAK_PACKAGES
@@ -286,7 +316,6 @@ configure_cursor_theme "$CURSOR_THEME_NAME" "$CURSOR_THEME_SIZE"
 
 section "Applying dotfiles"
 apply_dotfiles "$ARCH_USER" "$DOTFILES_DIR"
-fit_dotfiles "$ARCH_USER" "$USER_CONFIG" "$USER_HOME"
 
 section "Installing kitty translucency fix"
 install_kitty_translucency_fix "$ARCH_USER" "${KITTY_TRANSLUCENCY_FIX_REL:+$REPO_ROOT/$KITTY_TRANSLUCENCY_FIX_REL}"
@@ -294,6 +323,9 @@ install_kitty_translucency_fix "$ARCH_USER" "${KITTY_TRANSLUCENCY_FIX_REL:+$REPO
 if [[ "${SETUP_AUDIO_PRODUCTION:-false}" == "true" ]]; then
   section "Setting up audio production environment"
   install_audio_base "$ARCH_USER" "$REPO_ROOT"
+  if ! updating || older_yabridge "$REPO_ROOT/editions/desktop/audio/yabridge/PKGBUILD"; then
+    with_sudoers_rule install_yabridge "$ARCH_USER" "$REPO_ROOT/editions/desktop/audio/yabridge"
+  fi
 fi
 
 if [[ "${SETUP_THEMING_GUARDS:-false}" == "true" ]]; then
@@ -312,21 +344,31 @@ if [[ "$DESKTOP_ENVIRONMENT" == "plasma" ]]; then
   section "Installing theme switcher"
   install_theme_switcher_required "$ARCH_USER" "$THEME_PROFILES_DIR" "$THEME_METADATA_FILE" "$THEME_SWITCHER_FILE" "$THEME_WALLPAPERS_DIR" "$THEME_METADATA_HELPER_FILE"
 
-  section "Applying default theme"
-  apply_theme_via_switcher_required "$ARCH_USER" "$THEME_DEFAULT_ID"
+  if ! updating; then
+    section "Applying default theme"
+    apply_theme_via_switcher_required "$ARCH_USER" "$THEME_DEFAULT_ID"
 
-  # KWallet must be enabled after konsave has restored kdeglobals so it is
-  # not clobbered when the profile overwrites that file.
-  set_wallet_enabled "$ARCH_USER"
+    # KWallet must be enabled after konsave has restored kdeglobals so it is
+    # not clobbered when the profile overwrites that file.
+    set_wallet_enabled "$ARCH_USER"
+  fi
 fi
 
 section "Configuring first-login experience"
-if [[ "$DESKTOP_ENVIRONMENT" == "plasma" ]]; then
+if [[ "$DESKTOP_ENVIRONMENT" == "plasma" ]] && ! updating; then
   disable_kde_welcome_popup "$ARCH_USER"
 fi
 # Every edition has its own steps and tools in editions/<mode>/welcome.
 install_welcome_and_hub "$ARCH_USER" "$REPO_ROOT/common" "$REPO_ROOT/editions/$MODE_NAME/welcome"
 configure_dashboard_launcher "$ARCH_USER" "${DASHBOARD_LAUNCHER_DIR_REL:+$REPO_ROOT/$DASHBOARD_LAUNCHER_DIR_REL}"
+
+configure_updates "$REPO_ROOT/common/updates"
+
+if updating; then
+  log "Installed."
+  exit 0
+fi
+note_version "$REPO_ROOT" "$MODE_NAME" "$ARCH_USER"
 
 section "Cleaning up"
 clean_up_after_install

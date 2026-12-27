@@ -1,0 +1,313 @@
+#!/usr/bin/python3 -I
+"""Khione's own updates: looks for a new version, fetches it, checks that it's really Khione's, and
+has it installed.
+
+    khione-update                is there a newer Khione, and what's in it
+    khione-update status         how the last update went
+    sudo khione-update apply     install the newest (--news-read once you've read Arch's news)
+    sudo khione-update undo      put Khione's files back as they were before the last update
+
+What the window Khione Updates and its timer use:
+
+    khione-update start          apply or undo in the background, so it outlives the window
+    khione-update notice         the daily look, with a notification the first time
+    khione-update known          for the Server's dashboard, which asks every hour
+
+And get-khione-updates.sh on the release page, for a Khione from before 4.0:
+
+    khione-update adopt          find out which Khione this is, note it, and bring it up to date
+
+The updating itself is done by payload/update.py of the new version: this only gets that far, so
+that a fault in how an update is done can be fixed in the update.
+"""
+import argparse
+import json
+import os
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE) if (HERE / "khione_update.py").exists() else "/usr/local/lib/khione")
+import khione_update as ku
+
+FETCHED = ku.STATE / "update"
+BEFORE = ku.STATE / "before"
+UNIT = "khione-update"
+UNKNOWN = ("This Khione is from before 4.0, and doesn't know its own version. The release page has the line to paste in a "
+           "terminal, once, that sets that right: https://github.com/FrosteAto/Khione/releases/latest")
+
+
+def main():
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("-h", "--help", action="store_true")
+    parser.add_argument("what", nargs="?", default="check", choices=["check", "status", "apply", "undo", "start", "notice", "known", "adopt"])
+    parser.add_argument("more", nargs="?", choices=["undo"])
+    parser.add_argument("--news-read", action="store_true")
+    parser.add_argument("--yes", action="store_true")
+    asked = parser.parse_args()
+    if asked.help:
+        print(__doc__)
+        return 0
+    if asked.what in ("apply", "undo", "start", "adopt") and os.geteuid():
+        sys.exit(f"This changes the system: sudo khione-update {asked.what}")
+    os.umask(0o022)
+    try:
+        return globals()[asked.what](asked) or 0
+    except ku.Refused as why:
+        print(why, file=sys.stderr)
+        return 1
+
+
+def release():
+    found = ku.read_release()
+    if not found:
+        raise ku.Refused(UNKNOWN)
+    return found
+
+
+# ---- looking ----
+
+def check(_asked):
+    version = release()["VERSION"]
+    new = ku.look()
+    if not new:
+        print(f"This is Khione {version}, the newest.")
+        return
+    print(f"Khione {new['version']} is out. This is {version}.")
+    for each, text in new["changes"]:
+        print(f"\n{each}\n{text.strip()}")
+    print("\nTo install it: open Khione Updates, or run: sudo khione-update apply")
+
+
+def status(_asked):
+    found, version = ku.read_status(), release()["VERSION"]
+    print({"running": "An update to Khione {} is going.", "done": "Khione {} was installed.", "failed": "The update to Khione {} didn't work.",
+           "news": "Arch has news to read before Khione {} can be installed.", "stopped": "The update to Khione {} stopped halfway.",
+           "undone": "The last update was undone. This is Khione {} again."}.get(
+               found.get("state"), "Nothing was updated yet.").format(found.get("version") or "").replace("  ", " "))
+    print(f"This is Khione {version}.")
+    if found.get("why"):
+        print(f"Why: {found['why']}")
+    for title in found.get("news", []):
+        print(f"- {title}")
+    for each in found.get("kept", []):
+        print(f"Yours was kept: {each['path']} (Khione's new one: {each['new']})")
+    for each in found.get("replaced", []):
+        print(f"Replaced: {each['path']} (yours: {each['yours']})")
+    for each in found.get("notes", []):
+        print(f"Note: {each}")
+    if found.get("restart"):
+        print(f"Restart the computer when it suits you: {', and '.join(found['restart'])}.")
+    if found.get("log"):
+        print(f"All of it: {found['log']}")
+
+
+def notice(_asked):
+    """Run by a timer for whoever is signed in. One notification for each version. If it can't look or
+    can't show it, the timer's service tries again in a while."""
+    if not ku.read_release():
+        return 0
+    new = ku.look()
+    if not new or ku.remembered().get("told") == new["version"]:
+        return 0
+    with subprocess.Popen(
+            ["timeout", "12h", "notify-send", "--app-name=Khione Updates", "--icon=system-software-update", "--print-id",
+             "--action=default=Open", "--action=open=See What's New", f"Khione {new['version']} is out",
+             "Nothing is installed until you say so. It's in Khione Hub too."], stdout=subprocess.PIPE, text=True) as shown:
+        if not shown.stdout.readline().strip():
+            print("The notification couldn't be shown.", file=sys.stderr)
+            return 1
+        ku.remember(told=new["version"])
+        pressed = shown.stdout.read().strip()
+    if pressed:
+        # On its own, as this program's unit ends here and would take the window with it.
+        subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "/usr/local/bin/khione-updates"], check=False)
+    return 0
+
+
+def known(_asked):
+    """Nobody may ever sign in on a Server, so this looks too, once a day."""
+    found = ku.read_release()
+    if found and time.time() - ku.remembered().get("checked", 0) > 20 * 3600:
+        try:
+            ku.look()
+        except ku.Refused as why:
+            print(why, file=sys.stderr)
+    print(json.dumps({"version": found["VERSION"], "new": ku.waiting()} if found else {}))
+
+
+# ---- installing ----
+
+def start(asked):
+    """Not a child of the window, or of anything that ends when somebody signs out. The computer won't
+    go to sleep or shut down in the middle, unless it's told to anyway."""
+    if ku.locked():
+        raise ku.Refused("Khione is already being updated.")
+    before = told()
+    command = ["/usr/local/bin/khione-update", asked.more or "apply", *["--news-read"] * asked.news_read]
+    done = subprocess.run(["systemd-run", "--quiet", "--collect", f"--unit={UNIT}", "--description=Khione's update", "systemd-inhibit",
+                           "--what=sleep:shutdown:idle:handle-lid-switch", "--who=Khione Updates", "--why=Khione is being updated",
+                           *command], capture_output=True, text=True)
+    if done.returncode:
+        raise ku.Refused(f"The update couldn't be started: {done.stderr.strip()}")
+    until = time.monotonic() + 20
+    while told() == before:
+        if time.monotonic() > until:
+            raise ku.Refused(f"The update didn't start. Why is in: journalctl -u {UNIT}")
+        time.sleep(0.1)
+
+
+def told():
+    try:
+        return ku.STATUS.read_text()
+    except OSError:
+        return ""
+
+
+def say(**status):
+    ku.write(ku.STATUS, json.dumps({"undo": ku.can_undo(), **status}))
+
+
+def apply(asked):
+    here = release()
+    before = ku.read_status()
+    with ku.hold() as lock:
+        about = {"began": time.time_ns(), "version": None, "from": here["VERSION"], "steps": ["Looking for the update"], "step": 0, "now": "", "part": 0}
+        say(state="running", **about)
+        try:
+            source = ku.Source.here()
+            info = source.newest()
+            if not ku.offer(info, here["VERSION"]):
+                # How the last one went is still worth knowing.
+                say(**{"state": "newest"} | about | (before if before.get("state") == "done" else {}) | {"began": about["began"]})
+                print(f"This is Khione {here['VERSION']}, the newest.")
+                return 0
+            about |= {"version": info["version"], "steps": [f"Fetching Khione {info['version']}"]}
+            print(f"Fetching Khione {info['version']}...", flush=True)
+            shown = 0
+
+            def progress(part):
+                nonlocal shown
+                if part - shown >= 0.01 or part == 1:
+                    shown = part
+                    say(state="running", **about | {"part": round(part, 2)})
+            folder = unpack(source.fetch(info, FETCHED, progress), info)
+        except ku.Refused as why:
+            say(state="failed", why=str(why), **about)
+            raise
+        return hand_over(folder / "payload/update.py", lock, *["--news-read"] * asked.news_read)
+
+
+def unpack(file, info):
+    """Somewhere only root can write, so it's still what was checked by the time it runs."""
+    for old in FETCHED.iterdir():
+        if old != file:
+            shutil.rmtree(old) if old.is_dir() else old.unlink()
+    folder = FETCHED / info["version"]
+    folder.mkdir()
+    try:
+        with tarfile.open(file, "r:xz") as archive:
+            archive.extractall(folder, filter="data")
+        inside = (folder / "payload/VERSION").read_text().strip()
+    except (tarfile.TarError, OSError, EOFError) as wrong:
+        raise ku.Refused(f"The update couldn't be unpacked ({wrong}).") from wrong
+    if inside != info["version"]:
+        raise ku.Refused(f"This says it's Khione {info['version']}, but Khione {inside} is in it.")
+    return folder
+
+
+def hand_over(program, lock, *more):
+    """To the new version's own update.py. The lock goes along, so nothing else can come in between."""
+    code = subprocess.run([sys.executable, "-I", program, *more, f"--lock={lock.fileno()}"], pass_fds=[lock.fileno()]).returncode
+    if code == 0:
+        shutil.rmtree(FETCHED, ignore_errors=True)
+    elif code == 3:
+        print("\nArch has news that needs reading before an update:")
+        for title in ku.read_status().get("news", []):
+            print(f"- {title}")
+        print("It's at https://archlinux.org/news. Then run: sudo khione-update apply --news-read")
+    return code
+
+
+def undo(_asked):
+    with ku.hold() as lock:
+        if not ku.can_undo():
+            raise ku.Refused("There's no update to undo.")
+        return hand_over(BEFORE / "update.py", lock, "undo")
+
+
+# ---- a Khione from before 4.0 ----
+
+def adopt(asked):
+    payload = HERE.parents[1]
+    to = (payload / "VERSION").read_text().strip()
+    found = ku.read_release()
+    if not found:
+        edition, version, user, share = recognise(payload / "versions")
+        name = {"ulw": "ULW"}.get(edition, edition.capitalize())
+        print(f"This looks like Khione {name} {version}, set up for {user} ({share:.0%} of its files are as they came).")
+        if not asked.yes and not agreed(f"Bring it up to {to}? Your own settings and files stay. [Y/n] "):
+            print("Nothing was changed.")
+            return 1
+        ku.write_release(version, edition, user)
+    with ku.hold() as lock:
+        return hand_over(payload / "update.py", lock, *["--news-read"] * asked.news_read)
+
+
+def agreed(question):
+    """From the keyboard itself: what comes in may be the script that called this."""
+    try:
+        with open("/dev/tty", "r+b", buffering=0) as keyboard:
+            keyboard.write(question.encode())
+            return keyboard.readline().strip().lower() in (b"", b"y", b"yes")
+    except OSError:
+        raise ku.Refused("There's nobody to ask whether that's right. Run this in a terminal, or with --yes.") from None
+
+
+def recognise(folder):
+    """The edition, version and person whose files fit best. If two versions fit as well, it's the
+    older: then nothing that came after it is taken for done."""
+    found = []
+    for edition in ku.EDITIONS:
+        lists = ku.Lists.read(folder / f"{edition}.json")
+        for person in people():
+            there = {}
+            for path in lists.lists["files"]:
+                there[path] = codes(path, person)
+            for version in lists.versions[:-1]:
+                files = lists.at(version)
+                right = sum(1 for path, ones in files.items() if there[path] and ("*" in ones or there[path] & set(ones)))
+                found.append((right / max(1, len(files)), -len(files), [-part for part in ku.number(version)], edition, version, person.pw_name))
+    best = max(found, default=None)
+    if not best or best[0] < 0.4:
+        raise ku.Refused("This doesn't look like Khione 3.4.0 or newer, which is what can be updated. "
+                         "For an older one, make a backup and install the newest from its ISO.")
+    share, _, _, edition, version, user = best
+    return edition, version, user, share
+
+
+def people():
+    """Whoever is asking, or else everybody with an account."""
+    asking = int(os.environ.get("SUDO_UID") or os.environ.get("PKEXEC_UID") or 0)
+    everybody = [person for person in pwd.getpwall() if 1000 <= person.pw_uid < 60000 and re.fullmatch(r"[a-z_][a-z0-9_-]*\$?", person.pw_name)]
+    return [person for person in everybody if person.pw_uid == asking] or everybody
+
+
+def codes(path, person):
+    file = Path(person.pw_dir, path[2:]) if path.startswith("~/") else Path("/", path)
+    try:
+        if file.is_symlink():
+            return ku.codes(os.readlink(file).encode(), person.pw_name, True)
+        return ku.codes(file.read_bytes(), person.pw_name) if file.is_file() else None
+    except OSError:
+        return None
+
+
+if __name__ == "__main__":
+    sys.exit(main())

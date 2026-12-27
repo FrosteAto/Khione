@@ -3,16 +3,22 @@ whether somebody changed it, and whether an update may be trusted.
 
     python3 -I tools/tests/test_khione_update.py -v
 """
+import functools
+import http.server
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO / "payload/common/updates"))
+PAYLOAD = REPO / "payload"
+sys.path.insert(0, str(PAYLOAD / "common/updates"))
 import khione_update as ku
 
 
@@ -57,32 +63,26 @@ class ReleaseFile(Folder):
                 self.assertIsNone(ku.read_release(self.file("release", text)))
 
 
-class Fingerprints(Folder):
+class Codes(unittest.TestCase):
+    """The lists were made for somebody called tester."""
+
     def test_a_name_in_a_file_doesnt_make_it_different(self):
-        """The lists were made for somebody called tester."""
         listed = ku.fingerprint(b"path=/home/tester/x\nUser=tester\n", "tester")
-        path = self.file("unit", "path=/home/miku/x\nUser=miku\n")
-        self.assertIn(listed, ku.fingerprints(path, "miku"))
-        self.assertNotIn(listed, ku.fingerprints(self.file("unit", "path=/home/miku/y\nUser=miku\n"), "miku"))
+        self.assertIn(listed, ku.codes(b"path=/home/miku/x\nUser=miku\n", "miku"))
+        self.assertNotIn(listed, ku.codes(b"path=/home/miku/y\nUser=miku\n", "miku"))
 
     def test_a_name_that_is_also_an_ordinary_word(self):
         listed = ku.fingerprint(b"# a server\npath=/home/tester/x\n", "tester")
-        self.assertIn(listed, ku.fingerprints(self.file("a", "# a server\npath=/home/server/x\n"), "server"))
-        plain = ku.fingerprint(b"# a server for games\n", "tester")
-        self.assertIn(plain, ku.fingerprints(self.file("b", "# a server for games\n"), "server"))
+        self.assertIn(listed, ku.codes(b"# a server\npath=/home/server/x\n", "server"))
+        self.assertIn(ku.fingerprint(b"# a server for games\n", "tester"), ku.codes(b"# a server for games\n", "server"))
 
     def test_part_of_a_word_isnt_the_name(self):
-        self.assertEqual(ku.fingerprint(b"attester testers tester-x", "tester"), ku.fingerprint(b"attester testers tester-x", "nobody"))
+        text = b"attester testers tester-x"
+        self.assertEqual(ku.fingerprint(text, "tester"), ku.fingerprint(text, "nobody"))
 
-    def test_a_link_counts_as_where_it_goes(self):
-        link = self.folder / "link"
-        link.symlink_to("/home/miku/there")
-        self.assertIn(ku.fingerprint(b"/home/tester/there", "tester", link=True), ku.fingerprints(link, "miku"))
-        self.assertNotIn(ku.fingerprint(b"/home/tester/there", "tester"), ku.fingerprints(link, "miku"))
-
-    def test_nothing_there_or_a_folder(self):
-        self.assertEqual(ku.fingerprints(self.folder / "nothing", "miku"), set())
-        self.assertEqual(ku.fingerprints(self.folder, "miku"), set())
+    def test_a_link_isnt_a_file_with_its_address_in_it(self):
+        self.assertIn(ku.fingerprint(b"/home/tester/there", "tester", link=True), ku.codes(b"/home/miku/there", "miku", link=True))
+        self.assertNotIn(ku.fingerprint(b"/home/tester/there", "tester"), ku.codes(b"/home/miku/there", "miku", link=True))
 
 
 class Whose(unittest.TestCase):
@@ -143,6 +143,45 @@ class WhatEachVersionHad(unittest.TestCase):
     def test_a_version_between_two_is_what_was_before_it(self):
         """Somebody on a version that isn't in the lists, like one that was never released."""
         self.assertEqual(ku.Lists(self.LISTS).at("3.4.5"), {"usr/local/bin/a": ["1"]})
+
+
+class OneOffs(unittest.TestCase):
+    """The scripts that each computer runs once."""
+
+    def test_each_says_where_and_when_it_runs(self):
+        scripts = sorted((PAYLOAD / "one-off").iterdir())
+        self.assertTrue(scripts)
+        for script in scripts:
+            with self.subTest(script.name):
+                self.assertRegex(script.name, r"^\d{4}-[a-z0-9-]+\.sh$")
+                text = script.read_text()
+                editions, = re.findall(r"^# editions: (.+)$", text, re.M)
+                self.assertLessEqual(set(editions.split()), set(ku.EDITIONS))
+                self.assertEqual(len(re.findall(r"^# when: (before|after)$", text, re.M)), 1)
+                self.assertIn("\nset -euo pipefail\n", text)
+        numbers = [script.name[:4] for script in scripts]
+        self.assertEqual(numbers, [f"{number:04}" for number in range(1, len(numbers) + 1)])
+
+
+class Shipped(unittest.TestCase):
+    def test_every_edition_knows_the_same_versions(self):
+        versions = {edition: json.loads((PAYLOAD / f"versions/{edition}.json").read_text())["versions"] for edition in ku.EDITIONS}
+        self.assertEqual(versions["node"][0], "3.4.0")
+        self.assertEqual({tuple(each) for each in versions.values()}, {tuple(versions["node"])})
+        self.assertFalse(ku.newer(versions["node"][-1], (PAYLOAD / "VERSION").read_text().strip()))
+
+    def test_whats_new_is_about_versions_there_are(self):
+        this = (PAYLOAD / "VERSION").read_text().strip()
+        for file in (PAYLOAD / "whats-new").iterdir():
+            self.assertFalse(ku.newer(file.stem, this), file.name)
+            for line in file.read_text().splitlines():
+                self.assertRegex(line, r"^(- |  |$)", f"{file.name} is a list, so that it fits in the window")
+
+    def test_theres_nothing_but_public_keys(self):
+        for file in (PAYLOAD / "common/updates/keys").iterdir():
+            if file.name != "README":
+                self.assertEqual(file.suffix, ".pub")
+                self.assertRegex(file.read_text(), r"\A-----BEGIN PUBLIC KEY-----\n[A-Za-z0-9+/=]{60}\n-----END PUBLIC KEY-----\n\Z")
 
 
 class Trust(Folder):
@@ -285,6 +324,14 @@ class Fetching(Trust):
     def test_no_internet_or_no_such_page_is_said_plainly(self):
         with self.assertRaisesRegex(ku.Unreachable, "couldn't reach"):
             ku.Source((self.folder / "nowhere").as_uri() + "/{version}", self.keys).newest()
+        page = functools.partial(http.server.SimpleHTTPRequestHandler, directory=self.folder)
+        with mock.patch.object(page.func, "log_message"), http.server.HTTPServer(("127.0.0.1", 0), page) as server:
+            threading.Thread(target=server.serve_forever).start()
+            try:
+                with self.assertRaisesRegex(ku.Unreachable, "There's no update on GitHub yet"):
+                    ku.Source(f"http://127.0.0.1:{server.server_port}/none/{{version}}", self.keys).newest()
+            finally:
+                server.shutdown()
 
     def test_a_page_in_place_of_the_file_is_refused(self):
         """Like the sign-in page of a hotel's Wi-Fi."""

@@ -19,7 +19,11 @@ configure_ssh_hardening() {
   echo "Hardening SSH..."
   local authorized_keys="/home/$user/.ssh/authorized_keys"
   local disable_passwords="no"
-  if [[ -s "$authorized_keys" ]]; then
+  local config=/etc/ssh/sshd_config.d/99-khione-hardening.conf
+  if updating; then
+    # As it was. Somebody may have added a key since, and still sign in with a password elsewhere.
+    if grep -qs "^PasswordAuthentication no" "$config"; then disable_passwords="yes"; fi
+  elif [[ -s "$authorized_keys" ]]; then
     disable_passwords="yes"
   else
     echo "WARNING: $authorized_keys is empty -- leaving password auth"
@@ -37,7 +41,7 @@ configure_ssh_hardening() {
       echo "PasswordAuthentication no"
       echo "KbdInteractiveAuthentication no"
     fi
-  } | sudo tee /etc/ssh/sshd_config.d/99-khione-hardening.conf >/dev/null
+  } | sudo tee "$config" >/dev/null
 
   # sshd -t needs host keys, and a fresh install has none until sshd first starts.
   sudo ssh-keygen -A >/dev/null
@@ -45,7 +49,7 @@ configure_ssh_hardening() {
     sudo systemctl reload sshd 2>/dev/null || systemctl_live restart sshd
   else
     echo "WARNING: sshd -t rejected the new config -- reverting, nothing changed."
-    sudo rm -f /etc/ssh/sshd_config.d/99-khione-hardening.conf
+    sudo rm -f "$config"
   fi
 }
 
@@ -154,6 +158,9 @@ Wants=network-online.target
 After=network-online.target khione-post-boot-tasks.service
 EOF
   sudo systemctl enable crowdsec.service
+  # The rest is in its own files and accounts, and may have been changed there since. If a new
+  # version needs any of it done again, that's a one-off step.
+  updating && return 0
 
   local collection
   for collection in crowdsecurity/sshd crowdsecurity/linux crowdsecurity/linux-lpe; do
@@ -325,7 +332,7 @@ EOF
     # informant counts every recent item as unread the first time it runs,
     # and more than one unread item stops an update. This system was just
     # installed from the newest packages, so none of that news is for it.
-    sudo informant read --all >/dev/null ||
+    updating || sudo informant read --all >/dev/null ||
       echo "WARNING: couldn't mark old Arch news as read, so updates wait until you run: sudo informant read"
   fi
 
@@ -337,6 +344,8 @@ After=network-online.target
 
 [Service]
 Type=oneshot
+# Not while Khione itself is being updated, which starts with the same.
+ExecCondition=/usr/bin/flock -n /run/khione-update.lock true
 ExecStart=/usr/bin/pacman -Syu --noconfirm
 EOF
   sudo tee /etc/systemd/system/khione-auto-update.timer >/dev/null <<'EOF'
@@ -482,8 +491,8 @@ configure_docker_daemon_hardening() {
   echo "$existing" | python3 -c '
 import json, sys
 d = json.load(sys.stdin)
-d["no-new-privileges"] = True
-d["icc"] = False
+d.setdefault("no-new-privileges", True)
+d.setdefault("icc", False)
 d.setdefault("log-driver", "json-file")
 d.setdefault("log-opts", {})
 d["log-opts"].setdefault("max-size", "10m")

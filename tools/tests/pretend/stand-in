@@ -14,6 +14,12 @@ if [[ -e /pretend/broken ]]; then
     [[ "$name $*" != $pattern ]] || fail "it broke"
   done </pretend/broken
 fi
+# Or at the so-manieth call from now, whatever that is: it breaks, or the computer goes off.
+if [[ -e /pretend/break-at || -e /pretend/off-at ]]; then
+  at="$(wc -l </pretend/calls)"
+  [[ "$at" != "$(cat /pretend/break-at 2>/dev/null)" ]] || fail "it broke"
+  [[ "$at" != "$(cat /pretend/off-at 2>/dev/null)" ]] || kill -9 -1 $$
+fi
 as_root() { ((EUID == 0)) || fail "you cannot perform this operation unless you are root."; }
 as_user() { ((EUID != 0)) || fail "refusing to run as root."; }
 
@@ -27,7 +33,8 @@ install_package() {
     id "$user" &>/dev/null || useradd -r "$user" 2>/dev/null
     chown "$user:$user" $folders
   fi
-  touch "/pretend/installed/$1" "/var/cache/pacman/pkg/$1-1.0-1-x86_64.pkg.tar.zst"
+  echo "${2:-1.0-1}" >"/pretend/installed/$1"
+  touch "/var/cache/pacman/pkg/$1-1.0-1-x86_64.pkg.tar.zst"
 }
 
 case "$name" in
@@ -65,7 +72,7 @@ case "$name" in
 
   pacman)
     action="$1"; shift
-    packages=()
+    packages=() version=""
     for word in "$@"; do [[ "$word" == -* ]] || packages+=("$word"); done
     case "$action" in
       -S | -Syu | -Rdd | -U)
@@ -73,17 +80,22 @@ case "$name" in
         for package in "${packages[@]}"; do
           if [[ "$action" == -U ]]; then
             [[ -f "$package" ]] || fail "'$package': could not find or read package"
-            package="${package##*/}"; package="${package%%-[0-9]*}"
+            package="${package##*/}"; version="${package#"${package%%-[0-9]*}"-}"; package="${package%%-[0-9]*}"
           fi
-          if [[ "$action" == -Rdd ]]; then rm -f "/pretend/installed/$package"; else install_package "$package"; fi
+          if [[ "$action" == -Rdd ]]; then rm -f "/pretend/installed/$package"; else install_package "$package" "${version%-*.pkg.tar*}"; fi
         done
+        if [[ "$action" == -Syu && -f /pretend/new-packages ]]; then
+          while read -r package version; do echo "$version" >"/pretend/installed/$package"; done </pretend/new-packages
+        fi
         ;;
       -Q | -Qq)
+        ((${#packages[@]})) || mapfile -t packages < <(ls /pretend/installed)
         for package in "${packages[@]}"; do
           [[ -e "/pretend/installed/$package" ]] || { echo "error: package '$package' was not found" >&2; exit 1; }
-          if [[ "$action" == -Q ]]; then echo "$package 1.0-1"; else echo "$package"; fi
+          if [[ "$action" == -Q ]]; then echo "$package $(<"/pretend/installed/$package")"; else echo "$package"; fi
         done
         ;;
+      -Qqo) grep -rqxF "${packages[0]}" /pretend/packaged 2>/dev/null || fail "error: No package owns ${packages[0]}" ;;
       -Qdtq) [[ ! -e /pretend/installed/only-to-build ]] || echo only-to-build ;;
       -Rns)
         as_root
@@ -100,7 +112,10 @@ case "$name" in
     as_user
     [[ -f PKGBUILD ]] || fail "PKGBUILD does not exist."
     package="$(sed -n 's/^pkgname=//p' PKGBUILD)"
-    touch "$package-1.0-1-x86_64.pkg.tar.zst" "$package-1.0-1-x86_64.pkg.tar.zst.sig"
+    version="$(sed -n 's/^pkgver=//p' PKGBUILD)"
+    version="${version:-1.0}-$(sed -n 's/^pkgrel=//p' PKGBUILD)"
+    [[ "$version" != *- ]] || version+=1
+    touch "$package-$version-x86_64.pkg.tar.zst" "$package-$version-x86_64.pkg.tar.zst.sig"
     ;;
 
   git)
@@ -110,7 +125,13 @@ case "$name" in
         mkdir -p "$3/.git"
         cp /pretend/sources/"$(basename "$2" .git)"/* "$3/"
         ;;
-      -C) [[ -d "$2/.git" ]] || fail "not a git repository: $2" ;;
+      -C)
+        [[ -d "$2/.git" ]] || fail "not a git repository: $2"
+        case "$3" in
+          checkout) echo "${*: -1}" >"$2/.git/pretend-at" ;;
+          rev-parse) cat "$2/.git/pretend-at" ;;
+        esac
+        ;;
     esac
     ;;
 
@@ -119,17 +140,46 @@ case "$name" in
     case "$1" in
       enable | disable | mask | list-unit-files) exec /host/bin/systemctl --root=/ "$@" ;;
       reboot | poweroff) ;;
-      *) [[ -e /pretend/running ]] || fail "System has not been booted with systemd as init system (PID 1). Can't operate." ;;
+      *)
+        [[ -e /pretend/running ]] || fail "System has not been booted with systemd as init system (PID 1). Can't operate."
+        unit="${*: -1}"
+        case "$*" in
+          --user*) ;;
+          start* | stop* | restart* | try-restart* | reload*)
+            [[ "$unit" == *.* ]] || unit+=.service
+            unit="${unit/@*./@.}"
+            [[ -e "/etc/systemd/system/$unit" || -e "/usr/lib/systemd/system/$unit" ]] || fail "Unit $unit not found."
+            ;;
+        esac
+        ;;
     esac
     ;;
 
   systemd-detect-virt) [[ ! -e /pretend/running ]] ;;
 
   curl)
+    [[ "${*: -1}" != file://* ]] || exec /host/bin/curl "$@"
     while (($#)); do
       [[ "$1" != -o ]] || { echo "/* downloaded */" >"$2"; exit; }
       shift
     done
+    ;;
+
+  notify-send)
+    echo 1
+    cat /pretend/pressed 2>/dev/null
+    ;;
+
+  systemd-run)
+    [[ "$1" != --user ]] || exit 0
+    while [[ "$1" == -* ]]; do shift; done
+    touch /pretend/going
+    (setsid "$@" </dev/null &>/pretend/said; rm /pretend/going) &>/dev/null &
+    ;;
+
+  systemd-inhibit)
+    while [[ "$1" == -* ]]; do shift; done
+    exec "$@"
     ;;
 
   pipx)
@@ -184,7 +234,14 @@ case "$name" in
     done
     ;;
 
-  sleep | reboot | udevadm | sysctl | flatpak | informant | augenrules | kwriteconfig6 | kreadconfig6 | \
+  informant)
+    case "$1" in
+      list) [[ ! -e /pretend/news ]] || nl -v0 -w1 -s": " /pretend/news ;;
+      read) rm -f /pretend/news ;;
+    esac
+    ;;
+
+  sleep | reboot | udevadm | sysctl | flatpak | augenrules | kwriteconfig6 | kreadconfig6 | \
     kbuildsycoca6 | update-desktop-database | sshd | ssh-keygen | systemd-tmpfiles) ;;
 
   *) fail "the tests have no stand-in for this" ;;

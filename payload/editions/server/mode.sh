@@ -19,7 +19,7 @@ OFFICIAL_PACKAGES=(
   arch-audit          # feeds khione-system's security_updates/security_detail attributes AND the daily CVE-check timer
   docker              # runs the Home Assistant container
   docker-compose      # the `docker compose` plugin -- Immich's multi-container stack
-  fail2ban audit informant
+  fail2ban audit informant libnotify
   sqlite              # sqlite3 CLI -- khione-security reads fail2ban's own ban-history db with it
   restic              # off-site backup engine -> rsync.net
   etckeeper           # git history for /etc, backed up alongside everything else

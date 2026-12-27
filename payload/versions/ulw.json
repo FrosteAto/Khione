@@ -115,12 +115,12 @@
   "usr/local/lib/khione/khione_launch.py": {"3.4.0": ["019122b55344f2f6"]},
   "usr/local/lib/khione/khione_ui.py": {"3.4.0": ["f0bd8cc7af41c56b"]},
   "usr/local/share/khione/welcome/hub.json": {"3.4.0": ["6226d5a7f4d6f195"]},
-  "usr/local/share/khione/welcome/hub.png": {"3.4.0": ["34eaa500f72a030c"]},
-  "usr/local/share/khione/welcome/logo.png": {"3.4.0": ["84613633967c80ac"]},
+  "usr/local/share/khione/welcome/hub.png": {"3.4.0": ["2778a254f7521f52"]},
+  "usr/local/share/khione/welcome/logo.png": {"3.4.0": ["361ea30129f760dd"]},
   "usr/local/share/khione/welcome/welcome.json": {"3.4.0": ["6dbc41b50b6b09c6"]},
   "usr/share/applications/khione-hub.desktop": {"3.4.0": ["12c5ce3fe483ae5e"]},
   "usr/share/applications/khione-welcome.desktop": {"3.4.0": ["9133121c9ff48673"]},
-  "usr/share/backgrounds/rei/rei-wallpaper.jpg": {"3.4.0": ["65fac65fc9395120"]},
+  "usr/share/backgrounds/rei/rei-wallpaper.jpg": {"3.4.0": ["d170db89d9dfe443"]},
   "usr/share/icons/default/index.theme": {"3.4.0": ["7e847a705faf5536"]},
   "usr/share/zoneinfo": {"3.4.0": ["92b73c354ff183b0"]},
   "~/.config/autostart/khione-welcome.desktop": {"3.4.0": ["aa728f5c04d7f5b2"]},
@@ -148,6 +148,7 @@
   "~/.local/share/applications/kitty-open.desktop": {"3.4.0": ["49ace6d0aad8375b"]},
   "~/.local/share/applications/kitty.desktop": {"3.4.0": ["73d2b7fb0668fdbc"]},
   "~/.local/share/xfce4/helpers/kitty.desktop": {"3.4.0": ["d5c7d2fbc0aee039"]},
-  "~/.local/share/xfce4/terminal/colorschemes/rei.theme": {"3.4.0": ["e329996ec62607fe"]}
+  "~/.local/share/xfce4/terminal/colorschemes/rei.theme": {"3.4.0": ["e329996ec62607fe"]},
+  "~/.ssh/authorized_keys": {"3.4.0": ["64536be9b860f515"]}
  }
 }

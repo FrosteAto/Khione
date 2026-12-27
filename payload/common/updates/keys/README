@@ -1,0 +1,3 @@
+The public halves of the keys that Khione's updates are signed with, as *.pub files, made by
+tools/release.py keys. An update has to be signed with one of them. There are two: the one that
+releases are signed with, and a spare in case that one gets lost.

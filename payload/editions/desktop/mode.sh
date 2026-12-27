@@ -21,7 +21,7 @@ OFFICIAL_PACKAGES=(
   realtime-privileges
   lib32-pipewire lib32-libpulse lib32-alsa-lib lib32-alsa-plugins
   gimp inkscape carla ark qbittorrent prismlauncher protontricks kamoso
-  arch-audit informant audit
+  arch-audit informant audit libnotify
   pacman-contrib      # khione-tidy-packages removes old downloads with it
 )
 

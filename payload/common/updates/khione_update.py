@@ -11,6 +11,8 @@ import os
 import re
 import subprocess
 import tempfile
+import time
+import urllib.error
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -106,6 +108,30 @@ def read_status():
     return status
 
 
+def hold(handle=None):
+    """The lock that says an update is going, for as long as what this gives stays open. A handle is
+    one that another program holds, and passed on."""
+    lock = open(handle or LOCK, "a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        raise Refused("Khione is already being updated.") from None
+    return lock
+
+
+def can_undo():
+    """Whether the last update can be undone: "whole", "half" for one that stopped halfway, or None.
+    Only root can tell."""
+    try:
+        plan, release = json.loads((STATE / "before/plan.json").read_text()), read_release()
+    except (OSError, ValueError):
+        return None
+    if not release or release["VERSION"] != plan["to" if plan["finished"] else "from"]:
+        return None
+    return "whole" if plan["finished"] else "half"
+
+
 def locked():
     try:
         with open(LOCK) as f:
@@ -124,7 +150,7 @@ def locked():
 # Khione's own: replaced by an update whatever is in them. What's added to another program's service
 # (a .d folder) isn't: it says itself which lines to take out if they get in the way.
 OURS = re.compile(r"""
-    usr/ | etc/systemd/(system|user)/(?![^/]+\.d/) | etc/khione/ | etc/cockpit/branding/ | etc/sysusers\.d/ | etc/tmpfiles\.d/
+    usr/ | etc/systemd/(system|user)/(?![^/]+\.d/) | etc/khione/(?!updates\.conf$) | etc/cockpit/branding/ | etc/sysusers\.d/ | etc/tmpfiles\.d/
   | etc/arr/(theme/|[^/]*\.(py|sh)$) | var/lib/hass/(www/panels|themes|pyscript)/
   | ~/\.local/(bin|lib|src)/ | ~/\.local/share/(khione|icons|plasma)/ | ~/\.local/share/applications/(khione-|kitty)
   | ~/\.local/share/xfce4/helpers/ | ~/\.local/share/Steam/ | ~/\.config/systemd/user/ | ~/\.(icons|themes)/
@@ -155,20 +181,16 @@ def removable(path):
 
 
 def fingerprint(content, user, link=False):
-    """What's in a file, as a short code. The person's name in it doesn't count."""
+    """What's in a file, as a short code. The person's name in it doesn't count, nor how many zeros
+    fill up a place it was put in."""
+    content = re.sub(rb"\0+", rb"\0", content)
     content = re.sub(rb"(?<![\w-])" + re.escape(user.encode()) + rb"(?![\w-])", b"@USER@", content)
     return hashlib.sha256(b"-> " * link + content).hexdigest()[:16]
 
 
-def fingerprints(path, user):
-    """A file's possible codes. Somebody called server or desktop has their name in places where it's
-    just a word, so the name alone, only their folder and nothing at all are each tried."""
-    path = Path(path)
-    try:
-        link = path.is_symlink()
-        content = os.readlink(path).encode() if link else path.read_bytes()
-    except OSError:
-        return set()
+def codes(content, user, link=False):
+    """The codes something may be listed under. Somebody called server or desktop has their name in
+    places where it's just a word, so the name alone, only their folder and nothing are each tried."""
     home = re.sub(rb"/home/" + re.escape(user.encode()) + rb"(?![\w-])", b"/home/@USER@", content)
     return {fingerprint(content, user, link), fingerprint(home, "@USER@", link), fingerprint(content, "@USER@", link)}
 
@@ -261,7 +283,11 @@ def get(url, most):
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "khione-update"}), timeout=30) as page:
             return page.read(most)
-    except (OSError, ValueError) as wrong:  # urllib's own errors are OSErrors
+    except urllib.error.HTTPError as wrong:
+        wrong.close()
+        raise Unreachable("There's no update on GitHub yet." if wrong.code == 404 else
+                          f"GitHub has a problem of its own ({wrong.code} {wrong.reason}). Try again later.") from wrong
+    except (OSError, ValueError) as wrong:
         raise Unreachable(f"Khione couldn't reach GitHub for its updates ({getattr(wrong, 'reason', wrong)}).") from wrong
 
 
@@ -313,6 +339,42 @@ class Source:
         finally:
             part.unlink(missing_ok=True)
         return target
+
+
+def look():
+    """What the newest version brings, or None if this is it. The Hub knows from then on too."""
+    new = offer(Source.here().newest(), read_release()["VERSION"])
+    remember(checked=int(time.time()), version=new and new["version"])
+    return new
+
+
+def cache():
+    if not os.geteuid():
+        return STATE / "newest.json"
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state", "khione/updates.json")
+
+
+def remembered():
+    try:
+        return dict(json.loads(cache().read_text()))
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def remember(**what):
+    try:
+        write(cache(), json.dumps(remembered() | what))
+    except OSError:
+        pass  # it's only a reminder
+
+
+def waiting():
+    """The version that can be installed, as far as is known without looking for it now."""
+    release, version = read_release(), remembered().get("version")
+    try:
+        return version if release and version and newer(version, release["VERSION"]) else None
+    except Refused:
+        return None
 
 
 def checksum(path):

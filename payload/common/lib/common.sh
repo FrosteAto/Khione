@@ -28,6 +28,30 @@ init_paths() {
   USER_ICONS="$USER_HOME/.icons"
 }
 
+# An update runs the same steps as an install, on a computer that's in use. KHIONE_UPDATE is then
+# the folder where payload/update.py has put what the steps need to know:
+#   packages, services, firewall   what the version before asked for, one on each line
+#   keep                           settings somebody changed, or took away
+updating() {
+  [[ -n "${KHIONE_UPDATE:-}" ]]
+}
+
+# A setting somebody changed or took away. Its path starts with ~ in the home folder.
+kept() {
+  updating && grep -qxF -- "$1" "$KHIONE_UPDATE/keep"
+}
+
+# Takes what the version before had as well out of a list. Its names there may start with $3.
+only_new() {
+  local kind="$1" prefix="${3:-}" name
+  local -n all="$2"
+  local -a new=()
+  for name in "${all[@]}"; do
+    grep -qxF -- "$prefix$name" "$KHIONE_UPDATE/$kind" || new+=("$name")
+  done
+  all=("${new[@]}")
+}
+
 system_update() {
   echo "Updating system..."
   sudo pacman -Syu --noconfirm
@@ -99,6 +123,7 @@ gpu_driver_packages() {
 
 install_official_packages() {
   local -n official="$1"
+  [ ${#official[@]} -eq 0 ] && return 0
   echo "Installing official packages..."
   # The two JACKs can't be installed together, and --noconfirm answers "no" to
   # swapping them, which would stop everything.
@@ -223,6 +248,7 @@ install_each() {
   if [ ${#failed[@]} -ne 0 ]; then
     echo "$kind failures:"
     printf ' - %s\n' "${failed[@]}"
+    ! updating || echo "WARNING: these couldn't be installed: ${failed[*]}"
   fi
 }
 
@@ -254,6 +280,10 @@ in_chroot() {
 # Runs `systemctl "$@"` for real when a manager is reachable; inside the
 # install chroot, logs that it's deferred to first boot instead of failing.
 systemctl_live() {
+  # An update restarts what it changed itself at the end, and only that.
+  if updating && [[ "$1" == restart ]]; then
+    return 0
+  fi
   if in_chroot; then
     echo "Skipping 'systemctl $*' inside the install chroot -- it will apply on first boot."
     return 0
@@ -300,10 +330,16 @@ configure_firewall() {
   local vpn_subnet="${3:-}"
   local kernel_release
 
+  if updating; then
+    ((${#rules[@]} + ${#lan_rules[@]})) || return 0
+    command -v ufw >/dev/null || return 0
+  fi
   echo "Configuring firewall..."
-  sudo pacman -S --needed --noconfirm ufw
-  sudo ufw default deny incoming
-  sudo ufw default allow outgoing
+  if ! updating; then
+    sudo pacman -S --needed --noconfirm ufw
+    sudo ufw default deny incoming
+    sudo ufw default allow outgoing
+  fi
   for r in "${rules[@]}"; do
     # SSH gets ufw's own connection-rate limiting (6+ attempts from one IP
     # in 30s is dropped) on top of fail2ban/CrowdSec -- defense in depth,
@@ -338,6 +374,7 @@ configure_firewall() {
     done
   fi
 
+  updating && return 0   # on or off, as it was
   if in_chroot; then
     enable_firewall_at_startup
     return 0
@@ -1120,6 +1157,9 @@ configure_ha_setup_tool() {
 
 configure_greetd() {
   local session_cmd="${1:-/usr/bin/startplasma-wayland}"
+  if updating && [[ ! -d /etc/greetd ]]; then
+    return 0   # another login screen took its place
+  fi
   echo "Configuring greetd..."
   sudo tee /etc/greetd/config.toml >/dev/null <<EOF
 [terminal]
@@ -1135,6 +1175,9 @@ EOF
 # of rule one leaves out comes from pam.d/other, which refuses everyone.
 configure_pam() {
   local module="$1" options="$2"
+  if updating && [[ ! -d /etc/greetd ]]; then
+    return 0
+  fi
   echo "Configuring PAM..."
   sudo tee /etc/pam.d/greetd >/dev/null <<EOF
 #%PAM-1.0
@@ -1190,6 +1233,10 @@ apply_dotfiles() {
   local arch_user="$1"
   local src="$2"
 
+  if updating; then
+    update_dotfiles "$@"
+    return
+  fi
   echo "Applying dotfiles..."
   if [ ! -d "$src" ]; then
     echo "Missing dotfiles dir: $src"
@@ -1230,6 +1277,7 @@ apply_dotfiles() {
       sudo -u "$arch_user" cp -r "${theme_entries[@]}" "$USER_HOME/.themes/"
     fi
   fi
+  fit_dotfiles "$arch_user" "$USER_CONFIG" "$USER_HOME"
 }
 
 # The parts of the dotfiles that depend on the machine: Blender keeps full paths in its binary
@@ -1256,6 +1304,32 @@ PY
   if [[ -f "$profile" ]] && ! grep -qE '^(vulkan-radeon|vulkan-intel)$' < <(gpu_driver_packages 2>/dev/null); then
     sudo -u "$arch_user" sed -i 's/^RecEncoder=ffmpeg_vaapi_tex$/RecEncoder=obs_x264/' "$profile"
   fi
+}
+
+# The same for an update, file by file: a setting somebody changed or took away stays that way.
+# Khione's own version of it goes in a folder beside, for update.py to tell them about. They're made
+# ready first and then moved, so one is never left half done when the update stops there.
+update_dotfiles() {
+  local arch_user="$1" src="$2" ready="$USER_HOME/.cache/khione/new-settings" part file name
+  echo "Updating the settings nobody changed..."
+  sudo -u "$arch_user" rm -rf "$ready"
+  sudo -u "$arch_user" mkdir -p "$ready"
+  sudo -u "$arch_user" cp -rP "$src/." "$ready"
+  fit_dotfiles "$arch_user" "$ready/config" "$USER_HOME"
+  for part in config local themes; do
+    [[ -d "$src/$part" ]] || continue
+    while IFS= read -r -d '' file; do
+      name=".$part/$file"
+      if kept "~/$name"; then
+        sudo install -Dm644 "$ready/$part/$file" "$KHIONE_UPDATE/new/~/$name"
+      else
+        # shellcheck disable=SC2016  # that shell fills them in
+        sudo -u "$arch_user" bash -c 'mkdir -p "$(dirname "$2")"; [[ ! -f "$2" ]] || chmod --reference="$2" "$1"; mv -T "$1" "$2"' \
+          _ "$ready/$part/$file" "$USER_HOME/$name"
+      fi
+    done < <(cd "$src/$part" && find . ! -type d -printf '%P\0')
+  done
+  sudo -u "$arch_user" rm -rf "$ready"
 }
 
 install_rootfs_files() {
@@ -1302,6 +1376,7 @@ configure_cursor_theme() {
     echo "No cursor theme for this mode, skipping."
     return 0
   fi
+  updating && return 0   # they may have picked another since
 
   echo "Configuring system-wide cursor theme..."
 
@@ -1395,6 +1470,10 @@ install_kara_pager_from_source() {
   local source_dir="/home/$arch_user/.local/src/kara"
   local plasmoid_dir="/home/$arch_user/.local/share/plasma/plasmoids/org.dhruv8sh.kara"
 
+  if updating && [[ -d "$plasmoid_dir" && "$(sudo -u "$arch_user" git -C "$source_dir" rev-parse HEAD 2>/dev/null)" == "$kara_git_ref" ]]; then
+    echo "The Kara pager is this version already."
+    return 0
+  fi
   echo "Installing Kara pager from source..."
 
   sudo pacman -S --needed --noconfirm \
@@ -1624,8 +1703,10 @@ install_theme_switcher_required() {
 
   # The theme switcher does its work with konsave, and puts it back in order itself when a new
   # version of Python breaks it.
-  echo "Installing konsave..."
-  sudo -u "$arch_user" env HOME="$user_home" pipx install --force konsave==2.3.0
+  if ! updating || ! sudo -u "$arch_user" env HOME="$user_home" "$user_bin/konsave" --version &>/dev/null; then
+    echo "Installing konsave..."
+    sudo -u "$arch_user" env HOME="$user_home" pipx install --force konsave==2.3.0
+  fi
 
   sudo -u "$arch_user" cp "$switcher_source" "$switcher_script"
   sudo -u "$arch_user" cp "$metadata_helper_source" "$metadata_helper_script"
@@ -1633,7 +1714,8 @@ install_theme_switcher_required() {
   sudo -u "$arch_user" chmod +x "$metadata_helper_script"
   sudo install -m755 "$(dirname "$switcher_source")/khione-theme-window" /usr/local/bin/khione-theme-window
 
-  sudo -u "$arch_user" find "$user_profiles_dir" -maxdepth 1 -type f -name '*.knsv' -delete
+  # An update takes away the ones Khione has dropped by itself, and somebody may have added their own.
+  updating || sudo -u "$arch_user" find "$user_profiles_dir" -maxdepth 1 -type f -name '*.knsv' -delete
 
   local src_file
   local -a matches=()
@@ -1668,7 +1750,7 @@ install_theme_switcher_required() {
   sudo -u "$arch_user" cp "$metadata_source_file" "$user_metadata_file"
 
   # Keep wallpaper assets in a stable location for the theme switcher.
-  sudo -u "$arch_user" find "$user_wallpapers_dir" -maxdepth 1 -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' \) -delete
+  updating || sudo -u "$arch_user" find "$user_wallpapers_dir" -maxdepth 1 -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' \) -delete
 
   for wallpaper in "${required_wallpapers[@]}"; do
     mapfile -t matches < <(find "$wallpapers_source_dir" -maxdepth 2 -type f -name "$wallpaper")
@@ -1686,7 +1768,7 @@ install_theme_switcher_required() {
   done
 
   # Keep per-theme dotfiles in a stable location for theme switches.
-  sudo -u "$arch_user" find "$user_dotfiles_dir" -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
+  updating || sudo -u "$arch_user" find "$user_dotfiles_dir" -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
 
   local -A copied_dotfiles=()
   local dotfiles_key dotfiles_source dotfiles_dest
@@ -1774,6 +1856,14 @@ apply_theme_via_switcher_required() {
   fi
 }
 
+# Whether the one here is from before this version of Khione. Nobody's is, if they took it off.
+older_yabridge() {
+  local have want
+  have="$(pacman -Q yabridge 2>/dev/null | cut -d' ' -f2)" || return 1
+  want="$(sed -n 's/^pkgver=//p' "$1")-$(sed -n 's/^pkgrel=//p' "$1")"
+  [[ -n "$have" && "$(vercmp "$have" "$want")" -lt 0 ]]
+}
+
 # yabridge connects Windows plugins to Bitwig. Its last release hangs with it, so
 # this builds a newer one, until an official release is newer still.
 install_yabridge() {
@@ -1830,10 +1920,41 @@ install_audio_base() {
     "$audio_dir/khione-plugins.desktop" "$audio_dir/khione-plugins-miku.desktop"
   sed "s/@@ARCH_USER@@/$arch_user/g" "$audio_dir/yabridge-sync.hook" \
     | sudo install -Dm644 /dev/stdin /etc/pacman.d/hooks/khione-yabridge-sync.hook
-  install_yabridge "$arch_user" "$audio_dir/yabridge"
 
   echo "Audio production environment ready."
   echo "Windows plugins for Bitwig: open 'Windows Plugins' from KRunner."
+}
+
+# Khione Updates: its window, the daily look for a newer version, and the keys that has to be signed with.
+configure_updates() {
+  local src="$1" key
+  echo "Installing Khione Updates..."
+  sudo install -Dm644 "$src/khione_update.py" /usr/local/lib/khione/khione_update.py
+  sudo install -d -m755 /usr/local/lib/khione/update-keys
+  sudo find "$src/keys" -name '*.pub' -exec install -m644 -t /usr/local/lib/khione/update-keys {} +
+  # One that's no longer trusted goes, whatever else. After the new ones, so there's never none.
+  for key in /usr/local/lib/khione/update-keys/*.pub; do
+    [[ -e "$src/keys/${key##*/}" ]] || sudo rm -f "$key"
+  done
+  sudo install -Dm755 -t /usr/local/bin "$src/khione-update" "$src/khione-updates"
+  sudo install -Dm644 "$src/updates.conf" /etc/khione/updates.conf
+  sudo install -Dm644 "$src/org.khione.updates.policy" /usr/share/polkit-1/actions/org.khione.updates.policy
+  sudo install -Dm644 "$src/khione-updates.desktop" /usr/share/applications/khione-updates.desktop
+  sudo install -Dm644 -t /etc/systemd/user "$src"/khione-update-check.{service,timer}
+  sudo systemctl enable --global khione-update-check.timer
+}
+
+# Which Khione this is, for the updates after it. What the one-off steps are for, a new install has already.
+note_version() {
+  local repo_root="$1" edition="$2" arch_user="$3" version
+  version="$(<"$repo_root/VERSION")"
+  echo "This is Khione $version."
+  sudo install -Dm644 /dev/stdin /etc/khione/release <<EOF
+VERSION=$version
+EDITION=$edition
+KHIONE_USER=$arch_user
+EOF
+  find "$repo_root/one-off" -name '*.sh' -printf '%f\n' | sort | sudo install -Dm644 /dev/stdin /var/lib/khione/one-off-done
 }
 
 install_wallpaper_autostart() {
@@ -2022,6 +2143,9 @@ configure_betterdiscord() {
   sudo -u "$arch_user" mkdir -p "$themes_dir" "$channel_dir"
   sudo -u "$arch_user" cp "$guard_dir/mocha.theme.css" "$themes_dir/mocha.theme.css"
   sudo -u "$arch_user" cp "$guard_dir/mocha.theme.css" "$channel_dir/custom.css"
+  if updating && [[ -f "$channel_dir/settings.json" ]]; then
+    return 0   # they may have switched it off
+  fi
   if ! sudo -u "$arch_user" python3 -I - "$channel_dir/settings.json" <<'EOF'
 import json
 import sys

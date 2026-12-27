@@ -1,0 +1,10 @@
+[Unit]
+Description=Look for a new version of Khione
+ConditionUser=!@system
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/khione-update notice
+# Without internet, or with nothing on screen yet to show it, later.
+Restart=on-failure
+RestartSec=30min

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Khione Updates
+Comment=See what's new in Khione and install it
+Exec=/usr/local/bin/khione-updates
+Icon=system-software-update
+Categories=System;
+Keywords=update;upgrade;version;new;

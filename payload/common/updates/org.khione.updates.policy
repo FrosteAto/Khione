@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- What the password prompt says when the window Khione Updates starts an update. It only asks once
+     for a while, as there may be news from Arch to read in between. -->
+<policyconfig>
+  <vendor>Khione</vendor>
+  <vendor_url>https://github.com/FrosteAto/Khione</vendor_url>
+  <action id="org.khione.updates.start">
+    <description>Update Khione</description>
+    <message>Updating Khione changes the system, so it needs your password.</message>
+    <icon_name>system-software-update</icon_name>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/khione-update</annotate>
+  </action>
+</policyconfig>

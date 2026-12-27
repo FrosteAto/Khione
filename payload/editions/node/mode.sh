@@ -11,7 +11,7 @@ OFFICIAL_PACKAGES=(
   avahi nss-mdns
   pyside6             # Khione's own windows
   noto-fonts noto-fonts-cjk noto-fonts-emoji ttf-dejavu ttf-jetbrains-mono
-  arch-audit informant audit
+  arch-audit informant audit libnotify
   pacman-contrib      # khione-tidy-packages removes old downloads with it
 )
 

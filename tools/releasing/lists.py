@@ -59,6 +59,8 @@ def made_by_packages(user):
 def installed(source, edition, user="tester", graphics=False, elsewhere=False):
     machine = pretend.Machine(edition, source, user, graphics)
     try:
+        if graphics:  # and somebody who signs in from another computer with a key
+            machine.run(["bash", "-c", f"mkdir -p /home/{user}/.ssh; echo ssh-ed25519 AAAA >/home/{user}/.ssh/authorized_keys"])
         if elsewhere:
             machine.path("etc/hostname").write_text("Another-One\n")
             machine.path("etc/localtime").unlink()
@@ -90,7 +92,7 @@ def files(source, edition):
         plain = without_theme(source, Path(folder))
         with ThreadPoolExecutor(3) as several:
             one, elsewhere, other = several.map(lambda each: installed(*each), (
-                (source, edition), (source, edition, "tester", False, True), (plain, edition, "kasane", True)))
+                (source, edition), (source, edition, "tester", False, True), (plain, edition, "teto", True)))
     found = {}
     for path, code in other.items():
         if path in one and one[path] != elsewhere[path]:
@@ -152,26 +154,28 @@ def text(lists):
     return "{\n" + ",\n".join(parts) + "\n}\n"
 
 
-def read(edition):
-    path = LISTS / f"{edition}.json"
+def read(edition, folder=LISTS):
+    path = folder / f"{edition}.json"
     return json.loads(path.read_text()) if path.exists() else {"versions": []} | {kind: {} for kind in KINDS}
 
 
-def add(version, source=REPO, editions=ku.EDITIONS):
-    LISTS.mkdir(exist_ok=True)
+def add(version, source=REPO, folder=LISTS, editions=ku.EDITIONS):
+    """Puts a version in the lists in a folder."""
+    folder.mkdir(exist_ok=True)
 
     def one(edition):
-        lists = added(read(edition), version, chosen(source, edition) | {"files": files(source, edition)})
-        (LISTS / f"{edition}.json").write_text(text(lists))
-        return edition, lists
+        lists = added(read(edition, folder), version, chosen(source, edition) | {"files": files(source, edition)})
+        (folder / f"{edition}.json").write_text(text(lists))
 
     with ThreadPoolExecutor(4) as several:
-        return dict(several.map(one, editions))
+        list(several.map(one, editions))
 
 
 if __name__ == "__main__":
-    # python3 tools/releasing/lists.py 3.4.0 3.4.1: from those releases. Without any: this copy.
+    # python3 tools/releasing/lists.py 3.4.0 3.4.1: all of them anew, from those releases.
+    if not sys.argv[1:]:
+        raise SystemExit("Which versions? All of them, from the oldest that can be updated.")
+    for edition in ku.EDITIONS:
+        (LISTS / f"{edition}.json").unlink(missing_ok=True)
     for each in sys.argv[1:]:
         add(each, pretend.release(each))
-    if not sys.argv[1:]:
-        add((REPO / "payload/VERSION").read_text().strip())

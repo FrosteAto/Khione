@@ -1,0 +1,441 @@
+#!/usr/bin/python3 -I
+"""Khione Updates: what's new in Khione, a button that installs it, and how that went.
+
+    khione-updates       open it (KRunner, the menu and Khione Hub: Khione Updates)
+
+It only looks and tells. khione-update does the work, on its own, so an update carries on if this
+is closed. Plasma gets a Qt window. Xfce gets a GTK one, because ULW has no Qt.
+"""
+import html
+import os
+import re
+import subprocess
+import sys
+import threading
+from typing import NamedTuple
+
+sys.path.insert(0, "/usr/local/lib/khione")
+import khione_update as ku
+from khione_launch import run
+
+NEWS = "https://archlinux.org/news/"
+RELEASES = "https://github.com/FrosteAto/Khione/releases/latest"
+NAMES = {"desktop": "Khione Desktop", "server": "Khione Server", "node": "Khione Node", "ulw": "Khione ULW"}
+CUT_OFF = "The computer went off, or something ended it."
+EVERY = 700  # milliseconds between looks at how it's going
+
+
+def main():
+    window = gtk_window if "XFCE" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper() else qt_window
+    return window(Updates())
+
+
+class Page(NamedTuple):
+    """What the window shows, whichever kind it is. A part is one of:
+
+        ("text", words)  ("quiet", words)  ("heading", words)  ("markdown", words)
+        ("file", path, what it is, [command that shows more])
+    """
+    title: str
+    parts: tuple = ()
+    buttons: tuple = ()  # (label, what it does); the first is the one to press
+
+
+class Updates:
+    def __init__(self):
+        self.release = ku.read_release()
+        self.new = None  # what ku.look found
+        self.trouble = ""  # why something here didn't work
+        self.busy = "look" if self.release else ""  # look, or ask: for the password
+        self.asking = False  # whether to undo
+        self.saw_it = False  # an update that ended well with this open
+        self.status = ku.read_status()
+
+    # ---- what's going on ----
+
+    def poll(self):
+        """Reads how it's going. Any update counts, also one that another window or a terminal started.
+        Says whether to look again."""
+        before, self.status = self.status, ku.read_status()
+        another = self.status.get("began") != before.get("began")
+        if another and self.busy == "ask":
+            self.busy = ""
+        if self.status.get("state") == "running" or not another and before.get("state") != "running":
+            return False
+        self.new, self.asking, self.release = None, False, ku.read_release()
+        self.saw_it = self.status.get("state") in ("done", "undone")
+        return not self.saw_it
+
+    def look(self):
+        """Takes a while, so it's called on a thread of its own."""
+        self.trouble, new = "", None
+        try:
+            new = ku.look()
+        except (ku.Refused, OSError, ValueError, KeyError, TypeError) as why:
+            self.trouble = str(why)
+        self.new, self.busy = new, ""
+
+    def start(self, *what):
+        """Also on a thread: the password prompt is part of it. Once it's going, poll sees that."""
+        done = subprocess.run(["pkexec", "/usr/local/bin/khione-update", "start", *what], stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True)
+        self.trouble = ""
+        if done.returncode in (126, 127):  # closed the prompt, or got the password wrong
+            self.trouble = "Nothing was started: it needs your password."
+        elif done.returncode:
+            self.trouble = done.stderr.strip() or "The update couldn't be started."
+        if self.trouble:
+            self.busy, self.asking = "", False
+
+    def progress(self):
+        """(how far from 0 to 1, or None; what it's doing), while there's something to wait for."""
+        if self.status.get("state") == "running":
+            steps, step = self.status.get("steps") or [""], self.status.get("step", 0)
+            words = steps[min(step, len(steps) - 1)]
+            if len(steps) > 1:
+                words = f"Step {step + 1} of {len(steps)}: {words[:1].lower() + words[1:]}"
+            if now := self.status.get("now"):
+                words += f" ({now[:1].lower() + now[1:]})"
+            return self.status.get("part", step / len(steps)), words
+        return {"look": (None, "Looking for a new version..."), "ask": (None, "Waiting for your password...")}.get(self.busy)
+
+    # ---- what to show ----
+
+    def page(self):
+        if not self.release:
+            return Page("This Khione doesn't know its version", (
+                ("text", "It's from before 4.0. The release page has a line to paste in a terminal, once. After that updates come here."),),
+                (("Open the Release Page", "releases"), ("Close", "close")))
+        state, version = self.status.get("state"), self.status.get("version")
+        here = f"This is {NAMES[self.release['EDITION']]} {self.release['VERSION']}."
+        if state == "running":
+            title = (f"Going back to Khione {version}" if self.status.get("undoing") else
+                     f"Updating to Khione {version}" if version else "Updating Khione")
+            return Page(title, (("text", "You can keep using the computer. It carries on if you close this window."),),
+                        (("Close", "close"), *[("Show Details", "log")] * bool(self.status.get("log"))))
+        if self.asking:
+            return Page("Undo the last update?", (
+                ("text", f"Khione's own files go back to how they were in {self.status.get('from')}. What you changed since then stays."),
+                ("text", "Arch's packages stay as new as they are, because going back a version isn't something Arch can do.")),
+                (("Undo It", "undo"), ("Back", "back")))
+        trouble = (("text", self.trouble),) if self.trouble else ()
+        if self.status.get("undoing") and state in ("failed", "stopped"):
+            return Page("Undoing the update didn't work", (*trouble, ("text", self.status.get("why") or CUT_OFF), ("quiet", "It picks up where it stopped.")),
+                        (("Try Again", "undo"), ("Show Details", "log"), ("Close", "close")))
+        if self.new or state in ("failed", "stopped", "news") and self.unfinished():
+            return self.offered(here, trouble)
+        if self.saw_it and state in ("done", "undone"):
+            title = f"Khione {version} is installed" if state == "done" else f"This is Khione {version} again"
+            return Page(title, (*trouble, *self.summary()), self.after())
+        if self.busy == "look":
+            return Page("Khione Updates", (("text", here),), (("Close", "close"),))
+        if self.trouble:
+            return Page("Couldn't look for updates", (*trouble, ("text", here)), (("Try Again", "look"), ("Close", "close")))
+        parts = [("text", here)]
+        if state == "done" and version == self.release["VERSION"] and (last := self.summary()):
+            parts += [("heading", "The last update"), *last]
+        return Page("You have the newest Khione", tuple(parts), self.after(("Look Again", "look")))
+
+    def unfinished(self):
+        """Whether what went wrong is still about something to do."""
+        version = self.status.get("version")
+        return not version or ku.newer(version, self.release["VERSION"])
+
+    def offered(self, here, trouble):
+        """There's something to install, with or without a try that didn't work."""
+        state, version = self.status.get("state"), (self.new or self.status).get("version")
+        if state == "news" and self.unfinished():
+            titles = "\n".join(f"- {title}" for title in self.status.get("news", []))
+            return Page("Arch has news to read first", (
+                *trouble, ("text", "Now and then an update of Arch needs something done by hand. Read these before going on:"), ("markdown", titles),
+                ("quiet", "Nothing was changed yet.")), (("I've Read It, Go On", "go on"), ("Read the News", "news"), ("Close", "close")))
+        parts, first = list(trouble), "Update Now"
+        if state in ("failed", "stopped") and self.unfinished():
+            parts += [("heading", "The last try didn't work"), ("text", self.status.get("why") or CUT_OFF),
+                      ("quiet", "Trying again picks up where it stopped.")]
+            first = "Try Again"
+        buttons = [(first, "update"), ("Close", "close")]
+        if state in ("failed", "stopped") and self.unfinished():
+            if self.status.get("undo") == "half":
+                buttons.insert(1, ("Undo What It Did", "ask undo"))
+            if self.status.get("log"):
+                buttons.insert(1, ("Show Details", "log"))
+        if not self.new:
+            return Page("Khione needs another try", (*parts, ("text", here)), tuple(buttons))
+        parts.append(("text", f"{here} What's new:"))
+        for each, text in self.new["changes"]:
+            if len(self.new["changes"]) > 1:
+                parts.append(("heading", each))
+            parts.append(("markdown", text))
+        parts.append(("quiet", "Arch's packages are updated along with it. Settings you've changed stay yours, and the computer doesn't "
+                               "restart by itself. You can keep using it."))
+        return Page(f"Khione {version} is out", tuple(parts), tuple(buttons))
+
+    def summary(self):
+        found, parts = self.status, []
+        if self.to_restart():
+            parts.append(("text", f"Restart the computer when it suits you: {', and '.join(found['restart'])}."))
+        for note in found.get("notes", []):
+            parts.append(("text", note))
+        if found.get("kept"):
+            parts += [("heading", "Kept as you have it"),
+                      ("quiet", "You had changed these. Khione has a newer version of each. It's put aside, in case there's something in it for you.")]
+            parts += [("file", self.short(each["path"]), "", compare(each["path"], each["new"])) for each in found["kept"]]
+        if found.get("replaced"):
+            parts += [("heading", "Replaced"), ("quiet", "These are part of Khione, but you had changed them. Your version was put aside.")]
+            parts += [("file", self.short(each["path"]), "", compare(each["yours"], each["path"])) for each in found["replaced"]]
+        return tuple(parts)
+
+    @staticmethod
+    def short(path):
+        home = os.path.expanduser("~")
+        return f"~{path.removeprefix(home)}" if path.startswith(f"{home}/") else path
+
+    def to_restart(self):
+        if not self.status.get("restart"):
+            return False
+        with open("/proc/stat") as f:
+            started = int(re.search(r"^btime (\d+)", f.read(), re.M)[1])
+        return self.status.get("ended", 0) > started
+
+    def after(self, *more):
+        buttons = [("Close", "close"), *more]
+        if self.status.get("undo") and self.status.get("state") == "done":
+            buttons.append(("Undo the Update", "ask undo"))
+        if self.to_restart():
+            buttons.insert(0, ("Restart Now", "restart"))
+        return tuple(buttons)
+
+    # ---- the buttons ----
+
+    def press(self, action):
+        """What to do on a thread because it takes a while, or nothing."""
+        if action in ("update", "go on", "undo"):
+            self.busy = "ask"
+            return lambda: self.start(*{"go on": ["--news-read"], "undo": ["undo"]}.get(action, []))
+        if action == "look":
+            self.busy = "look"
+            return self.look
+        if action in ("ask undo", "back"):
+            self.asking = action == "ask undo"
+        elif action == "restart":
+            run({"run": ["systemctl", "reboot"]})
+        elif action == "log":
+            show = ["tail", "-n", "200", "-f"] if self.status.get("state") == "running" else ["less", "+G"]
+            run({"run": ["kitty", *show, self.status["log"]]})
+        elif action in ("news", "releases"):
+            run({"open": {"news": NEWS, "releases": RELEASES}[action]})
+        return None
+
+
+def compare(one, other):
+    """What differs between two files, coloured, in a terminal."""
+    return ["kitty", "sh", "-c", 'diff -u --color=always -- "$1" "$2" | less -R', "compare", one, other]
+
+
+def qt_window(updates):
+    from khione_ui import application, card, column, heading, holding, mute, paragraph, row, scrolling
+    from PySide6.QtCore import QObject, QTimer, Signal, Qt
+    from PySide6.QtGui import QIcon
+    from PySide6.QtWidgets import QLabel, QProgressBar, QPushButton, QWidget
+
+    class Finished(QObject):
+        """Says on the window's own thread that something ended on another."""
+        now = Signal()
+
+    app = application(sys.argv, "Khione Updates", "khione-updates")
+    window, finished = QWidget(), Finished()
+    window.setWindowTitle("Khione Updates")
+    window.setWindowIcon(QIcon.fromTheme("system-software-update"))
+    bar, doing = QProgressBar(), paragraph("")
+    bar.setTextVisible(False)
+    layout = column(holding(column()), bar, doing, holding(column()))
+    layout.setContentsMargins(20, 20, 20, 20)
+    layout.setStretch(0, 1)
+    window.setLayout(layout)
+    shown = []
+
+    def part(kind, *what):
+        if kind == "heading":
+            return heading(what[0], 1.1)
+        if kind == "markdown":
+            label = QLabel(what[0])
+            label.setTextFormat(Qt.TextFormat.MarkdownText)
+            label.setWordWrap(True)
+            label.setOpenExternalLinks(True)
+            return label
+        if kind == "file":
+            more = QPushButton("Compare")
+            more.clicked.connect(lambda: run({"run": what[2]}))
+            line = row(paragraph(what[0]), more)
+            line.setStretch(0, 1)
+            return card(line)
+        return mute(paragraph(what[0])) if kind == "quiet" else paragraph(what[0])
+
+    def button(number, label, action):
+        made = QPushButton(label)
+        made.setDefault(not number)
+        made.setAutoDefault(True)
+        made.clicked.connect(window.close if action == "close" else lambda: press(action))
+        return made
+
+    def press(action):
+        if job := updates.press(action):
+            on_its_own(job)
+        show()
+
+    def on_its_own(job):
+        threading.Thread(target=lambda: (job(), finished.now.emit()), daemon=True).start()
+
+    def show():
+        page, going = updates.page(), updates.progress()
+        if [page, updates.busy] != shown:
+            shown[:] = [page, updates.busy]
+            inside = column(*(part(*each) for each in page.parts), None)
+            inside.setContentsMargins(0, 0, 12, 0)
+            top = column(heading(page.title, 1.5), scrolling(holding(inside)))
+            buttons = row(None, *(button(number, *each) for number, each in reversed(list(enumerate(page.buttons)))))
+            for place, made in ((0, holding(top)), (3, holding(buttons))):
+                old = layout.itemAt(place).widget()
+                layout.replaceWidget(old, made)
+                old.hide()
+                old.deleteLater()
+            for each in window.findChildren(QPushButton):
+                each.setEnabled(not updates.busy or each.text() == "Close")
+                if each.isDefault() and each.isEnabled():
+                    each.setFocus()
+        bar.setVisible(going is not None)
+        doing.setVisible(going is not None)
+        if going:
+            part_done, words = going
+            bar.setRange(0, 0 if part_done is None else 1000)
+            bar.setValue(round((part_done or 0) * 1000))
+            doing.setText(words)
+
+    def poll():
+        if updates.poll():
+            updates.busy = "look"
+            on_its_own(updates.look)
+        show()
+
+    finished.now.connect(show)
+    timer = QTimer(window)
+    timer.timeout.connect(poll)
+    timer.start(EVERY)
+    if updates.busy == "look":
+        on_its_own(updates.look)
+    show()
+    window.resize(680, 560)
+    window.show()
+    return app.exec()
+
+
+def gtk_window(updates):
+    import gi
+    gi.require_version("Adw", "1")
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Adw, GLib, Gtk
+
+    def text(words, *styles, markup=False):
+        return Gtk.Label(label=words, use_markup=markup, wrap=True, xalign=0, selectable=True, focusable=False, css_classes=styles)
+
+    def part(kind, *what):
+        if kind == "heading":
+            return text(what[0], "heading")
+        if kind == "markdown":
+            return text(as_markup(what[0]), markup=True)
+        if kind == "file":
+            made = Adw.ActionRow(title=GLib.markup_escape_text(what[0]))
+            more = Gtk.Button(label="Compare", valign=Gtk.Align.CENTER)
+            more.connect("clicked", lambda _: run({"run": what[2]}))
+            made.add_suffix(more)
+            box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=["boxed-list"])
+            box.append(made)
+            return box
+        return text(what[0], *["dim-label"] * (kind == "quiet"))
+
+    def build(app):
+        bar, doing = Gtk.ProgressBar(), text("")
+        inside, buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12), Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        page_area = Gtk.ScrolledWindow(child=inside, hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=6, margin_bottom=18, margin_start=18, margin_end=18)
+        for widget in (page_area, bar, doing, buttons):
+            box.append(widget)
+        view = Adw.ToolbarView(content=box)
+        view.add_top_bar(Adw.HeaderBar(show_title=False))
+        window = Adw.ApplicationWindow(application=app, title="Khione Updates", content=view, default_width=640, default_height=540)
+        shown = []
+
+        def empty(widget):
+            while child := widget.get_first_child():
+                widget.remove(child)
+
+        def press(action):
+            if action == "close":
+                window.close()
+                return
+            if job := updates.press(action):
+                on_its_own(job)
+            show()
+
+        def on_its_own(job):
+            threading.Thread(target=lambda: (job(), GLib.idle_add(show)), daemon=True).start()
+
+        def show():
+            page, going = updates.page(), updates.progress()
+            if [page, updates.busy] != shown:
+                shown[:] = [page, updates.busy]
+                empty(inside)
+                empty(buttons)
+                inside.append(text(page.title, "title-2"))
+                for each in page.parts:
+                    inside.append(part(*each))
+                for number, (label, action) in reversed(list(enumerate(page.buttons))):
+                    made = Gtk.Button(label=label, sensitive=not updates.busy or action == "close",
+                                      css_classes=[] if number or action == "close" else ["suggested-action"])
+                    made.connect("clicked", lambda _, action=action: press(action))
+                    buttons.append(made)
+            bar.set_visible(going is not None)
+            doing.set_visible(going is not None)
+            if going:
+                doing.set_text(going[1])
+                if going[0] is not None:
+                    bar.set_fraction(going[0])
+            return False
+
+        def wait():
+            if (going := updates.progress()) and going[0] is None:
+                bar.pulse()
+            return True
+
+        def poll():
+            if updates.poll():
+                updates.busy = "look"
+                on_its_own(updates.look)
+            show()
+            return True
+
+        GLib.timeout_add(EVERY, poll)
+        GLib.timeout_add(80, wait)
+        if updates.busy == "look":
+            on_its_own(updates.look)
+        show()
+        window.present()
+
+    GLib.set_prgname("khione-updates")
+    app = Adw.Application(application_id="org.khione.Updates")
+    app.connect("activate", build)
+    return app.run([])
+
+
+def as_markup(markdown):
+    """The little there is in what's new: lists, bold, code and links. GTK doesn't know Markdown."""
+    words = html.escape(markdown)
+    for pattern, tag in ((r"^- ", "•  "), (r"\*\*(.+?)\*\*", r"<b>\1</b>"), (r"`(.+?)`", r"<tt>\1</tt>"),
+                         (r"\[([^]]+)\]\((https://[^)\s]+)\)", r'<a href="\2">\1</a>')):
+        words = re.sub(pattern, tag, words, flags=re.M)
+    return words
+
+
+if __name__ == "__main__":
+    sys.exit(main())

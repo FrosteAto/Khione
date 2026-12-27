@@ -1,0 +1,11 @@
+[Unit]
+Description=Look for a new version of Khione every day
+ConditionUser=!@system
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=20min
+
+[Install]
+WantedBy=timers.target

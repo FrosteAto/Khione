@@ -10,6 +10,7 @@ Everything else is real, so what payload/install.sh leaves behind can be looked 
 It can also install an earlier release (release("3.4.0")), for somebody with another name, and
 with a graphics card, to see how those differ.
 """
+import copy
 import os
 import shutil
 import subprocess
@@ -26,12 +27,13 @@ EDITIONS = ("desktop", "server", "node", "ulw")
 # What a system has before Khione's own packages: Arch's base, base-devel and git.
 BASIC = """
 [ awk base64 basename bash cat chgrp chmod chown cmp cp cut date diff dirname du env expr find gawk getent grep groupadd
-gzip head id install ln ls mkdir mktemp mv nproc openssl paste pwd python python3 readlink realpath rm rmdir sed
-seq setpriv sh sha256sum sort stat stdbuf sync systemd-sysusers tac tail tar tee test timeout touch tr true uname uniq unlink
+gzip head id install ln ls mkdir mkfifo mktemp mv nl nproc openssl paste pwd python python3 readlink realpath rm rmdir sed
+seq setpriv setsid sh sha256sum sort stat stdbuf sync systemd-sysusers tac tail tar tee test timeout touch tr true uname uniq unlink
 useradd usermod vercmp visudo wc which whoami xargs xz
 """.split()
 STAND_INS = """
-curl fakeroot flatpak gcc git ip makepkg pacman reboot sleep sudo sysctl systemctl systemd-detect-virt systemd-tmpfiles udevadm
+curl fakeroot flatpak gcc git ip makepkg notify-send pacman reboot sleep sudo sysctl systemctl systemd-detect-virt
+systemd-inhibit systemd-run systemd-tmpfiles udevadm
 """.split()
 
 UNIT = "[Unit]\nDescription=A stand-in\n[Service]\nExecStart=/usr/bin/true\n[Install]\nWantedBy=multi-user.target\n"
@@ -191,6 +193,12 @@ def image(source=REPO):
     return _images[source].name
 
 
+def forget(source):
+    """For when a source has changed."""
+    if copy := _images.pop(Path(source), None):
+        copy.cleanup()
+
+
 @alone
 def release(version):
     """A copy of Khione as it was released."""
@@ -287,6 +295,13 @@ class Machine:
 
     def text(self, name):
         return self.run(["cat", name]).stdout
+
+    def copy(self):
+        """Another one that's just like this."""
+        twin = copy.copy(self)
+        twin.root = Path(tempfile.mkdtemp(prefix=f"khione-pretend-{self.edition}-"))
+        subprocess.run([*NAMESPACE, "cp", "-a", "--reflink=auto", f"{self.root}/.", str(twin.root)], check=True)
+        return twin
 
     def started(self):
         """From now on it's a running computer, not one being installed from the ISO."""
