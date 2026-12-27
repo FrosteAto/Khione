@@ -1,16 +1,19 @@
 #!/usr/bin/python3 -I
-"""Replace music downloads that have stopped getting anywhere.
+"""Replace downloads that have stopped getting anywhere.
 
-Run every 30 minutes by khione-stalled-music.timer. Lidarr waits for a torrent for ever, even when
-nobody has the rest of it any more. Once one has gone 6 hours without receiving anything, this has
-Lidarr delete it with its partial files, never pick that upload again, and search for another.
+Run every 30 minutes by khione-stalled-downloads.timer. Sonarr, Radarr and Lidarr wait for a torrent
+for ever, even when nobody has the rest of it any more. This has them delete it with its partial
+files, never pick that upload again, and search for another:
+
+- after 2 hours, if nothing at all has arrived
+- after 6 hours without receiving anything, if some of it has
 
 Only time a download could have used counts: not while it's queued or paused, while qBittorrent
 reports an error, while the VPN is down, or while qBittorrent can't find anyone at all. It leaves
-alone complete downloads, and ones Lidarr didn't pick itself, because it wouldn't search for those
-again. At most 10 are replaced each time, which spreads the searches out.
+alone complete downloads, and ones the apps didn't pick themselves, because they wouldn't search for
+those again. At most 10 are replaced each time, which spreads the searches out.
 
-It does nothing if Lidarr's own "redownload failed" settings are off (Settings, Download Clients).
+An app whose own "redownload failed" settings are off is left alone (Settings, Download Clients).
 STATE_DIRECTORY/downloads.json remembers how far each download had got.
 """
 import http.client
@@ -24,12 +27,13 @@ import urllib.parse
 import urllib.request
 
 ARR_DIR = "/etc/arr"
-LIDARR = "http://127.0.0.1:8686/api/v1"
+APPS = {"Sonarr": "http://127.0.0.1:8989/api/v3", "Radarr": "http://127.0.0.1:7878/api/v3", "Lidarr": "http://127.0.0.1:8686/api/v1"}
 PATIENCE = 6 * 3600
+UNSTARTED = 2 * 3600  # when nothing has arrived yet, there's nothing to lose
 AT_ONCE = 10
 LONGEST_GAP = 3600  # between two checks. After a longer one the server was off, so it doesn't count
 RUNNING = {"downloading", "forcedDL", "stalledDL", "metaDL", "forcedMetaDL"}
-GRABBED = 1  # Lidarr's number for "picked and sent to a download client" in its history
+GRABBED = 1  # the apps' number for "picked and sent to a download client" in their history
 
 # Run inside qBittorrent's container, where its web API needs no login.
 LOOK = """
@@ -70,17 +74,17 @@ def containers():
     return {row.get("Service"): (row.get("State"), row.get("Health")) for row in rows}
 
 
-def lidarr(method, path, key, **query):
-    url = LIDARR + path + ("?" + urllib.parse.urlencode(query) if query else "")
+def ask(app, key, method, path, **query):
+    url = APPS[app] + path + ("?" + urllib.parse.urlencode(query) if query else "")
     try:
         with opener.open(urllib.request.Request(url, headers={"X-Api-Key": key}, method=method), timeout=120) as response:
             raw = response.read()
         return json.loads(raw) if raw.strip() else None
     except urllib.error.HTTPError as e:
         e.close()
-        raise Failed(f"Lidarr answered {e.code} to {method} {path}") from None
+        raise Failed(f"{app} answered {e.code} to {method} {path}") from None
     except (OSError, ValueError, http.client.HTTPException) as e:
-        raise Failed(f"Lidarr gave no usable answer ({getattr(e, 'reason', e)})") from None
+        raise Failed(f"{app} gave no usable answer ({getattr(e, 'reason', e)})") from None
 
 
 def load(path):
@@ -113,44 +117,59 @@ def watch(state, torrents, online, now):
     return {"at": now, "online": online, "downloads": downloads}
 
 
-def picked_by_lidarr(download, key):
-    found = lidarr("GET", "/history", key, downloadId=download, eventType=GRABBED, page=1, pageSize=1)["records"]
+def too_long(download):
+    return download["running"] and download["idle"] >= (PATIENCE if download["done"] else UNSTARTED)
+
+
+def stalled(state, app, key):
+    """[(seconds without anything, download, its place in the queue)] for this app, if it may search again."""
+    settings = ask(app, key, "GET", "/config/downloadclient")
+    if not (settings.get("autoRedownloadFailed", True) and settings.get("autoRedownloadFailedFromInteractiveSearch", True)):
+        return []
+    entries = {}
+    for entry in ask(app, key, "GET", "/queue", page=1, pageSize=10000)["records"]:
+        if entry.get("downloadId"):
+            # One for each album or episode; any of them stands for the download.
+            entries.setdefault(entry["downloadId"].lower(), entry)
+    return [(d["idle"], h, entries[h]) for h, d in state["downloads"].items() if too_long(d) and h in entries]
+
+
+def picked_itself(app, key, download):
+    found = ask(app, key, "GET", "/history", downloadId=download, eventType=GRABBED, page=1, pageSize=1)["records"]
     return bool(found) and found[0].get("downloadId") == download and found[0].get("eventType") == "grabbed"
 
 
-def replace_stalled(state, queue, key):
+def replace_stalled(state, keys):
     """Returns whether all went well."""
-    entries = {}
-    for entry in queue:
-        if entry.get("downloadId"):
-            entries.setdefault(entry["downloadId"].lower(), entry)  # one per album; any of them stands for the download
-    due = [h for h, d in state["downloads"].items() if d["running"] and d["idle"] >= PATIENCE and h in entries]
-    replaced, well = 0, True
-    for h in sorted(due, key=lambda h: -state["downloads"][h]["idle"]):
+    due, replaced, well = [], 0, True
+    for app, key in keys.items():
+        try:
+            due += [(idle, h, entry, app) for idle, h, entry in stalled(state, app, key)]
+        except Failed as e:
+            print(e, file=sys.stderr)
+            well = False
+    for idle, h, entry, app in sorted(due, key=lambda d: -d[0]):
         if replaced == AT_ONCE:
             break
-        entry = entries[h]
         try:
-            if not picked_by_lidarr(entry["downloadId"], key):
+            if not picked_itself(app, keys[app], entry["downloadId"]):
                 continue
-            lidarr("DELETE", f"/queue/{entry['id']}", key, removeFromClient="true", blocklist="true", skipRedownload="false")
+            ask(app, keys[app], "DELETE", f"/queue/{entry['id']}", removeFromClient="true", blocklist="true", skipRedownload="false")
         except Failed as e:
             print(f"{entry.get('title')}: {e}", file=sys.stderr)
             well = False
             continue
         del state["downloads"][h]
         replaced += 1
-        print(f"Nothing received in {PATIENCE // 3600} hours, so Lidarr is looking for another: {entry.get('title')}")
+        print(f"Nothing received in {idle / 3600:.0f} hours, so {app} is looking for another: {entry.get('title')}")
     return well
 
 
-def check(path, key):
+def check(path, env):
     services = containers()
-    if any(services.get(name, ("missing",))[0] != "running" for name in ("gluetun", "qbittorrent", "lidarr")):
+    if any(services.get(name, ("missing",))[0] != "running" for name in ("gluetun", "qbittorrent")):
         return True  # the download apps are off, or on their way up
-    settings = lidarr("GET", "/config/downloadclient", key)
-    if not (settings.get("autoRedownloadFailed", True) and settings.get("autoRedownloadFailedFromInteractiveSearch", True)):
-        return True
+    keys = {app: env[f"{app.upper()}_API_KEY"] for app in APPS if services.get(app.lower(), ("missing",))[0] == "running"}
     try:
         seen = json.loads(compose("exec", "-T", "--user", "abc", "qbittorrent", "python3", "-I", "-c", LOOK))
     except ValueError:
@@ -161,7 +180,7 @@ def check(path, key):
     save(path, state)
     if not online:
         return True
-    well = replace_stalled(state, lidarr("GET", "/queue", key, page=1, pageSize=10000)["records"], key)
+    well = replace_stalled(state, keys)
     save(path, state)
     return well
 
@@ -170,7 +189,7 @@ def main():
     try:
         with open(os.path.join(ARR_DIR, ".env")) as f:
             env = dict(line.rstrip("\n").split("=", 1) for line in f if "=" in line and not line.startswith("#"))
-        return 0 if check(os.path.join(os.environ["STATE_DIRECTORY"], "downloads.json"), env["LIDARR_API_KEY"]) else 1
+        return 0 if check(os.path.join(os.environ["STATE_DIRECTORY"], "downloads.json"), env) else 1
     except Failed as e:
         print(e, file=sys.stderr)
         return 1

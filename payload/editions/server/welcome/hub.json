@@ -77,13 +77,13 @@
         "skipped": "Nothing to do."
       },
       {
-        "label": "Replace Stalled Music",
-        "text": "Finds another copy of music downloads that got nothing for 6 hours. It checks every half hour.",
+        "label": "Replace Stalled Downloads",
+        "text": "Finds another copy of films, shows and music that stopped downloading. It checks every half hour.",
         "icon": "view-refresh",
         "job": [
           "systemctl",
           "start",
-          "khione-stalled-music.service"
+          "khione-stalled-downloads.service"
         ],
         "skipped": "The download apps aren't running. Open Set Up Downloads first."
       },

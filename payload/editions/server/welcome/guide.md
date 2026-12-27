@@ -82,14 +82,14 @@ Then:
 
 If Sonarr, Radarr or Lidarr can't find something, search for it in Prowlarr yourself (Search in its menu) and press the download button on a result. It goes to qBittorrent, and the right app imports it, or asks you what it is under Activity → Queue.
 
-### Music downloads that stall
+### Downloads that stall
 
-Some torrents stop for good, because nobody has the rest of the files any more. If a music download receives nothing for 6 hours, Khione has Lidarr delete it with its unfinished files, block that upload and search for another. It replaces up to 10 every half hour.
+Some torrents stop for good, because nobody has the rest of the files any more. Khione then has Sonarr, Radarr or Lidarr delete the download with its unfinished files, block that upload and search for another. It does so after 6 hours without receiving anything, or after 2 if nothing has arrived at all, and replaces up to 10 every half hour.
 
-- **What doesn't count towards the 6 hours:** time spent queued, paused or without the VPN.
+- **What doesn't count towards the time:** being queued, paused or without the VPN.
 - **What it leaves alone:** complete downloads, everything in your library, and torrents you added yourself.
-- **To see what it replaced:** `journalctl -u khione-stalled-music`. Blocked uploads are in Lidarr under Activity → Blocklist, and you can remove one there to allow it again.
-- **To switch it off:** `sudo systemctl disable --now khione-stalled-music.timer`
+- **To see what it replaced:** `journalctl -u khione-stalled-downloads`. Blocked uploads are in the app under Activity → Blocklist, and you can remove one there to allow it again.
+- **To switch it off:** `sudo systemctl disable --now khione-stalled-downloads.timer`
 
 ### Music from YouTube
 
