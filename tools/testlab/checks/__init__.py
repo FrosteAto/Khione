@@ -17,7 +17,7 @@ from typing import Callable, NamedTuple
 from .. import DATA, Failed
 from ..installs import built_file
 from ..jobs import read, write
-from ..machine import Machine
+from ..machine import MEMORY, Machine, room
 
 STAGES = {"start": "First start", "desktop": "First sign-in", "features": "Trying features", "restart": "After a restart"}
 LISTS = ("OFFICIAL_PACKAGES AUR_PACKAGES FLATPAK_PACKAGES SERVICES_ENABLE SERVICES_MASK "
@@ -84,11 +84,12 @@ def run(edition, job, keep=False, wanted=""):
             write(edition, "tests", {"results": results, "done": done, "when": round(time.time()),
                                      "commit": read(edition, "installed").get("commit")})
 
-    job.stage_is("Testing", usual.get("test") or 300)
-    note(False)
     try:
         machine.fresh()
-        machine.start()
+        with room(MEMORY[edition], job):
+            job.stage_is("Testing", usual.get("test") or 300)
+            note(False)
+            machine.start()
         for stage, title in STAGES.items():
             checks = [check for check in CHECKS if stage in check.stages
                       and (not check.editions or edition in check.editions) and wanted.lower() in check.text.lower()]

@@ -9,6 +9,8 @@ It runs as you, without root, and other computers can't reach it. Each edition h
 The last two start out empty on top of the first, so "start fresh" takes no time at all.
 """
 import base64
+import contextlib
+import fcntl
 import itertools
 import json
 import os
@@ -28,7 +30,8 @@ PORT = "khione.test"
 RENDER = pathlib.Path("/dev/dri/renderD128")
 # What each edition gets once it's installed, in GB. Installing takes more.
 MEMORY = {"desktop": 4, "server": 6, "node": 4, "ulw": 2}
-INSTALL_MEMORY = 8
+INSTALL_MEMORY = {"desktop": 8, "server": 6, "node": 4, "ulw": 4}
+LEFT_OVER = 2  # for whoever is using this PC
 
 # Runs as root inside the machine and answers over a virtual serial port. systemd
 # gets it from the machine's firmware settings, so nothing is written to the disk.
@@ -348,6 +351,40 @@ class Machine:
             self.screenshot("stuck.png")
             raise Failed(f"the desktop didn't appear. See {self.folder}/stuck.png")
         return time.monotonic() - began
+
+
+def spare_memory():
+    """GB this PC has free, less what machines that are on may still fill, and how many of those there are."""
+    with open("/proc/meminfo") as lines:
+        free, on = int(next(line for line in lines if line.startswith("MemAvailable")).split()[1]), 0
+    for process in pathlib.Path("/proc").glob("[0-9]*"):
+        try:
+            command = (process / "cmdline").read_text().split("\0")
+            if not command[0].endswith("qemu-system-x86_64") or not any(str(DATA) in part for part in command):
+                continue
+            used = next(line for line in (process / "status").read_text().splitlines() if line.startswith("VmRSS"))
+        except (OSError, StopIteration, UnicodeDecodeError):  # it just ended
+            continue
+        free -= max(0, int(command[command.index("-m") + 1].removesuffix("G")) * 2**20 - int(used.split()[1]))
+        on += 1
+    return free / 2**20, on
+
+
+@contextlib.contextmanager
+def room(wanted, job):
+    """Waits until there's memory for one more machine, which is to be started before anyone else looks."""
+    with open(DATA / "memory.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        waiting = False
+        while True:
+            spare, on = spare_memory()
+            if not on or spare - LEFT_OVER >= wanted:  # by itself, any of them may start
+                break
+            if not waiting:
+                job.stage_is("Waiting for memory")
+                waiting = True
+            time.sleep(5)
+        yield
 
 
 def quoted(text):

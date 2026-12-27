@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import zlib
 from pathlib import Path
@@ -166,6 +167,52 @@ class Jobs(unittest.TestCase):
             commands.remove()
             self.assertFalse(commands.MENU.exists() or DATA.exists())
             commands.MENU.parent.rmdir()
+
+
+class Memory(unittest.TestCase):
+    def room(self, *spare):
+        job, slept = mock.Mock(), []
+        DATA.mkdir(parents=True, exist_ok=True)
+        with mock.patch.object(machine, "spare_memory", side_effect=spare), \
+                mock.patch.object(machine.time, "sleep", slept.append), machine.room(6, job):
+            return len(slept), job.stage_is.call_count
+
+    def test_the_next_machine_waits_until_it_fits(self):
+        self.assertEqual(self.room((9, 2)), (0, 0))
+        self.assertEqual(self.room((7, 2), (7, 2), (8, 1)), (2, 1))  # some is left for the person at the PC
+
+    def test_one_by_itself_always_starts(self):
+        self.assertEqual(self.room((1, 0)), (0, 0))
+
+    def test_a_machine_that_isnt_full_yet_counts_as_full(self):
+        name = "qemu-system-x86_64"
+        with subprocess.Popen(["bash", "-c", f"exec -a {name} python3 -c 'input()' -m 5G {DATA}/x"],
+                              stdin=subprocess.PIPE) as stand_in:
+            until = time.monotonic() + 10
+            while machine.spare_memory()[1] == 0 and time.monotonic() < until:
+                time.sleep(0.05)
+            (with_it, on), _ = machine.spare_memory(), stand_in.communicate(b"\n")
+        without, off = machine.spare_memory()
+        self.assertEqual((on, off), (1, 0))
+        self.assertAlmostEqual(without - with_it, 5, delta=1.5)
+
+    def test_all_of_them_run_side_by_side_and_stop_together(self):
+        started = []
+
+        def start(command):
+            started.append(mock.Mock(command=command, wait=mock.Mock(return_value=0)))
+            return started[-1]
+        with mock.patch.object(commands, "ready"), mock.patch.object(commands.shutil, "disk_usage",
+                                                                     return_value=mock.Mock(free=1 << 40)), \
+                mock.patch.object(commands.subprocess, "Popen", start), mock.patch.object(commands.time, "sleep"), \
+                mock.patch("builtins.print"):
+            self.assertEqual(commands.everything(list(EDITIONS)), 0)
+            self.assertEqual([one.command[-1] for one in started], ["desktop", "server", "ulw", "node"])
+            started.clear()
+            commands.time.sleep.side_effect = [None, SystemExit]
+            with self.assertRaises(SystemExit):
+                commands.everything(list(EDITIONS))
+            self.assertEqual([one.terminate.call_count for one in started], [1, 1])
 
 
 class Tiles(unittest.TestCase):

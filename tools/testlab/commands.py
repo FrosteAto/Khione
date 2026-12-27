@@ -1,14 +1,14 @@
 """What tools/test-lab.py and the window's buttons do."""
-import concurrent.futures
 import os
 import shutil
 import signal
 import subprocess
 import sys
+import time
 
 from . import DATA, EDITIONS, PASSWORD, REPO, USER, Failed, jobs, minutes
 from .installs import build, install, iso, missing
-from .machine import Machine
+from .machine import INSTALL_MEMORY, Machine
 
 MENU = DATA.parents[1] / "applications/khione-test-lab.desktop"
 SPACE = 120  # GB free, to build and test all four
@@ -83,27 +83,38 @@ def report(edition, results):
 
 
 def everything(editions):
-    """Two at a time where there's memory for it, the slowest first."""
+    """All of them side by side, each in a program of its own, so that one can be stopped by itself."""
     from . import checks
     ready()
-    if shutil.disk_usage(DATA).free < SPACE << 30:
-        raise Failed(f"this needs {SPACE} GB free")
-    awake()
-
-    def one(edition):
-        try:
-            with jobs.Job(edition) as job:
-                install(edition, job, build(edition, job))
-                return checks.run(edition, job)
-        except (Failed, OSError, ValueError, subprocess.SubprocessError) as problem:
-            return [{"text": "Building and installing it", "stage": "Installing", "ok": False,
-                     "detail": jobs.sentence(problem)}]
-
-    memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") >> 30
-    order = [edition for edition in ("desktop", "server", "ulw", "node") if edition in editions]
-    with concurrent.futures.ThreadPoolExecutor(2 if memory >= 28 else 1) as pool:
-        results = dict(zip(order, pool.map(one, order), strict=True))
-    return max(report(edition, results[edition]) for edition in editions)
+    if shutil.disk_usage(DATA).free < SPACE * len(editions) // len(EDITIONS) << 30:
+        raise Failed(f"this needs {SPACE * len(editions) // len(EDITIONS)} GB free")
+    if len(editions) == 1:
+        edition, = editions
+        awake()
+        with jobs.Job(edition) as job:
+            install(edition, job, build(edition, job))
+            results = checks.run(edition, job)
+        return report(edition, results)
+    running, began = {}, time.time()
+    try:
+        for edition in ("desktop", "server", "ulw", "node"):  # the slowest first
+            if edition in editions:
+                running[edition] = subprocess.Popen([sys.executable, REPO / "tools/test-lab.py", "all", edition])
+                time.sleep(1)  # so their ISOs are built in this order
+        codes = {edition: process.wait() for edition, process in running.items()}
+    except BaseException:  # stopped: they turn their machines off themselves
+        for process in running.values():
+            process.terminate()
+        for process in running.values():
+            process.wait()
+        raise
+    print("\nAll done.")
+    for edition in editions:
+        problem, tests = jobs.read(edition, "problem").get("text"), jobs.read(edition, "tests")
+        if not problem and tests.get("done") and tests["when"] >= began:
+            problem = f"{sum(result['ok'] for result in tests['results'])} of {len(tests['results'])} passed"
+        print(f"  {EDITIONS[edition]}: {problem or 'stopped'}")
+    return int(any(codes.values()))
 
 
 def view(machine):
@@ -142,7 +153,7 @@ def installer_one(edition):
     machine = Machine(edition, "installer")
     machine.unplug()
     machine.empty()
-    machine.start(iso(edition), 8)
+    machine.start(iso(edition), INSTALL_MEMORY[edition])
     view(machine)
 
 

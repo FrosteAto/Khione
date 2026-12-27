@@ -359,8 +359,8 @@ class Lab(QWidget):
         return time.monotonic() - self.started.get(edition, -100) < 15
 
     def build_all(self):
-        if sure(self, "Build and test all four?", "They're installed from scratch, two at a time. It takes about an hour, "
-                "and this PC will be slower. You can close this window meanwhile.", "Build and Test All"):
+        if sure(self, "Build and test all four?", "They're installed from scratch, as many at a time as there's memory "
+                "for. It takes about 50 minutes, and this PC will be slower. You can close this window meanwhile.", "Build and Test All"):
             self.launch(["all"], list(EDITIONS))
 
     def remove_all(self):

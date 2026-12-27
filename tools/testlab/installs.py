@@ -13,7 +13,7 @@ import time
 
 from . import DATA, EDITIONS, PASSWORD, REPO, USER, Failed, minutes
 from .jobs import git, latest, read, write
-from .machine import DISK_MIB, INSTALL_MEMORY, Machine
+from .machine import DISK_MIB, INSTALL_MEMORY, Machine, room
 
 TOOLS = ["qemu-desktop", "edk2-ovmf", "archiso", "virt-viewer"]
 INSTALL_LIMIT = 5 * 3600
@@ -121,10 +121,11 @@ def install(edition, job, commit):
     machine.unplug()  # left behind by an install that was stopped
     for name in ("installed", "tests"):
         (DATA / edition / f"{name}.json").unlink(missing_ok=True)
-    job.stage_is("Installing", read(edition, "usual").get("install") or USUAL[edition])
-    job.says("starting the ISO")
     machine.create()
-    machine.start(iso(edition), INSTALL_MEMORY)
+    with room(INSTALL_MEMORY[edition], job):
+        job.stage_is("Installing", read(edition, "usual").get("install") or USUAL[edition])
+        job.says("starting the ISO")
+        machine.start(iso(edition), INSTALL_MEMORY[edition])
     try:
         watch(machine, job)
         # Give back the space of everything that was only needed to install it.
