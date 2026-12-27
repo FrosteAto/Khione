@@ -4,12 +4,14 @@ at what that leaves behind. Then installs it again, as an update of a computer t
     python3 -I tools/tests/test_whole_install.py -v
 """
 import configparser
+import contextlib
 import json
 import os
 import re
 import subprocess
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -183,6 +185,12 @@ class Installed:
         self.assertIn("\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n", conf)
 
 
+def settled(files):
+    """Without what's different every time."""
+    return {path: what for path, what in files.items() if not path.startswith(("var/log/khione", "var/lib/aide", "etc/.git"))
+            and not re.match(r"etc/(passwd|shadow|group|gshadow)-$|etc/ld\.so", path)}
+
+
 @unittest.skipIf(CANT, f"this computer can't pretend: {CANT}")
 class Again:
     """Installing over an install that's in use: an update, which has to keep what's there."""
@@ -200,9 +208,6 @@ class Again:
         cls.after = cls.machine.files()
 
     def test_it_changes_nothing(self):
-        def settled(files):
-            return {path: what for path, what in files.items() if not path.startswith(("var/log/khione", "var/lib/aide", "etc/.git"))
-                    and not re.match(r"etc/(passwd|shadow|group|gshadow)-$|etc/ld\.so", path)}
         before, after = settled(self.before), settled(self.after)
         self.assertEqual({path: (before.get(path), after.get(path)) for path in {*before, *after}
                           if before.get(path) != after.get(path)}, {})
@@ -217,6 +222,112 @@ def editions(checks):
 
 editions(Installed)
 editions(Again)
+
+
+def said(done):
+    """What an install said, without the times and made-up names in it."""
+    return {re.sub(r"^\[[\d: -]+\] |install-[\d_-]+\.log|/tmp/tmp\.\w+", "", line) for line in (done.stdout + done.stderr).splitlines()}
+
+
+@unittest.skipIf(CANT, f"this computer can't pretend: {CANT}")
+class StepsThatFail(unittest.TestCase):
+    """Every program the installer uses fails once in a while. It then either stops and says so, or
+    carries on and says what's missing. One step of each kind is broken in turn; with KHIONE_TESTS=all
+    in the environment it's every step there is, which takes some minutes."""
+
+    # Only looks, or tidies up, or a thing that isn't missed.
+    HARMLESS = ("kwriteconfig6 ", "kreadconfig6 ", "kbuildsycoca6 ", "auditctl -D", "auditctl -w ", "augenrules ", "etckeeper commit ", "systemctl reload ",
+                "pacman -Qq jack2", "pacman -Si ", "update-desktop-database ", "cscli console disable ")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.everything = os.environ.get("KHIONE_TESTS") == "all"
+        cls.usual, cls.steps, seen = {}, [], set()
+        for edition in ("server", "desktop", "node", "ulw"):  # the one with most in it first
+            for _ in range(2):  # what differs between two normal ones doesn't count
+                with cls.machine(edition) as machine:
+                    machine.path("pretend/calls").write_text("")
+                    cls.usual[edition] = cls.usual.get(edition, set()) | said(machine.install())
+                    calls = [what for _, what in machine.calls()]
+            for call in calls:
+                if call.split()[0] in ("sudo", "sleep", "reboot", "systemd-detect-virt"):
+                    continue
+                pattern = re.sub(r"[\[\]\\?]", "?", re.sub(r"/tmp/tmp\.\w+", "*", call))
+                kind = pattern if cls.everything else " ".join(call.split()[:2])
+                if kind not in seen:
+                    seen.add(kind)
+                    cls.steps.append((edition, pattern))
+
+    @classmethod
+    @contextlib.contextmanager
+    def machine(cls, edition, broken=None):
+        machine = pretend.Machine(edition)
+        try:
+            if broken:
+                machine.path("pretend/broken").write_text(broken + "\n")
+            yield machine
+        finally:
+            machine.remove()
+
+    def break_one(self, step):
+        edition, pattern = step
+        with self.machine(edition, pattern) as machine:
+            done = machine.install(check=False)
+            return (step, done, [path.name for path in machine.path("etc/sudoers.d").iterdir()],
+                    any(what.startswith("reboot") for _, what in machine.calls()))
+
+    def test_none_goes_unnoticed(self):
+        self.assertGreater(len(self.steps), 40)
+        with ThreadPoolExecutor(os.cpu_count()) as several:
+            for (edition, pattern), done, rules, restarted in several.map(self.break_one, self.steps):
+                with self.subTest(edition=edition, broken=pattern):
+                    output = done.stdout + done.stderr
+                    self.assertEqual([rule for rule in rules if "installer" in rule], [])
+                    if done.returncode:
+                        self.assertIn("Installer failed (exit ", output)
+                        self.assertIn(": it broke", output)
+                        self.assertNotIn("Installation complete.", output)
+                        self.assertFalse(restarted, "it restarted all the same")
+                    elif not pattern.startswith(self.HARMLESS):
+                        new = [line for line in said(done) - self.usual[edition] if not line.endswith(": it broke")]
+                        self.assertTrue(new, "it carried on without a word")
+
+    def test_it_can_be_run_again_after_stopping_anywhere(self):
+        """And ends up the same as if nothing had happened."""
+        for edition, broken in (("server", "pacman -U *"), ("server", "systemctl enable docker.service"), ("server", "cscli bouncers *"),
+                                ("desktop", "git clone *kara*"), ("node", "pipx *"), ("ulw", "gcc *"), ("ulw", "aide --init")):
+            with self.subTest(edition=edition, broken=broken), self.machine(edition) as usual, self.machine(edition, broken) as machine:
+                usual.install()
+                self.assertNotEqual(machine.install(check=False).returncode, 0)
+                machine.path("pretend/broken").unlink()
+                machine.install()
+                want, have = settled(usual.files()), settled(machine.files())
+                self.assertEqual({path: (want.get(path), have.get(path)) for path in {*want, *have}
+                                  if want.get(path, ())[:2] != have.get(path, ())[:2] or want[path][2] != have[path][2] and not self.secret(path)}, {})
+
+    @staticmethod
+    def secret(path):
+        """Made anew by each install."""
+        return path in ("etc/wireguard/wg0.conf", "etc/immich/.env", "etc/arr/.env", "etc/arr/gluetun-auth.toml", "etc/shadow")
+
+
+@unittest.skipIf(CANT, f"this computer can't pretend: {CANT}")
+class WrongStart(unittest.TestCase):
+    """Told to do something it can't: it says so and leaves the computer alone."""
+
+    def test_nothing_is_touched(self):
+        machine = pretend.Machine("node")
+        self.addCleanup(machine.remove)
+        before = settled(machine.files())
+        for given, answer in {"MODE=dektop": "Unknown MODE 'dektop'", "MODE=../node": "Invalid MODE '../node'", "MODE=no\nde": "Invalid MODE",
+                              "ARCH_USER=nobody-here": "nobody-here", "ARCH_USER=root": "ordinary user"}.items():
+            with self.subTest(given):
+                machine.path("pretend/calls").write_text("")
+                done = machine.run(["env", "MODE=node", given, "bash", "/opt/khione/install.sh"], check=False)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn(answer, done.stdout + done.stderr)
+                self.assertEqual([what for _, what in machine.calls() if not what.startswith("sudo rm -f /etc/sudoers.d/")], [])
+                self.assertEqual(settled(machine.files()), before)
 
 
 if __name__ == "__main__":

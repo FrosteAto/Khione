@@ -7,6 +7,10 @@ require_user() {
     echo "User '$u' does not exist. Exiting."
     exit 1
   fi
+  if [[ "$(id -u "$u")" == 0 ]]; then
+    echo "Khione is set up for an ordinary user, not $u. Exiting."
+    exit 1
+  fi
 }
 
 init_paths() {
@@ -163,19 +167,20 @@ install_yay() {
   rm -rf /tmp/yay
 }
 
-install_aur_packages() {
-  local arch_user="$1"
-  local -n pkgs="$2"
-  local pkg round todo=("${pkgs[@]}") failed=()
+# Runs a command for each name in a list. They come from many different sites, and
+# one of those being busy shouldn't leave an app out, so whatever failed gets two
+# more tries at the end.
+install_each() {
+  local kind="$1" list="$2"
+  shift 2
+  local -n wanted="$list"
+  local name round todo=("${wanted[@]}") failed=()
 
-  echo "Installing AUR packages..."
-  # Their sources come from many different sites, and one of those being busy
-  # shouldn't leave an app out. Whatever failed gets two more tries at the end.
   for round in 1 2 3; do
     failed=()
-    for pkg in "${todo[@]}"; do
-      echo "→ $pkg"
-      sudo -u "$arch_user" yay -S --needed --noconfirm "$pkg" || failed+=("$pkg")
+    for name in "${todo[@]}"; do
+      echo "→ $name"
+      "$@" "$name" || failed+=("$name")
     done
     if ((${#failed[@]} == 0 || round == 3)); then break; fi
     echo "Trying again in 30 seconds: ${failed[*]}"
@@ -184,23 +189,23 @@ install_aur_packages() {
   done
 
   if [ ${#failed[@]} -ne 0 ]; then
-    echo "AUR failures:"
+    echo "$kind failures:"
     printf ' - %s\n' "${failed[@]}"
   fi
 }
 
-install_flatpak_packages() {
-  local -n pkgs="$1"
+install_aur_packages() {
+  echo "Installing AUR packages..."
+  install_each AUR "$2" sudo -u "$1" yay -S --needed --noconfirm
+}
 
-  [ ${#pkgs[@]} -eq 0 ] && return 0
+install_flatpak_packages() {
+  local -n apps="$1"
+  [ ${#apps[@]} -eq 0 ] && return 0
   command -v flatpak >/dev/null 2>&1 || return 0
 
   echo "Installing Flatpak packages..."
-  local app
-  for app in "${pkgs[@]}"; do
-    echo "-> $app"
-    flatpak install --system --noninteractive -y flathub "$app" || true
-  done
+  install_each Flatpak "$1" flatpak install --system --noninteractive -y flathub
 }
 
 # archinstall's custom_commands run install.sh via `arch-chroot -S`, which
@@ -281,23 +286,24 @@ configure_firewall() {
     # -- docker0's route sorted first. Anchoring on the default route's
     # OWN interface instead reliably finds the real LAN, since a bridge
     # like docker0 never carries the default route.
-    local iface subnet
-    iface="$(ip -4 route show default 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="dev") print $(i+1)}' | head -1)"
-    subnet="$(ip -4 route list scope link dev "$iface" 2>/dev/null | awk '{print $1; exit}')"
-    if [[ -n "$subnet" ]]; then
-      echo "Scoping ${#lan_rules[@]} rule(s) to LAN subnet $subnet${vpn_subnet:+ and VPN subnet $vpn_subnet}..."
-      local src
-      for src in "$subnet" ${vpn_subnet:+"$vpn_subnet"}; do
-        for r in "${lan_rules[@]}"; do
-          sudo ufw allow from "$src" to any port "${r%/*}" proto "${r#*/}"
-        done
-      done
-    else
-      echo "WARNING: couldn't detect a LAN subnet -- allowing ${lan_rules[*]} from anywhere instead."
-      for r in "${lan_rules[@]}"; do
-        sudo ufw allow "$r"
-      done
+    local iface subnet="" src
+    local -a sources
+    iface="$(ip -4 route show default 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="dev") print $(i+1)}' | head -1)" || true
+    if [[ -n "$iface" ]]; then
+      subnet="$(ip -4 route list scope link dev "$iface" 2>/dev/null | awk '{print $1; exit}')" || true
     fi
+    if [[ -n "$subnet" ]]; then
+      sources=("$subnet")
+    else
+      echo "WARNING: couldn't detect the LAN's subnet, so every private address is allowed instead."
+      sources=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16)
+    fi
+    echo "Scoping ${#lan_rules[@]} rule(s) to ${sources[*]}${vpn_subnet:+ and the VPN, $vpn_subnet}..."
+    for src in "${sources[@]}" ${vpn_subnet:+"$vpn_subnet"}; do
+      for r in "${lan_rules[@]}"; do
+        sudo ufw allow from "$src" to any port "${r%/*}" proto "${r#*/}"
+      done
+    done
   fi
 
   if in_chroot; then
@@ -1075,7 +1081,9 @@ configure_vpn() {
   sudo install -m644 "$assets_dir/khione-ddns.service" "$assets_dir/khione-ddns.timer" /etc/systemd/system/
 
   if ! sudo test -f /etc/wireguard/wg0.conf; then
-    printf '[Interface]\nAddress = %s.1/24\nListenPort = 51820\nPrivateKey = %s\n' "${subnet%.*}" "$(wg genkey)" |
+    local key
+    key="$(wg genkey)"  # on its own line, so that a failure stops here and not with an empty key saved
+    printf '[Interface]\nAddress = %s.1/24\nListenPort = 51820\nPrivateKey = %s\n' "${subnet%.*}" "$key" |
       sudo install -Dm600 /dev/stdin /etc/wireguard/wg0.conf
   fi
   systemctl_live daemon-reload

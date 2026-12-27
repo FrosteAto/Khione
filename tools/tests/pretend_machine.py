@@ -23,7 +23,7 @@ EDITIONS = ("desktop", "server", "node", "ulw")
 BASIC = """
 [ awk base64 basename bash cat chgrp chmod chown cmp cp cut date diff dirname du env expr find gawk getent grep groupadd
 gzip head id install ln ls mkdir mktemp mv nproc openssl paste pwd python python3 readlink realpath rm rmdir sed
-seq setpriv sh sha256sum sort stat stdbuf sync systemd-sysusers tac tail tar tee test touch tr true uname uniq unlink
+seq setpriv sh sha256sum sort stat stdbuf sync systemd-sysusers tac tail tar tee test timeout touch tr true uname uniq unlink
 useradd usermod vercmp visudo wc which whoami xargs xz
 """.split()
 STAND_INS = """
@@ -82,7 +82,7 @@ PACKAGES = {
     "etckeeper": program("etckeeper"),
     "wireguard-tools": {**program("wg"), **service("wg-quick@.service")},
     "jellyfin-server": {**service("jellyfin.service"), "etc/jellyfin/.keep": "", "var/lib/jellyfin/.keep": ""},
-    "jellyfin-web": {"usr/share/jellyfin/web/main.css": ".a{color:#00a4dc;background:#101010}",
+    "jellyfin-web": {"usr/share/jellyfin/web/main.jellyfin.css": ".a{color:#00a4dc;background:#101010}",
                      "usr/share/jellyfin/web/themes/dark/theme.css": ".b{color:#fff;background-color:#202020}"},
     "wsdd": service("wsdd.service"),
     "darkhttpd": program("darkhttpd"),

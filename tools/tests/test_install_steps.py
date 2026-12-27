@@ -58,6 +58,21 @@ class Firewall(Steps):
         self.configure("false")
         self.assertIn("ufw --force enable", self.calls.read_text())
 
+    def rules(self, ip):
+        """Who may use a port that's only for the LAN, when `ip` gives these answers."""
+        (self.folder / "ufw.conf").write_text(UFW_CONF)
+        self.bash(f"""{self.STUBS} ip() {{ case "$*" in {ip} *) return 1 ;; esac; }}
+                      in_chroot() {{ true; }}; RULES=(22/tcp); LAN=(80/tcp); configure_firewall RULES LAN 10.73.0.0/24""",
+                  KHIONE_UFW_CONF=str(self.folder / "ufw.conf"))
+        return [line.split(" from ")[1].split()[0] for line in self.calls.read_text().splitlines() if "port 80 " in line]
+
+    def test_the_lans_rules_are_for_the_lan_and_the_vpn(self):
+        self.assertEqual(self.rules("*default*) echo default via 192.168.7.1 dev eth0 ;; *'dev eth0'*) echo 192.168.7.0/24 proto kernel ;;"),
+                         ["192.168.7.0/24", "10.73.0.0/24"])
+
+    def test_without_a_network_they_are_for_private_addresses_not_everyone(self):
+        self.assertEqual(self.rules(""), ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "10.73.0.0/24"])
+
 
 class AurPackages(Steps):
     def install(self, failures):
@@ -90,6 +105,14 @@ class AurPackages(Steps):
     def test_one_that_never_works_is_named_and_doesnt_stop_the_install(self):
         output, _ = self.install({"one": 99, "two": 0})
         self.assertIn("AUR failures:\n - one\n", output)
+
+    def test_flatpaks_go_the_same_way(self):
+        output = self.bash("""
+          sleep() { :; }
+          flatpak() { echo "${@: -1}" >>"$CALLS"; [[ ${@: -1} != *bad* ]]; }
+          APPS=(org.good.App org.bad.App); install_flatpak_packages APPS""")
+        self.assertEqual(self.calls.read_text().split(), ["org.good.App", *["org.bad.App"] * 3])
+        self.assertIn("Flatpak failures:\n - org.bad.App\n", output)
 
 
 class UserServices(Steps):

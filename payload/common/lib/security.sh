@@ -180,7 +180,8 @@ EOF
 
   local collection
   for collection in crowdsecurity/sshd crowdsecurity/linux crowdsecurity/linux-lpe; do
-    sudo cscli collections install "$collection" 2>&1 | grep -v "already installed" || true
+    sudo cscli collections install "$collection" ||
+      echo "WARNING: CrowdSec doesn't have its $collection rules, so it won't notice those attacks. Get them with: sudo cscli collections install $collection"
   done
   sudo systemctl reload crowdsec.service 2>/dev/null || true
 
@@ -208,8 +209,12 @@ EOF
   # per-category flags, not the top-level online_client.sharing switch).
   # Explicitly disabling both layers below is what actually gets
   # consume-only -- registering and stopping there does not.
-  if [[ ! -f /etc/crowdsec/online_api_credentials.yaml ]]; then
-    sudo cscli capi register
+  if [[ ! -s /etc/crowdsec/online_api_credentials.yaml ]]; then
+    # Its site being down is no reason to stop. CrowdSec starts without a login, but not without the file.
+    sudo cscli capi register || {
+      sudo touch /etc/crowdsec/online_api_credentials.yaml
+      echo "WARNING: couldn't sign up for CrowdSec's shared blocklist. Try again with: sudo cscli capi register && sudo systemctl restart crowdsec"
+    }
   fi
   if ! sudo grep -q "^ *sharing: false" /etc/crowdsec/config.yaml 2>/dev/null; then
     sudo sed -i "/credentials_path: \/etc\/crowdsec\/online_api_credentials.yaml/a\\      sharing: false" /etc/crowdsec/config.yaml

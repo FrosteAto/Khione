@@ -21,7 +21,7 @@ CONF_DIR = os.environ.get("KHIONE_BACKUP_DIR", "/etc/khione-backup")
 KEY = os.path.join(CONF_DIR, "id_ed25519")
 KNOWN_HOSTS = os.path.join(CONF_DIR, "known_hosts")
 PASSWORD = os.path.join(CONF_DIR, "restic-password")
-HOST_KEYS_PAGE = "https://www.rsync.net/resources/notices/hostkeys.html"
+HOST_KEYS_PAGE = "https://www.rsync.net/resources/fingerprints.txt"
 
 ABOUT = {
     "title": "Set Up Off-Site Backup",

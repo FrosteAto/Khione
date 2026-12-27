@@ -6,6 +6,14 @@ name="${0##*/}"
 printf '%s\t%s\n' "$EUID" "$name ${*//$'\n'/ }" >>/pretend/calls
 
 fail() { echo "$name: $*" >&2; exit 1; }
+
+# Things that go wrong when a test says so: a pattern on each line, for the program and its arguments.
+if [[ -e /pretend/broken ]]; then
+  while read -r pattern; do
+    # shellcheck disable=SC2053
+    [[ "$name $*" != $pattern ]] || fail "it broke"
+  done </pretend/broken
+fi
 as_root() { ((EUID == 0)) || fail "you cannot perform this operation unless you are root."; }
 as_user() { ((EUID != 0)) || fail "refusing to run as root."; }
 

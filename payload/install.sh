@@ -22,6 +22,7 @@ if [[ -w /dev/tty1 ]]; then
 else
   exec > >(tee -a "$LOG_FILE") 2>&1
 fi
+LOG_PID=$!
 
 log "Running installer"
 log "Logging to $LOG_FILE"
@@ -50,6 +51,12 @@ cleanup() {
       sudo rm -f "$TEMP_SUDOERS" 2>/dev/null || true
     fi
   fi
+
+  # The last lines are still on their way through tee, and they're lost if everything ends
+  # with this script, as it does in the ISO's chroot. Something left running may keep tee
+  # going, so not for long.
+  exec >/dev/null 2>&1
+  timeout 3 tail --pid="$LOG_PID" -f /dev/null || true
 }
 
 trap on_error ERR
@@ -219,7 +226,8 @@ section "Installing official packages"
 mapfile -t GPU_PACKAGES < <(gpu_driver_packages "$GPU_DRIVERS_32BIT")
 OFFICIAL_PACKAGES+=("${GPU_PACKAGES[@]}")
 install_official_packages OFFICIAL_PACKAGES
-flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo || true
+flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo ||
+  echo "WARNING: couldn't add Flathub, where Flatpak apps come from. Add it with: flatpak remote-add flathub https://flathub.org/repo/flathub.flatpakrepo"
 
 section "Installing yay"
 configure_go_build_cache
