@@ -31,6 +31,9 @@ UPDATE = ["python3", "-I", "/opt/khione/payload/update.py"]
 # Logs, notes on the update itself, and what's made anew each time.
 CHANGING = re.compile(r"var/log/khione|var/lib/khione(/|$)|var/lib/aide|var/cache/pacman|home/tester/\.cache|etc/\.git|run/"
                       r"|etc/(passwd|shadow|group|gshadow)-?$|etc/ld\.so|etc/khione/release|.*__pycache__")
+# What has to work for somebody to finish an update that stopped, or undo it.
+WAY_OUT = [*(f"usr/local/bin/{name}" for name in ("khione-update", "khione-updates")),
+           *(f"usr/local/lib/khione/{name}.py" for name in ("khione_update", "khione_launch", "khione_ui"))]
 # Checked in full with KHIONE_TESTS=all, which takes some minutes. With KHIONE_TESTS=every-step an update
 # is also stopped at every single step of it, which takes most of an hour.
 EVERY_STEP = os.environ.get("KHIONE_TESTS") == "every-step"
@@ -87,6 +90,12 @@ def update(machine, *more, check=True):
     if check and done.returncode:
         raise AssertionError(f"The update stopped: {status}\n{done.stdout[-6000:]}{done.stderr[-3000:]}")
     return done, status
+
+
+def how_it_went(machine):
+    """What Khione Updates says about it, with nothing going on any more."""
+    return json.loads(machine.run(["python3", "-I", "-c", "import json, sys; sys.path.insert(0, '/opt/khione/payload/common/updates');"
+                                   "import khione_update as ku; print(json.dumps(ku.read_status()))"]).stdout)
 
 
 def steady(files):
@@ -199,6 +208,7 @@ class Lived(Updated):
            "etc/systemd/system/khione-tidy-packages.timer.d/override.conf": "[Timer]\nOnCalendar=monthly\n",
            "etc/sysctl.d/98-mine.conf": "vm.swappiness = 10\n"}
     OFF = "etc/systemd/system/timers.target.wants/khione-auto-update.timer"
+    MASKED = "auditd.service"
     REMOVED = "~/.config/autostart/khione-welcome.desktop"
     PROGRAM = "usr/local/bin/khione-welcome"
 
@@ -216,6 +226,7 @@ class Lived(Updated):
             owner = USER if path.startswith(HOME) else "root"
             machine.run(["bash", "-c", f'mkdir -p "$(dirname "/{path}")"; cp /pretend/one "/{path}"; chown {owner}: "/{path}"'])
         machine.run(["rm", f"/{cls.OFF}", f"/{place(cls.REMOVED)}"])
+        machine.run(["systemctl", "mask", cls.MASKED])
         machine.path("pretend/installed/firefox").unlink()
 
     def test_there_was_something_to_change(self):
@@ -228,6 +239,9 @@ class Lived(Updated):
 
     def test_what_they_added_is_still_there(self):
         self.assertEqual(differences(self.before, self.after, self.OWN), {})
+
+    def test_what_they_masked_is_still_masked(self):
+        self.assertEqual(str(self.machine.path(f"etc/systemd/system/{self.MASKED}").readlink()), "/dev/null")
 
     def test_what_they_took_away_or_switched_off_doesnt_come_back(self):
         self.assertNotIn(self.OFF, self.after)
@@ -309,7 +323,8 @@ class CutOff(unittest.TestCase):
         cls.addClassCleanup(before.remove)
         before.run(["bash", "-c", f"""echo "# mine" >>/{HOME}/.config/kitty/kitty.conf
             echo "# mine" >>/etc/greetd/config.toml; echo "# mine" >>/usr/local/bin/khione-welcome
-            rm /{HOME}/.config/autostart/khione-welcome.desktop"""])
+            rm /{HOME}/.config/autostart/khione-welcome.desktop
+            systemctl mask auditd.service; ln -sf /dev/null /etc/systemd/system/khione-auto-update.timer"""])
         usual = before.copy()
         cls.addClassCleanup(usual.remove)
         update(usual)
@@ -320,26 +335,34 @@ class CutOff(unittest.TestCase):
         calls = [what for _, what in usual.calls()]
         first = next(number for number, what in enumerate(calls, 1) if what.startswith("pacman -Syu"))
         last = len(calls)
-        return range(first, last + 1) if EVERY_STEP else [first + (last - first) * part // 7 for part in range(1, 7)]
+        if EVERY_STEP:
+            return range(first, last + 1)
+        # Spread out, and the last few: that's where it's written down that all of it is done.
+        return [*(first + (last - first) * part // 7 for part in range(1, 7)), last - 3, last - 2, last - 1, last]
 
     def stopped_everywhere(self, edition, how):
         before, usual = self.lived_in(edition)
-        want = steady(usual.files())
+        before_it, after_it = before.files(), usual.files()
+        want, was = steady(after_it), steady(before_it)
         # Different every time it's made: passwords, and the notes of when.
         paths = {place(path) for path, codes in listed(edition).at(NEW).items() if codes != ["*"]}
-        was = steady(before.files())
         old = {place(path) for version in (OLD[0], NEW) for path in listed(edition).at(version)}
 
         def stop(at):
             machine = before.copy()
             try:
                 machine.path(f"pretend/{how}-at").write_text(str(at))
+                machine.path("pretend/synced").touch()
                 machine.run(["bash", "-c", " ".join(UPDATE) + "; true"], check=False)
+                lost = machine.lose_power() if how == "off" else []
                 calls = machine.calls()
                 what = f"{edition}, {how} at {at}: {calls[at - 1][1] if len(calls) >= at else '?'}"
                 machine.path(f"pretend/{how}-at").unlink()
-                status = json.loads(machine.path("var/lib/khione/update.json").read_text())
-                halfway = status["state"] != "done"
+                halfway = how_it_went(machine)["state"] != "done"
+                have = machine.files()
+                for path in WAY_OUT:
+                    self.assertIn(have.get(path), (before_it.get(path), after_it[path]), f"{path} is needed to go on. {what}")
+                self.assertEqual([path for path in lost if path.startswith("var/lib/khione/before/files/")], [], what)
                 if halfway and at % 2:
                     done = machine.run([*UPDATE, "undo"], check=False)
                     if "no update to undo" not in done.stderr:
@@ -360,6 +383,45 @@ class CutOff(unittest.TestCase):
             ends = list(several.map(stop, self.places(usual)))
         self.assertIn("finished", ends)
         self.assertIn("undone", ends)
+
+    def test_an_undo_that_stops_carries_on(self):
+        before, usual = self.lived_in("server")
+        usual.path("pretend/calls").write_text("")
+        whole = usual.copy()
+        self.addCleanup(whole.remove)
+        update(whole, "undo")
+        was = steady(before.files())
+        paths = {place(path) for version in (OLD[0], NEW) for path in listed("server").at(version)}
+        self.assertEqual(differences(was, steady(whole.files()), paths), {})
+
+        def stop(at):
+            machine = usual.copy()
+            try:
+                machine.path("pretend/off-at").write_text(str(at))
+                machine.path("pretend/synced").touch()
+                machine.run(["bash", "-c", " ".join([*UPDATE, "undo"]) + "; true"], check=False)
+                what = f"off at {at}: {machine.calls()[at - 1][1]}"
+                machine.lose_power()
+                machine.path("pretend/off-at").unlink()
+                status = how_it_went(machine)
+                if status["state"] != "undone":
+                    if status.get("undoing"):
+                        refused = machine.run(["python3", "-I", "/usr/local/bin/khione-update", "apply"], check=False)
+                        self.assertIn("Finish that first", refused.stderr, what)
+                    done = machine.run(["python3", "-I", "/usr/local/bin/khione-update", "undo"], check=False)
+                    self.assertEqual(done.returncode, 0, f"{what}\n{done.stdout[-3000:]}{done.stderr[-3000:]}")
+                    self.assertFalse(machine.path("var/lib/khione/before").exists(), what)
+                status = how_it_went(machine)
+                self.assertEqual((status["state"], status["notes"]), ("undone", []), what)
+                self.assertEqual(ku.read_release(machine.path("etc/khione/release"))["VERSION"], OLD[0])
+                left = differences(was, steady(machine.files()), paths)
+                self.assertEqual({path for path in left if not path.startswith(("usr/local/bin/khione-update", "usr/local/lib/khione/"))}, set(), what)
+            finally:
+                machine.remove()
+
+        last = len(whole.calls())
+        with ThreadPoolExecutor(4) as several:
+            list(several.map(stop, range(1, last + 1) if EVERY_STEP else (1, 4, last // 2, last - 2, last - 1, last)))
 
     def test_something_breaks(self):
         for edition in pretend.EDITIONS if EVERYTHING else ("server",):

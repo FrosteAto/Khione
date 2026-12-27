@@ -104,8 +104,18 @@ def read_status():
     except (OSError, ValueError):
         return {}
     if status.get("state") == "running" and not locked():
-        status["state"] = "stopped"
+        # Right at the end there was only this left to write.
+        release = read_release()
+        over = "ended" in status and release and release["VERSION"] == status["version"]
+        status["state"] = "stopped" if not over else "undone" if status.get("undoing") else "done"
     return status
+
+
+def not_halfway_back():
+    """An update on top of an undo that stopped would take what's missing for taken away on purpose."""
+    last = read_status()
+    if last.get("undoing") and last["state"] in ("failed", "stopped"):
+        raise Refused("Undoing the last update stopped halfway. Finish that first, with: sudo khione-update undo")
 
 
 def hold(handle=None):
@@ -127,7 +137,8 @@ def can_undo():
         plan, release = json.loads((STATE / "before/plan.json").read_text()), read_release()
     except (OSError, ValueError):
         return None
-    if not release or release["VERSION"] != plan["to" if plan["finished"] else "from"]:
+    # Finished, and still the version before: the computer went off right before that was written down.
+    if not release or release["VERSION"] not in (plan["from"], plan["to"] if plan["finished"] else None):
         return None
     return "whole" if plan["finished"] else "half"
 

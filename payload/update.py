@@ -53,6 +53,8 @@ USED_BY = {
     "var/lib/hass/configuration.yaml": "home-assistant.service", "var/lib/hass/pyscript/": "home-assistant.service",
     "var/lib/hass/themes/": "home-assistant.service", "etc/ssh/": "sshd.service",
 }
+# What an undo that stopped is finished with. A version without it loses it last.
+UPDATES = ("usr/local/bin/khione-update", "usr/local/lib/khione/")
 # These would end somebody's session, or everything in a container, for no reason of Khione's.
 NOT_RESTARTED = {"greetd.service", "docker.service", "NetworkManager.service"}
 # Read only when the computer starts, or somebody signs in.
@@ -82,6 +84,8 @@ def main():
     except ku.Refused as why:
         sys.exit(str(why))
     with lock:
+        for left in STATE.glob(f".{ku.STATUS.name}.*"):
+            left.unlink()  # from when the computer went off while it was being written
         for each in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             signal.signal(each, stopped)
         if not asked.what and not asked.again and release["VERSION"] == (HERE / "VERSION").read_text().strip():
@@ -95,7 +99,7 @@ def main():
         except (ku.Refused, OSError, subprocess.SubprocessError, ValueError, KeyError) as wrong:
             if not isinstance(wrong, ku.Refused):
                 work.log(traceback.format_exc())
-            work.say(state="failed", why=str(wrong))
+            ku.write(ku.STATUS, json.dumps(work.status | {"state": "failed", "why": str(wrong)}))
             print(wrong, file=sys.stderr)
             return 1
     return 0
@@ -185,6 +189,9 @@ def _write(real, found):
         handle = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(handle, "wb") as f:
             f.write(found["content"])
+            if real.exists():
+                f.flush()
+                os.fsync(f.fileno())  # or a power cut could leave an empty one in place of what was there
     if not os.geteuid():
         os.chown(new, *found["owner"], follow_symlinks=False)
     if not found["link"]:
@@ -198,6 +205,15 @@ def _remove(real):
         real.unlink()
     except (FileNotFoundError, NotADirectoryError):
         pass
+
+
+def discard(folder):
+    """All of it at once, so there's never a part of it left that looks whole."""
+    gone = folder.with_name(f"{folder.name}.gone")
+    shutil.rmtree(gone, ignore_errors=True)
+    if folder.exists():
+        folder.rename(gone)
+        shutil.rmtree(gone, ignore_errors=True)
 
 
 def same(one, other):
@@ -227,7 +243,16 @@ class Update:
 
     def say(self, **changes):
         self.status |= changes
-        ku.write(ku.STATUS, json.dumps(self.status))
+        self.note(ku.STATUS, json.dumps(self.status))
+
+    def note(self, path, text, mode=0o644):
+        """Something that counts on what was done before it, which has to be on the disk first. What's
+        written is only in memory for up to half a minute, and files are empty if the power goes then."""
+        self.wait_for_disk()
+        ku.write(path, text, mode)
+
+    def wait_for_disk(self):
+        subprocess.run(["sync", "-f", "/", "/var", self.files.user.pw_dir], check=True)
 
     def step(self, number):
         self.log(f"\n==== {self.steps[number]} ====")
@@ -273,7 +298,7 @@ class Update:
             self.check()
             self.step(1)
             if not PACKAGES.exists():  # else they're from a try that stopped after some were new
-                ku.write(PACKAGES, json.dumps(self.packages()))
+                self.note(PACKAGES, json.dumps(self.packages()))
             self.arch()
             self.go_on()
         self.step(2)
@@ -354,12 +379,15 @@ class Update:
         halfway, what it worked out still counts: by now some of the files are the new ones."""
         self.was, self.now = self.lists.at(self.version), self.lists.at(self.to)
         plan = self.old_plan()
-        if plan and not plan["finished"] and plan["from"] == self.version:
+        if plan and plan["from"] == self.version and not (plan["finished"] and plan["to"] == self.version):
+            plan.pop("after", None)
             self.log(f"Carrying on with the update to {plan['to']} that stopped.")
             folder = BEFORE
-            for path in plan["states"]:
+            for path, state in plan["states"].items():
                 here = self.files.read(path)
-                if here and ku.whose(path) == "theirs" and self.state(path, here) == "changed" and not same(here, self.copied(path)):
+                if self.lost(here, self.copied(path)):
+                    self.go_back(path, self.copied(path))
+                elif here and ku.whose(path) == "theirs" and self.state(path, here) == "changed" and not same(here, self.copied(path)):
                     plan["states"][path] = "changed"  # by somebody, since then
                     self.keep(folder, path, here)
         else:
@@ -376,9 +404,9 @@ class Update:
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(HERE / name, folder / name)
         self.planned = plan | {"to": self.to, "finished": False}
-        ku.write(folder / "plan.json", json.dumps(self.planned), 0o600)
+        self.note(folder / "plan.json", json.dumps(self.planned), 0o600)
         if folder != BEFORE:
-            shutil.rmtree(BEFORE, ignore_errors=True)
+            discard(BEFORE)
             folder.rename(BEFORE)
         self.kept = {path for path, state in plan["states"].items() if self.stays(path, state)}
         self.say(undo="half")
@@ -414,6 +442,17 @@ class Update:
     def copied(self, path):
         return _read(BEFORE / "files" / path)
 
+    @staticmethod
+    def lost(here, before):
+        """There's nothing in it, because the computer went off before it was on the disk."""
+        return bool(here) and not here["content"] and not same(here, before)
+
+    def go_back(self, path, before):
+        if before:
+            self.files.write(path, before)
+        else:
+            self.files.remove(path)
+
     def one_offs(self, when):
         ticked = DONE.read_text().split() if DONE.exists() else []
         for script in sorted((HERE / "one-off").glob("*.sh")):
@@ -425,9 +464,9 @@ class Update:
                 self.log(f"One-off: {script.stem}")
                 self.run(["bash", script], KHIONE=HERE, MODE=self.edition, ARCH_USER=self.user, USER_HOME=self.files.user.pw_dir)
                 self.planned["one_offs"].append(script.name)
-                ku.write(BEFORE / "plan.json", json.dumps(self.planned), 0o600)
+                self.note(BEFORE / "plan.json", json.dumps(self.planned), 0o600)
             ticked.append(script.name)
-            ku.write(DONE, "".join(f"{name}\n" for name in sorted(ticked)))
+            self.note(DONE, "".join(f"{name}\n" for name in sorted(ticked)))
 
     def install(self):
         """install.sh, told what the version before had."""
@@ -453,7 +492,7 @@ class Update:
                 if here:
                     _write(BEFORE / "told/new" / path, here)
                 self.files.write(path, theirs)
-            else:
+            elif self.planned["states"][path] == "missing":
                 self.files.remove(path)
 
     def take_away(self):
@@ -475,13 +514,11 @@ class Update:
         return path.startswith("usr/") and not subprocess.run(["pacman", "-Qqo", self.files.real(path)], capture_output=True).returncode
 
     def changed(self):
-        """What's different from before, which is all that's worth keeping a copy of."""
+        """What's different from before."""
         found = []
         for path, state in self.planned["states"].items():
             here, before = self.files.read(path), self.copied(path)
-            if same(here, before):
-                (BEFORE / "files" / path).unlink(missing_ok=True)
-            else:
+            if not same(here, before):
                 found.append(path)
                 if here and not before:
                     self.appeared.add(path)
@@ -557,13 +594,22 @@ class Update:
                 _write(place, self.copied(path))
                 replaced.append({"path": str(self.files.real(path)), "yours": str(place)})
         self.planned |= {"finished": True, "after": {path: self.mark(path) for path in changed}}
-        ku.write(BEFORE / "plan.json", json.dumps(self.planned), 0o600)
+        self.note(BEFORE / "plan.json", json.dumps(self.planned), 0o600)
+        self.end("now", "done", undo="whole", kept=kept, replaced=replaced, notes=self.notes, restart=self.why_restart(changed))
+        # Only now, as carrying on after a power cut takes all of it.
+        PACKAGES.unlink(missing_ok=True)
         shutil.rmtree(BEFORE / "told", ignore_errors=True)
+        for path in states.keys() - set(changed):
+            (BEFORE / "files" / path).unlink(missing_ok=True)
+
+    def end(self, word, state, **about):
+        """All of it is there. The version comes last but one, so khione_update.read_status knows if the
+        computer went off in between."""
+        self.say(ended=time.time(), now="", **about)
         ku.write_release(self.to, self.edition, self.user)
         self.tell_the_dashboard()
-        self.log(f"\nThis is Khione {self.to} now.")
-        self.say(state="done", undo="whole", ended=time.time(), now="", kept=kept, replaced=replaced, notes=self.notes, restart=self.why_restart(changed))
-        PACKAGES.unlink(missing_ok=True)
+        self.log(f"\nThis is Khione {self.to} {word}.")
+        self.say(state=state)
 
     def tell_the_dashboard(self):
         """Or it would say for another hour that there's a new version."""
@@ -589,13 +635,13 @@ class Update:
     def undo(self):
         """Khione's files as they were. Not Arch's packages: pacman can't go back a day."""
         plan = self.old_plan()
-        if not plan or plan["finished"] and plan["to"] != self.version:
+        if not plan or plan["finished"] and self.version not in (plan["from"], plan["to"]):
             raise ku.Refused("There's no update to undo.")
         self.planned, self.version, self.to = plan, plan["to"], plan["from"]
         self.steps = ["Putting everything back as it was", "Restarting what changed"]
         self.say(version=self.to, undoing=True, **{"from": self.version}, steps=self.steps, step=0)
         self.lists = ku.Lists.read(HERE / f"versions/{self.edition}.json")
-        after, changed = plan.get("after"), []
+        after, changed, last = plan.get("after"), [], []
         for path, state in plan["states"].items():
             here, before = self.files.read(path), self.copied(path)
             if after is None:
@@ -603,13 +649,19 @@ class Update:
                     continue
             elif path not in after:
                 continue
-            elif self.mark(path) != after[path]:
+            elif same(here, before):  # by an undo that stopped halfway
+                changed.append(path)
+                continue
+            elif self.mark(path) != after[path] and not self.lost(here, before):
                 self.notes.append(f"{self.files.real(path)} was changed since, so it stays.")
                 continue
             if before:
                 self.files.write(path, before)
                 if not here:
                     self.appeared.add(path)
+            elif state == "missing" and path.startswith(UPDATES):
+                last.append(path)
+                continue
             elif state == "missing":
                 if re.fullmatch(r"etc/systemd/system/[^/]+\.(service|timer|path|socket)", path):
                     self.run(["systemctl", "stop", Path(path).name], check=False)
@@ -618,13 +670,12 @@ class Update:
         self.step(1)
         self.restart(changed)
         ticked = DONE.read_text().split() if DONE.exists() else []
-        ku.write(DONE, "".join(f"{name}\n" for name in ticked if name not in plan["one_offs"]))
-        ku.write_release(self.to, self.edition, self.user)
+        self.note(DONE, "".join(f"{name}\n" for name in ticked if name not in plan["one_offs"]))
+        self.end("again", "undone", undo=None, kept=[], replaced=[], notes=self.notes, restart=[])
+        for path in last:
+            self.files.remove(path)
         for folder in (BEFORE, NEWER, YOURS):
-            shutil.rmtree(folder, ignore_errors=True)
-        self.tell_the_dashboard()
-        self.log(f"\nThis is Khione {self.to} again.")
-        self.say(state="undone", undo=None, now="", kept=[], replaced=[], notes=self.notes, restart=[])
+            discard(folder)
 
 
 if __name__ == "__main__":

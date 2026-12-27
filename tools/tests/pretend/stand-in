@@ -177,6 +177,16 @@ case "$name" in
     (setsid "$@" </dev/null &>/pretend/said; rm /pretend/going) &>/dev/null &
     ;;
 
+  sync)
+    # What's on the disk for certain, for Machine.lose_power. Not a real one: it would wait for all of this computer.
+    if [[ "$1" == -f ]]; then
+      for place in "${@:2}"; do [[ -e "$place" ]] || fail "error opening '$place'"; done
+      touch /pretend/synced
+    else
+      stat -c %i "$@" >>/pretend/on-disk
+    fi
+    ;;
+
   systemd-inhibit)
     while [[ "$1" == -* ]]; do shift; done
     exec "$@"

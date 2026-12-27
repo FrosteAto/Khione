@@ -28,12 +28,12 @@ EDITIONS = ("desktop", "server", "node", "ulw")
 BASIC = """
 [ awk base64 basename bash cat chgrp chmod chown cmp cp cut date diff dirname du env expr find gawk getent grep groupadd
 gzip head id install ln ls mkdir mkfifo mktemp mv nl nproc openssl paste pwd python python3 readlink realpath rm rmdir sed
-seq setpriv setsid sh sha256sum sort stat stdbuf sync systemd-sysusers tac tail tar tee test timeout touch tr true uname uniq unlink
+seq setpriv setsid sh sha256sum sort stat stdbuf systemd-sysusers tac tail tar tee test timeout touch tr true uname uniq unlink
 useradd usermod vercmp visudo wc which whoami xargs xz
 """.split()
 STAND_INS = """
 curl fakeroot flatpak gcc git ip makepkg notify-send pacman reboot sleep sudo sysctl systemctl systemd-detect-virt
-systemd-inhibit systemd-run systemd-tmpfiles udevadm
+sync systemd-inhibit systemd-run systemd-tmpfiles udevadm
 """.split()
 
 UNIT = "[Unit]\nDescription=A stand-in\n[Service]\nExecStart=/usr/bin/true\n[Install]\nWantedBy=multi-user.target\n"
@@ -306,6 +306,17 @@ class Machine:
     def started(self):
         """From now on it's a running computer, not one being installed from the ISO."""
         (self.root / "pretend/running").touch()
+
+    def lose_power(self):
+        """What a computer that goes off loses: files written since the last sync are there, with nothing in them.
+        Those that khione_update.write makes are safe, as it waits for the disk."""
+        script = """cd "$1"; safe=(); while read -r number; do safe+=(! -inum "$number"); done <pretend/on-disk
+                    find etc usr/local usr/share var/lib home root -type f -newercm pretend/synced -size +0 "${safe[@]}" \\
+                      ! -path 'var/lib/khione/before*/plan.json' ! -regex 'var/lib/khione/[^/]*' ! -path etc/khione/release \\
+                      -print -exec truncate -s 0 {} +"""
+        (self.root / "pretend/on-disk").touch()
+        lost = subprocess.run([*NAMESPACE, "bash", "-c", script, "lose", str(self.root)], check=True, capture_output=True, text=True)
+        return lost.stdout.splitlines()
 
     def calls(self):
         """Every use of a stand-in: (who, what)."""

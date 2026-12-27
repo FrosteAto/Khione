@@ -216,6 +216,24 @@ class TheNotice(OnNode):
         put_out(self.machine, published("this"), NEW)
         self.assertEqual(self.notice(), (0, 0, 0))
 
+    def test_one_that_stopped_halfway_is_told_about_once(self):
+        """Somebody whose computer went off may not think of the update again."""
+        self.assertEqual(self.notice()[:2], (0, 1))
+        going = {"state": "running", "began": 5, "version": NEXT, "from": NEW, "steps": ["One"], "step": 0, "part": 0, "undo": "half"}
+        ku.write(self.machine.path("var/lib/khione/update.json"), json.dumps(going))
+        self.machine.path("pretend/pressed").write_text("open\n")
+        self.assertEqual(self.notice(), (0, 1, 1))
+        self.assertIn(f"The update to Khione {NEXT} stopped halfway", self.called("notify-send")[0])
+        self.assertEqual(self.notice(), (0, 0, 0))
+        ku.write(self.machine.path("var/lib/khione/update.json"), json.dumps(going | {"began": 6, "undoing": True}))
+        self.assertEqual(self.notice(), (0, 1, 1))
+        self.assertIn("Undoing", self.called("notify-send")[0])
+
+    def test_one_that_stopped_is_told_about_without_internet_too(self):
+        ku.write(self.machine.path("var/lib/khione/update.json"), json.dumps({"state": "running", "began": 5, "version": NEXT, "undo": None}))
+        put_out(self.machine, published("coming", "stranger"), NEXT)
+        self.assertEqual(self.notice()[1], 1)
+
     def test_an_update_that_isnt_khiones_is_never_shown(self):
         put_out(self.machine, published("coming", "stranger"), NEXT)
         self.assertEqual(self.notice(), (1, 0, 0))

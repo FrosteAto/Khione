@@ -10,7 +10,7 @@ has it installed.
 What the window Khione Updates and its timer use:
 
     khione-update start          apply or undo in the background, so it outlives the window
-    khione-update notice         the daily look, with a notification the first time
+    khione-update notice         the look every day and after signing in, with a notification the first time
     khione-update known          for the Server's dashboard, which asks every hour
 
 And get-khione-updates.sh on the release page, for a Khione from before 4.0:
@@ -110,21 +110,28 @@ def status(_asked):
 
 
 def notice(_asked):
-    """Run by a timer for whoever is signed in. One notification for each version. If it can't look or
-    can't show it, the timer's service tries again in a while."""
+    """Run by a timer for whoever is signed in. One notification for each version, and for each update
+    that was cut off. If it can't look or can't show it, the timer's service tries again in a while."""
     if not ku.read_release():
         return 0
+    last = ku.read_status()
+    if last.get("state") == "stopped" and ku.remembered().get("stopped") != last["began"]:
+        what = "Undoing the last update" if last.get("undoing") else f"The update to Khione {last['version']}" if last["version"] else "Khione's update"
+        return show(f"{what} stopped halfway", "The computer went off, or something ended it. It can pick up where it stopped.", "Open", stopped=last["began"])
     new = ku.look()
     if not new or ku.remembered().get("told") == new["version"]:
         return 0
+    return show(f"Khione {new['version']} is out", "Nothing is installed until you say so. It's in Khione Hub too.", "See What's New", told=new["version"])
+
+
+def show(title, text, button, **remember):
     with subprocess.Popen(
             ["timeout", "12h", "notify-send", "--app-name=Khione Updates", "--icon=system-software-update", "--print-id",
-             "--action=default=Open", "--action=open=See What's New", f"Khione {new['version']} is out",
-             "Nothing is installed until you say so. It's in Khione Hub too."], stdout=subprocess.PIPE, text=True) as shown:
+             "--action=default=Open", f"--action=open={button}", title, text], stdout=subprocess.PIPE, text=True) as shown:
         if not shown.stdout.readline().strip():
             print("The notification couldn't be shown.", file=sys.stderr)
             return 1
-        ku.remember(told=new["version"])
+        ku.remember(**remember)
         pressed = shown.stdout.read().strip()
     if pressed:
         # On its own, as this program's unit ends here and would take the window with it.
@@ -177,6 +184,7 @@ def say(**status):
 
 def apply(asked):
     here = release()
+    ku.not_halfway_back()
     before = ku.read_status()
     with ku.hold() as lock:
         about = {"began": time.time_ns(), "version": None, "from": here["VERSION"], "steps": ["Looking for the update"], "step": 0, "now": "", "part": 0}
@@ -248,6 +256,7 @@ def undo(_asked):
 def adopt(asked):
     payload = HERE.parents[1]
     to = (payload / "VERSION").read_text().strip()
+    ku.not_halfway_back()
     found = ku.read_release()
     if not found:
         print("Finding out which Khione this is...", flush=True)

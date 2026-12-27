@@ -628,12 +628,25 @@ Keywords=$keywords
 EOF
 }
 
+# Puts files in a folder, each in one go. install(1) takes the old one away first, and if the power
+# goes then there's an empty one. For what somebody needs to finish an update that stopped.
+#   install_whole <mode> <folder> <files...>
+install_whole() {
+  local mode="$1" folder="$2" file new
+  sudo install -d -m755 "$folder"
+  for file in "${@:3}"; do
+    new="$folder/.${file##*/}.khione-new"
+    sudo install -m"$mode" "$file" "$new"
+    sudo sync "$new"
+    sudo mv -fT "$new" "$folder/${file##*/}"
+  done
+}
+
 # What Khione's windows share: khione_launch.py (what their buttons do) and
 # khione_ui.py (the Qt pieces, unused on Xfce). They import both from here.
 install_window_library() {
   echo "Installing the library Khione's windows share..."
-  sudo install -d -m755 /usr/local/lib/khione
-  sudo install -m644 "$1"/*.py /usr/local/lib/khione/
+  install_whole 644 /usr/local/lib/khione "$1"/*.py
 }
 
 # khione-jellyfin-plugins: installs and sets up Trakt, TheTVDB, AniList,
@@ -1939,14 +1952,16 @@ install_audio_base() {
 configure_updates() {
   local src="$1" key
   echo "Installing Khione Updates..."
-  sudo install -Dm644 "$src/khione_update.py" /usr/local/lib/khione/khione_update.py
+  install_whole 644 /usr/local/lib/khione "$src/khione_update.py"
   sudo install -d -m755 /usr/local/lib/khione/update-keys
-  sudo find "$src/keys" -name '*.pub' -exec install -m644 -t /usr/local/lib/khione/update-keys {} +
+  for key in "$src"/keys/*.pub; do
+    [[ ! -e "$key" ]] || install_whole 644 /usr/local/lib/khione/update-keys "$key"
+  done
   # One that's no longer trusted goes, whatever else. After the new ones, so there's never none.
   for key in /usr/local/lib/khione/update-keys/*.pub; do
     [[ -e "$src/keys/${key##*/}" ]] || sudo rm -f "$key"
   done
-  sudo install -Dm755 -t /usr/local/bin "$src/khione-update" "$src/khione-updates"
+  install_whole 755 /usr/local/bin "$src/khione-update" "$src/khione-updates"
   sudo install -Dm644 "$src/updates.conf" /etc/khione/updates.conf
   sudo install -Dm644 "$src/org.khione.updates.policy" /usr/share/polkit-1/actions/org.khione.updates.policy
   sudo install -Dm644 "$src/khione-updates.desktop" /usr/share/applications/khione-updates.desktop
