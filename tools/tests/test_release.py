@@ -160,15 +160,14 @@ class Ready(Case):
         (self.payload / "whats-new/4.0.1.md").write_text("- Better.\n")
         for name in ("release", "spare"):
             (pack.KEYS / f"{name}.pub").write_text("x")
-        self.folder = self.repo / "out/release-4.0.1"
 
     def wrong(self):
         with self.assertRaises(pack.Wrong) as why:
-            release.ready("4.0.1", self.folder)
+            release.ready("4.0.1")
         return str(why.exception)
 
     def test_a_good_one(self):
-        release.ready("4.0.1", self.folder)
+        release.ready("4.0.1")
 
     def test_changes_that_arent_in_git(self):
         self.git["status"] = " M payload/install.sh\n"
@@ -190,11 +189,6 @@ class Ready(Case):
     def test_no_keys(self):
         (pack.KEYS / "spare.pub").unlink()
         self.assertIn("no keys yet", self.wrong())
-
-    def test_files_from_before(self):
-        self.folder.mkdir(parents=True)
-        (self.folder / "x").touch()
-        self.assertIn("has files in it already", self.wrong())
 
 
 class Making(Case):
@@ -237,6 +231,19 @@ class Making(Case):
         self.assertEqual(self.signed, [])
         self.make([FIRST], tested=True)
         self.assertEqual(len(self.signed), 1)
+
+    def test_files_from_before_go_once_everything_works(self):
+        old, other = (self.repo / f"out/release-{version}/x" for version in ("4.0.1", "4.0.0"))
+        for file in (old, other):
+            file.parent.mkdir(parents=True)
+            file.touch()
+        self.tests = 1
+        with self.assertRaises(pack.Wrong):
+            self.make([FIRST])
+        self.assertTrue(old.exists())
+        self.tests = 0
+        self.make([FIRST])
+        self.assertEqual((old.exists(), other.exists()), (False, True))
 
     def test_with_the_spare_the_other_one_isnt_needed(self):
         spare = pack.new_key(SECOND)[0]

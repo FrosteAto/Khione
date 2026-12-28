@@ -4,7 +4,8 @@
     python3 tools/release.py keys           once: the key that updates are signed with, and a spare
     python3 tools/release.py next 4.0.1     start on a version, after the one before is out
     python3 tools/release.py make           test the update to the version in payload/VERSION, pack it
-                                            and sign it, into out/release-<version>
+                                            and sign it, into out/release-<version>,
+                                            in place of what an earlier try left there
 
 To see it work on real installs first, in virtual machines:
 
@@ -23,6 +24,7 @@ import argparse
 import getpass
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -139,7 +141,7 @@ def start_next(asked):
 def make(asked):
     version = pack.version()
     folder = REPO / f"out/release-{version}"
-    ready(version, folder)
+    ready(version)
     if asked.spare:
         print("Paste the spare key from your password manager:")
         secret = pasted()
@@ -157,6 +159,8 @@ def make(asked):
                 raise pack.Wrong("Something doesn't work, so nothing was made. What it is, is above.")
     with tempfile.TemporaryDirectory(prefix="khione-release-", dir="/var/tmp") as staged:
         print("Packing...", flush=True)
+        if folder.exists():
+            shutil.rmtree(folder)
         made = pack.make(pack.stage(staged), folder, secret, password, keys_out(Path(staged)))
     print(f"\nThese go with the release v{version} on GitHub:")
     for file in made:
@@ -176,7 +180,7 @@ def keys_out(folder):
     return None
 
 
-def ready(version, folder):
+def ready(version):
     """Everything that would make for a bad release, before the minutes of tests."""
     wrong = []
     if git("status", "--porcelain"):
@@ -190,8 +194,6 @@ def ready(version, folder):
         wrong.append(f"{notes.relative_to(REPO)} doesn't say what's new.")
     if len(list(pack.KEYS.glob("*.pub"))) < 2:
         wrong.append("There are no keys yet: python3 tools/release.py keys")
-    if folder.exists() and any(folder.iterdir()):
-        wrong.append(f"{folder.relative_to(REPO)} has files in it already. Move them away first.")
     if wrong:
         raise pack.Wrong("\n".join(wrong))
 
