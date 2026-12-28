@@ -171,7 +171,8 @@ def power_cut(m):
     said = m.as_user("khione-update status")[1]
     if "stopped halfway" not in said:
         raise Wrong(f"It says: {said}")
-    wrong_if(m.lines("find /usr/local/bin /usr/local/lib/khione /var/lib/khione/before/files -type f -empty"), "Nothing is left in")
+    # Easy Effects' rnnoiserc has nothing in it anyway.
+    wrong_if(m.lines("find /usr/local/bin /usr/local/lib/khione /var/lib/khione/before/files -type f -empty ! -name rnnoiserc"), "Nothing is left in")
     opens(m, "systemd-run --user --quiet --collect /usr/local/bin/khione-updates")
     m.run(f"pkill -u {USER} -f bin/khione-updates")
     took = update(m)
