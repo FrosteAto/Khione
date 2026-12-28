@@ -473,6 +473,18 @@ class Backup(Case):
         for folder in ("etc", "var/lib/khione-backup", "var/lib/immich/library", "var/lib/hass", "var/lib/jellyfin", "var/lib/samba"):
             self.assertRegex(call, rf"/{folder} ")
 
+    def test_so_do_the_backups_of_other_computers(self):
+        server = self.back_up()
+        sent = server.root / "home/miku/.local/share/khione-backups"
+        sent.mkdir(parents=True)
+        elsewhere = server.root / "home/mallory/.local/share/khione-backups"
+        elsewhere.parent.mkdir(parents=True)
+        elsewhere.symlink_to("/etc")
+        server.run(BACKUP)
+        call = [call for call in server.calls() if " backup " in call][-1]
+        self.assertIn(f" {sent} ", call)
+        self.assertNotIn("mallory", call)
+
 
 class Buttons(Case):
     UPDATE = {"systemctl start --wait khione-auto-update.service": "", "systemctl status khione-auto-update.service --no-pager -l": "all <b>fine\n",
@@ -502,6 +514,15 @@ class Buttons(Case):
         success, said = self.result(self.pressed("update-official", fails), "update_official")
         self.assertFalse(success)
         self.assertIn("Job failed.", said)
+
+    def test_update_doesnt_wait_a_week_after_one_was_undone(self):
+        server = self.server(self.UPDATE)
+        waits = server.root / "var/lib/khione/arch-waits"
+        waits.parent.mkdir()
+        waits.touch()
+        server.press("update-official")
+        server.run("khione-action-update-official")
+        self.assertFalse(waits.exists())
 
     def test_accept_changes(self):
         server = self.server(self.AIDE)

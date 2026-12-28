@@ -21,6 +21,8 @@ consume_trigger() {
 # itself, so informant's news gate still applies, the same as for the daily
 # timer. --wait blocks until it finishes.
 official_updates() {
+  # The week's wait after one was undone is for the timer, not for somebody who asks.
+  rm -f /var/lib/khione/arch-waits
   systemctl start --wait khione-auto-update.service 2>&1
   systemctl status khione-auto-update.service --no-pager -l 2>&1 | tail -n 15
   # A oneshot service's ActiveState is always "inactive" right after it
