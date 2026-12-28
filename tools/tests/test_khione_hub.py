@@ -62,11 +62,13 @@ def inside(widget):
         yield from inside(child)
         child = child.get_next_sibling()
 
-def look():
-    top, = Gtk.Window.list_toplevels()
-    shown = [widget for widget in inside(top) if widget.get_mapped()]
+def look(tries=iter(range(20))):
+    shown = [widget for top in Gtk.Window.list_toplevels() for widget in inside(top) if widget.get_mapped()]
     seen["text"] = [widget.get_text() for widget in shown if isinstance(widget, Gtk.Label)]
     seen["pictures"] = [widget.get_height() for widget in shown if isinstance(widget, Gtk.Picture) and widget.get_paintable()]
+    if (not shown or 0 in seen["pictures"]) and next(tries, None) is not None:
+        return True  # it isn't drawn yet, so look again in a second
+    top, = Gtk.Window.list_toplevels()
     for widget in shown:
         if isinstance(widget, Adw.ActionRow) and widget.get_activatable():
             widget.activate()
