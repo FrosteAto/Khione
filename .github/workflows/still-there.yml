@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 20
     container: archlinux:base-devel
     steps:
-      - run: pacman -Syu --noconfirm --needed git python
+      - run: pacman -Syu --noconfirm --needed 7zip git python
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
