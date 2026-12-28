@@ -34,6 +34,9 @@ CHANGING = re.compile(r"var/log/khione|var/lib/khione(/|$)|var/lib/aide|var/cach
 # What has to work for somebody to finish an update that stopped, or undo it.
 WAY_OUT = [*(f"usr/local/bin/{name}" for name in ("khione-update", "khione-updates")),
            *(f"usr/local/lib/khione/{name}.py" for name in ("khione_update", "khione_launch", "khione_ui"))]
+# Changed or taken away by somebody in CutOff.lived_in.
+SOMEBODYS = [f"{HOME}/.config/kitty/kitty.conf", "etc/greetd/config.toml", f"{HOME}/.config/autostart/khione-welcome.desktop",
+             "etc/systemd/system/khione-auto-update.timer"]
 # Checked in full with KHIONE_TESTS=all, which takes some minutes. With KHIONE_TESTS=every-step an update
 # is also stopped at every single step of it, which takes most of an hour.
 EVERY_STEP = os.environ.get("KHIONE_TESTS") == "every-step"
@@ -364,6 +367,9 @@ class CutOff(unittest.TestCase):
                 for path in WAY_OUT:
                     self.assertIn(have.get(path), (before_it.get(path), after_it[path]), f"{path} is needed to go on. {what}")
                 self.assertEqual([path for path in lost if path.startswith("var/lib/khione/before/files/")], [], what)
+                if halfway and how == "break":
+                    # It may be a while before somebody tries again.
+                    self.assertEqual(differences(before_it, have, SOMEBODYS), {}, what)
                 if halfway and at % 2:
                     done = machine.run([*UPDATE, "undo"], check=False)
                     if "no update to undo" not in done.stderr:

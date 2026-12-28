@@ -271,6 +271,22 @@ class Installing(OnNode):
         done = self.run_as_root("undo")
         self.assertEqual((done.returncode, done.stderr), (1, "There's no update to undo.\n"))
 
+    def test_it_finds_the_update_again_after_the_computer_went_off(self):
+        """Somebody on the early channel has changed what says where updates come from. It's needed to go on."""
+        whole_one = self.machine.copy()
+        self.addCleanup(whole_one.remove)
+        whole_one.run(["python3", "-I", PROGRAM, "apply"])
+        at = next(number for number, (_, what) in enumerate(whole_one.calls(), 1) if "khione-updates.desktop" in what)
+        self.machine.path("pretend/off-at").write_text(str(at))
+        self.machine.path("pretend/synced").touch()
+        self.machine.run(["bash", "-c", f"python3 -I {PROGRAM} apply; true"], check=False)
+        self.machine.lose_power()
+        self.machine.path("pretend/off-at").unlink()
+        self.assertEqual(self.machine.path("etc/khione/updates.conf").read_text(), "address=file:///pretend/site/{version}\n")
+        done = self.run_as_root("apply")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(status(self.machine)["state"], "done")
+
     def refused(self, said):
         """Nothing changed, and nothing of it is left."""
         before = whole.steady(self.machine.files())

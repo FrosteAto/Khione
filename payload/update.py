@@ -317,8 +317,12 @@ class Update:
         self.step(2)
         self.plan()
         self.step(3)
-        self.one_offs("before")
-        self.install()
+        try:
+            self.one_offs("before")
+            self.install()
+        except BaseException:
+            self.put_back()  # it may be a while before somebody tries again
+            raise
         self.step(4)
         self.put_back()
         self.take_away()

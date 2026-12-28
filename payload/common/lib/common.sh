@@ -1962,7 +1962,12 @@ configure_updates() {
     [[ -e "$src/keys/${key##*/}" ]] || sudo rm -f "$key"
   done
   install_whole 755 /usr/local/bin "$src/khione-update" "$src/khione-updates"
-  sudo install -Dm644 "$src/updates.conf" /etc/khione/updates.conf
+  # Not even for a moment: an update that stops needs what somebody has in it to go on.
+  if kept etc/khione/updates.conf; then
+    sudo install -Dm644 "$src/updates.conf" "$KHIONE_UPDATE/new/etc/khione/updates.conf"
+  else
+    sudo install -Dm644 "$src/updates.conf" /etc/khione/updates.conf
+  fi
   sudo install -Dm644 "$src/org.khione.updates.policy" /usr/share/polkit-1/actions/org.khione.updates.policy
   sudo install -Dm644 "$src/khione-updates.desktop" /usr/share/applications/khione-updates.desktop
   sudo install -Dm644 -t /etc/systemd/user "$src"/khione-update-check.{service,timer}
