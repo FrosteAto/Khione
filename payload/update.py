@@ -332,11 +332,11 @@ class Update:
         try:
             self.one_offs("before")
             self.install()
+            self.step(4)
+            self.put_back()
         except BaseException:
             self.put_back()  # it may be a while before somebody tries again
             raise
-        self.step(4)
-        self.put_back()
         self.take_away()
         self.one_offs("after")
         self.step(5)

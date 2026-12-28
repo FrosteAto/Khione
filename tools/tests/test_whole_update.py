@@ -350,9 +350,12 @@ class CutOff(unittest.TestCase):
         last = len(calls)
         if EVERY_STEP:
             return range(first, last + 1)
-        # Spread out, one with a program half in place, and the last few: that's where it's written down that it's done.
+        # Spread out, one with a program half in place, the one before somebody's own settings are put back,
+        # and the last few: that's where it's written down that it's done.
         halfway = next(number for number, what in enumerate(calls, 1) if what.startswith("sudo sync"))
-        return [*(first + (last - first) * part // 7 for part in range(1, 7)), halfway, halfway + 1, last - 3, last - 2, last - 1, last]
+        installed_it = max(number for number, what in enumerate(calls, 1) if what.startswith("sudo "))
+        return [*(first + (last - first) * part // 7 for part in range(1, 7)), halfway, halfway + 1, installed_it + 1,
+                last - 3, last - 2, last - 1, last]
 
     def stopped_everywhere(self, edition, how):
         before, usual = self.lived_in(edition)
