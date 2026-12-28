@@ -54,6 +54,7 @@ loader.exec_module(window)
 seen = {"ran": []}
 window.run = lambda tool: seen["ran"].append(tool["label"])
 window.waiting = lambda: "99.0.0"
+window.read_release = lambda: {"VERSION": "4.0.7", "EDITION": "ulw", "KHIONE_USER": "tester"}
 
 def inside(widget):
     yield widget
@@ -274,6 +275,35 @@ class Buttons(Installed):
 
 
     @unittest.skipUnless(PySide6, "PySide6 isn't installed")
+    def test_which_version_this_is_stands_beside_the_logo(self):
+        import khione_ui
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication, QLabel
+        app = QApplication.instance() or QApplication([])
+        content = self.roots["node"] / "usr/local/share/khione/welcome"
+
+        def look():
+            window = next(w for w in app.topLevelWidgets() if w.isVisible())
+            labels = {label.accessibleName() or label.text(): label for label in window.findChildren(QLabel)}
+            logo = labels["Khione Hub"]
+            picture = logo.pixmap().deviceIndependentSize().width()
+            off = logo.mapTo(window, logo.rect().center()).x() - window.width() / 2
+            version = labels.get("v4.0.7")
+            gap = version and version.mapTo(window, version.rect().topLeft()).x() - (window.width() + picture) / 2
+            seen.append((round(off), gap))
+            window.close()
+
+        seen = []
+        for release in ({"VERSION": "4.0.7", "EDITION": "node", "KHIONE_USER": "tester"}, None):
+            with mock.patch.object(khione_ui, "application", lambda *_: app), mock.patch.object(hub, "read_release", lambda release=release: release):
+                QTimer.singleShot(200, look)
+                hub.qt_window(content, hub.groups(content))
+        (off, gap), (off_without, nothing) = seen
+        self.assertLessEqual(max(abs(off), abs(off_without)), 2)
+        self.assertTrue(0 <= gap < 30, gap)
+        self.assertIsNone(nothing)
+
+    @unittest.skipUnless(PySide6, "PySide6 isn't installed")
     def test_a_new_version_is_at_the_top(self):
         import khione_ui
         from PySide6.QtCore import QTimer
@@ -440,6 +470,7 @@ class OnXfce(Installed):
         self.assertGreater(len(tools), 2)
         self.assertEqual(seen["ran"], ["See What's New", *(tool["label"] for tool in tools)])
         self.assertIn("Khione 99.0.0 is out", seen["text"])
+        self.assertIn("v4.0.7", seen["text"])
         for tool in tools:
             self.assertIn(tool["text"], seen["text"])
         self.assertEqual(seen["pictures"], [64])

@@ -15,7 +15,7 @@ import threading
 
 sys.path.insert(0, "/usr/local/lib/khione")
 from khione_launch import do, entry, run
-from khione_update import waiting
+from khione_update import read_release, waiting
 
 CONTENT = "/usr/local/share/khione/welcome"
 UPDATES = {"app": "khione-updates", "label": "See What's New"}
@@ -37,7 +37,7 @@ def groups(folder):
 
 
 def qt_window(folder, groups):
-    from khione_ui import Tile, application, banner, card, column, heading, holding, paragraph, row, scrolling
+    from khione_ui import Tile, application, banner, beside, card, column, heading, holding, mute, paragraph, row, scrolling
     from PySide6.QtCore import QObject, Signal
     from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QGridLayout, QPushButton, QWidget
@@ -99,7 +99,10 @@ def qt_window(folder, groups):
     inside.setContentsMargins(4, 4, 16, 4)
     bottom = row(status, why)
     bottom.setStretch(0, 1)
-    layout = column(banner(f"{folder}/hub.png", "Khione Hub"), scrolling(holding(inside)), bottom)
+    top = banner(f"{folder}/hub.png", "Khione Hub")
+    if release := read_release():
+        top = beside(top, mute(paragraph(f"v{release['VERSION']}")))
+    layout = column(top, scrolling(holding(inside)), bottom)
     layout.setContentsMargins(16, 16, 16, 16)
     window.setLayout(layout)
     window.resize(900, 720)
@@ -145,7 +148,17 @@ def gtk_window(folder, groups):
             page.add(group)
         page.set_vexpand(True)
         inside = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        inside.append(Adw.Clamp(child=logo, orientation=Gtk.Orientation.VERTICAL, maximum_size=64))
+        top = Gtk.Box(halign=Gtk.Align.CENTER, spacing=8)
+        top.append(Adw.Clamp(child=logo, orientation=Gtk.Orientation.VERTICAL, maximum_size=64))
+        if release := read_release():
+            version = Gtk.Label(label=f"v{release['VERSION']}", valign=Gtk.Align.END, css_classes=["dim-label", "caption"])
+            top.append(version)
+            # As much room on the other side, so the logo stays in the middle.
+            room, same = Gtk.Box(), Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+            same.add_widget(version)
+            same.add_widget(room)
+            top.prepend(room)
+        inside.append(top)
         inside.append(page)
         view = Adw.ToolbarView(content=inside)
         view.add_top_bar(Adw.HeaderBar())

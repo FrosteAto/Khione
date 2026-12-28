@@ -9,7 +9,7 @@ import re
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QPalette, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
+    QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 ADDRESS = re.compile(r"(?:https?|smb)://[^\s<>\"]+[^\s<>\".,:;!?)']")
@@ -126,6 +126,17 @@ def banner(path, name, height=64):
     label.setAccessibleName(name)
     label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
     return label
+
+
+def beside(middle, small):
+    """middle stays in the middle, with something small right after it, level with its foot."""
+    layout = QGridLayout()
+    layout.addWidget(QWidget(), 0, 0)  # an empty column gets no gap beside it
+    layout.addWidget(middle, 0, 1)
+    layout.addWidget(small, 0, 2, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom)
+    layout.setColumnStretch(0, 1)
+    layout.setColumnStretch(2, 1)
+    return layout
 
 
 class Tile(QPushButton):
