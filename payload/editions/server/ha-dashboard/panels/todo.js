@@ -142,11 +142,28 @@ class KhioneTodoPanel extends KhionePanel {
     super();
     // The notes whose text is open for editing.
     this._editingBody = new Set();
+    // What was saved and Home Assistant may not have yet, by note.
+    this._unsaved = new Map();
+    this._calls = Promise.resolve();
+  }
+
+  // One after the other, as each of them reads the whole file, changes it and writes it again.
+  _call(service, data) {
+    this._calls = this._calls.then(() => this._hass.callService("pyscript", service, data)).catch(() => {});
+    return this._calls;
+  }
+
+  _save(id, title, body) {
+    const card = { id, title, body };
+    this._unsaved.set(id, card);
+    this._call("khione_todo_save_card", card).then(() => {
+      if (this._unsaved.get(id) === card) this._unsaved.delete(id);
+    });
   }
 
   _start() {
     this._root.getElementById("btn-add-note").addEventListener("click", () => {
-      this._hass.callService("pyscript", "khione_todo_add_card", {});
+      this._call("khione_todo_add_card", {});
     });
     this._loadScript(MARKED, () => {
       this._marked = new window.marked.Marked({ renderer: NOTES });
@@ -165,7 +182,8 @@ class KhioneTodoPanel extends KhionePanel {
 
   _cardsFromHass() {
     const sensor = this._hass.states["sensor.khione_todo_cards"];
-    return (sensor && sensor.attributes && sensor.attributes.cards) || [];
+    const cards = (sensor && sensor.attributes && sensor.attributes.cards) || [];
+    return cards.map((c) => ({ ...c, ...this._unsaved.get(c.id) }));
   }
 
   _renderLiveData() {
@@ -207,7 +225,7 @@ class KhioneTodoPanel extends KhionePanel {
       btn.addEventListener("click", () => {
         const id = btn.closest(".note-card").dataset.id;
         if (!window.confirm("Delete this note?")) return;
-        this._hass.callService("pyscript", "khione_todo_delete_card", { id });
+        this._call("khione_todo_delete_card", { id });
       });
     });
 
@@ -220,7 +238,7 @@ class KhioneTodoPanel extends KhionePanel {
         // isn't in the DOM (only the rendered HTML is) -- read it back
         // from the last-known sensor data instead of losing it.
         const body = editor ? editor.value : this._rawBodyFor(id);
-        this._hass.callService("pyscript", "khione_todo_save_card", { id, title: input.value, body });
+        this._save(id, input.value, body);
       });
     });
 
@@ -243,7 +261,7 @@ class KhioneTodoPanel extends KhionePanel {
         const id = card.dataset.id;
         const title = card.querySelector('[data-action="title"]').value;
         this._editingBody.delete(id);
-        this._hass.callService("pyscript", "khione_todo_save_card", { id, title, body: textarea.value });
+        this._save(id, title, textarea.value);
       });
     });
   }

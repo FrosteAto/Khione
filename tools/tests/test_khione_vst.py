@@ -13,6 +13,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -504,6 +505,8 @@ class TheWindow(Bottles):
     @classmethod
     def setUpClass(cls):
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        with mock.patch.object(sys, "path", [str(AUDIO.parents[2] / "common/ui"), *sys.path]):
+            importlib.import_module("khione_ui")  # this one, and not the one that may be installed here
         loader = importlib.machinery.SourceFileLoader("khione_plugins", str(AUDIO / "khione-plugins"))
         loader.set_data = lambda *_a, **_k: None  # leave no .pyc next to the script
         cls.plugins = importlib.util.module_from_spec(importlib.util.spec_from_loader("khione_plugins", loader))

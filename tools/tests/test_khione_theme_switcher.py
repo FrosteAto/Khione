@@ -138,6 +138,7 @@ echo "$*" >> "$HOME/pipx.log"
         for name in LIVE:
             self.write(f"bin/{name}", NOTE_IT).chmod(0o755)
         self.write("bin/pgrep", "#!/bin/bash\nexit 1\n").chmod(0o755)
+        self.write("bin/pkill", NOTE_IT + "exit 1\n").chmod(0o755)  # none of them is open
         for theme in ("server", "desktop"):
             self.switch(theme, "--apply-id", theme)
         did = (self.home / "live.log").read_text().splitlines()
@@ -147,6 +148,9 @@ echo "$*" >> "$HOME/pipx.log"
                                   "systemctl --user restart plasma-plasmashell.service"] * 2)
         last = len(did) - 1 - did[::-1].index(panels[-1])
         self.assertLess(last, did.index("plasma-apply-colorscheme CatppuccinMocha"), "the new panels get the colours")
+        # btop does nothing with USR1, and any other signal could end either of them.
+        self.assertEqual([line for line in did if line.startswith("pkill")],
+                         [f"pkill -USR1 -u {os.getuid()} -x kitty", f"pkill -USR2 -u {os.getuid()} -x btop"] * 2)
 
 
 if __name__ == "__main__":

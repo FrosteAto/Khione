@@ -312,11 +312,12 @@ class KhioneSecurityPanel extends KhionePanel {
 
     // ---- AIDE ----
     const aideStatus = secAttrs.aide_status || "unknown";
-    root.getElementById("dot-aide").className = "status-dot" + (aideStatus === "changes_detected" ? " off" : "");
+    root.getElementById("dot-aide").className = "status-dot" + (aideStatus === "changes_detected" || aideStatus === "failed" ? " off" : "");
     const aideSummaryEl = root.getElementById("aide-summary");
     aideSummaryEl.textContent =
       aideStatus === "clean" ? "Clean, last checked " + (fmtAgo(secAttrs.aide_last_run) || "—")
       : aideStatus === "changes_detected" ? "Changes detected"
+      : aideStatus === "failed" ? "The check didn't work"
       : aideStatus === "not_yet_run" ? "Not yet run"
       : "Unknown";
     // The button below tells AIDE that these changes are fine. By hand it's ";" and not "&&": aide

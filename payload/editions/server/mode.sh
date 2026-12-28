@@ -125,7 +125,6 @@ AUR_UPDATE_CHECKS=( crowdsec crowdsec-firewall-bouncer-nftables )
 HOME_ASSISTANT_UNIT_REL="editions/server/home-assistant.service"
 HA_DASHBOARD_DIR_REL="editions/server/ha-dashboard"
 HA_COLLECTORS_DIR_REL="editions/server/ha-dashboard/collectors"
-HA_PANELS_DIR_REL="editions/server/ha-dashboard/panels"
 IMMICH_DIR_REL="editions/server/immich"
 # Sonarr, Radarr, Lidarr, Prowlarr, qBittorrent, Bazarr and Seerr behind
 # Gluetun (the ProtonVPN kill switch). See configure_arr() in common.sh.

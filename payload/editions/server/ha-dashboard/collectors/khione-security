@@ -39,8 +39,8 @@ if command -v cscli &>/dev/null; then
   cs_json="$(cscli decisions list -o json 2>/dev/null || echo '[]')"
 fi
 
-# AIDE: how its last daily check ended (anything but 0 means files changed) and
-# what it said had.
+# AIDE: how its last daily check ended (0: nothing changed, 1 to 7: files did,
+# more: it couldn't check) and what it said about that.
 aide_status="unknown"
 aide_last_run=""
 aide_diff_raw=""
@@ -53,6 +53,7 @@ if systemctl list-unit-files aidecheck.service &>/dev/null; then
     aide_status="clean"
   else
     aide_status="changes_detected"
+    ((aide_exit <= 7)) || aide_status="failed"
     aide_start="$(systemctl show aidecheck.service -p ExecMainStartTimestamp --value 2>/dev/null || true)"
     if [[ -n "$aide_start" ]]; then
       aide_diff_raw="$(journalctl -u aidecheck.service --since="$aide_start" --no-pager -o cat 2>/dev/null | grep -v '^$' | head -n 60 || true)"
@@ -121,7 +122,7 @@ printf '%s\n' "${ban_entries[@]}" > "$tmpdir/bans"
 python3 - "$f2b_banned" "$aide_status" "$aide_last_run" "$auditd_active" "$auditd_immutable" \
   "$ufw_rules" "$active_sessions" "$aide_next_run" "$last_ban_jail" "$last_ban_time" "$quad9_active" \
   "$fail2ban_active" "$crowdsec_active" "$tmpdir/bans" "$tmpdir/cs.json" "$aide_diff_raw" "$auditd_recent_raw" <<'PYEOF' | khione-publish security
-import json, sys
+import json, sys, time
 (f2b_banned, aide_status, aide_last_run, auditd_active, auditd_immutable,
  ufw_rules, active_sessions, aide_next_run, last_ban_jail, last_ban_time, quad9_active,
  fail2ban_active, crowdsec_active, bans_path, cs_json_path, aide_diff_raw, auditd_recent_raw) = sys.argv[1:18]
@@ -155,6 +156,7 @@ aide_diff = [line for line in aide_diff_raw.splitlines() if line.strip()]
 auditd_recent = [line for line in auditd_recent_raw.splitlines() if line.strip()]
 
 print(json.dumps({
+    "checked_at": int(time.time()),
     "banned_ips": int(f2b_banned),
     "crowdsec_decisions": len(cs_raw if isinstance(cs_raw, list) else []),
     "aide_status": aide_status,

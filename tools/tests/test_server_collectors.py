@@ -136,6 +136,7 @@ class Collectors(Case):
         self.assertEqual((data["aide_status"], data["aide_last_run"], data["aide_next_run"]), ("changes_detected", LATELY, SOON))
         self.assertEqual(data["aide_diff"][1:], ["f++++: /etc/new<b>", "f>..: /etc/passwd"])
         self.assertEqual((data["ufw_rules"], data["active_sessions"]), (2, 2))
+        self.assertAlmostEqual(data["checked_at"], time.time(), delta=60)
         self.assertEqual(len(data["auditd_recent"]), 1)
         for on in ("fail2ban_active", "crowdsec_active", "auditd_active", "auditd_immutable", "quad9_active"):
             self.assertIs(data[on], True, on)
@@ -145,6 +146,12 @@ class Collectors(Case):
         self.assertEqual((data["banned_ips"], data["ban_list"], data["crowdsec_decisions"], data["last_ban_time"]), (0, [], 0, None))
         self.assertEqual((data["aide_status"], data["aide_last_run"], data["aide_diff"]), ("not_yet_run", None, []))
         self.assertEqual((data["auditd_active"], data["auditd_immutable"], data["active_sessions"]), (True, False, 0))
+
+    def test_aide_that_couldnt_check_isnt_a_change(self):
+        for code, status in {0: "clean", 1: "changes_detected", 7: "changes_detected", 14: "failed", 18: "failed"}.items():
+            with self.subTest(code):
+                data = self.data("security", {**BUSY, "systemctl show aidecheck.service -p ExecMainStatus --value": f"{code}\n"})
+                self.assertEqual((data["aide_status"], bool(data["aide_diff"])), (status, code > 0))
 
     def test_security_when_everything_is_down(self):
         down = {key: value for key, value in QUIET.items() if not key.startswith("systemctl is-active")}
@@ -385,8 +392,24 @@ class Backup(Case):
     SAYS = {"systemd-cat *": "", "install *": "", "pacman -Qqe": "vim\n", "pacman -Qqm": "yay\n", "testparm *": "[global]\n",
             "restic *": '{"message_type": "status"}\n{"snapshot_id": "abc", "files_new": 2, "files_changed": 1, "data_added": 3400000}\n'}
 
-    def back_up(self, set_up=True, token=None, curl_ends=0, **says):
+    # As the real one was seen to do: a run that's cut off leaves a lock, and what gets past that differs.
+    RESTIC = """#!/bin/bash
+        echo "restic $*" >> {0}/calls
+        case "$*" in
+          *" unlock") rm -f {0}/lock ;;
+          *" forget "*) [[ ! -e {0}/lock ]] || exit 11 ;;
+          *" backup "*) [[ "$(cat {0}/lock 2>/dev/null)" != exclusive ]] || exit 11
+                        echo '{{"snapshot_id": "abc"}}' ;;
+          *) echo '[]' ;;
+        esac"""
+
+    def back_up(self, set_up=True, token=None, curl_ends=0, curl_does="", lock=None, **says):
         server = self.server({**self.SAYS, **says})
+        if lock:
+            del server.says["restic *"]
+            (server.root / "lock").write_text(lock)
+            (server.root / "bin/restic").write_text(self.RESTIC.format(server.root))
+            (server.root / "bin/restic").chmod(0o755)
         conf = server.root / "etc/khione-backup"
         conf.mkdir()
         if set_up:
@@ -397,6 +420,7 @@ class Backup(Case):
         (server.root / "bin/curl").write_text(f"""#!/bin/bash
             echo "curl $*" >> {server.root}/calls
             while (($#)); do [[ "$1" == @* ]] && cat "${{1#@}}" >> {server.root}/header; shift; done
+            cd {server.root}/var/lib/hass; {curl_does}
             exit {curl_ends}""")
         (server.root / "bin/curl").chmod(0o755)
         self.ended = server.run(BACKUP, check=False).returncode
@@ -423,6 +447,31 @@ class Backup(Case):
         server = self.back_up(token="old", curl_ends=22)
         self.assertEqual(self.ended, 0)
         self.assertTrue(any(call.startswith("curl -sSf ") for call in server.calls()), "without -f, a no counts as a yes")
+
+    def test_one_that_was_cut_off_doesnt_get_in_the_way_of_the_next(self):
+        for lock in ("shared", "exclusive"):  # during the backup itself, and while old ones were cleared away
+            with self.subTest(lock):
+                got = self.back_up(lock=lock).snapshot("backup")
+                self.assertEqual((self.ended, got["success"], got["snapshot_id"]), (0, True, "abc"))
+
+    def test_home_assistants_own_backups_dont_pile_up(self):
+        makes = "mkdir -p backups; touch backups/mine.tar -d yesterday; echo $RANDOM > backups/asked-$(date +%s%N).tar"
+        server = self.back_up(token="x", curl_does=makes)
+        backups, kept = server.root / "var/lib/hass/backups", server.root / "var/lib/khione-backup/home-assistant"
+        first, = kept.iterdir()
+        self.assertEqual(kept.stat().st_mode & 0o777, 0o700)
+        server.run(BACKUP)
+        second, = kept.iterdir()
+        self.assertNotEqual(first, second)
+        self.assertEqual([path.name for path in backups.iterdir()], ["mine.tar"], "somebody made that one")
+        (server.root / "bin/curl").write_text("#!/bin/bash\nexit 22\n")
+        server.run(BACKUP)
+        self.assertEqual([*kept.iterdir()], [second], "better an old one than none")
+
+    def test_it_has_all_there_is_to_put_back(self):
+        call = next(call for call in self.back_up().calls() if " backup " in call)
+        for folder in ("etc", "var/lib/khione-backup", "var/lib/immich/library", "var/lib/hass", "var/lib/jellyfin", "var/lib/samba"):
+            self.assertRegex(call, rf"/{folder} ")
 
 
 class Buttons(Case):

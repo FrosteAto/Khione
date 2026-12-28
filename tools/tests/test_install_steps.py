@@ -1,9 +1,11 @@
-"""Tests for install steps in payload/common/lib/common.sh that once went wrong unnoticed on
+"""Tests for install steps in payload/common/lib (common.sh and security.sh) that once went wrong unnoticed on
 a fresh install: the firewall that never came on, and AUR apps that were left out.
 
     python3 -I tools/tests/test_install_steps.py -v
 """
+import json
 import os
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -11,6 +13,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 COMMON = REPO / "payload/common/lib/common.sh"
+SECURITY = REPO / "payload/common/lib/security.sh"
 UFW_CONF = "# Set to yes to start on boot.\nENABLED=no\n\nLOGLEVEL=low\n"
 
 
@@ -229,6 +232,67 @@ class FileWatcher(Steps):
         text = conf.read_text()
         self.assertIn("/usr      NORMAL\n/boot DATAONLY\n", text)
         self.assertIn("/var/lib/some\\ app NORMAL\n", text)
+
+
+class Docker(Steps):
+    """Its settings, which somebody may have added to."""
+
+    def harden(self, before=None):
+        conf = self.folder / "daemon.json"
+        if before is not None:
+            conf.write_text(before)
+        said = self.bash(f"""source <(sed 's#/etc/docker#{self.folder}#g' "{SECURITY}")
+            sudo() {{ "$@"; }}; docker() {{ :; }}; systemctl_live() {{ echo "$*" >>"$CALLS"; }}
+            configure_docker_daemon_hardening""")
+        return conf.read_text(), said
+
+    def test_khiones_go_in_beside_what_was_there(self):
+        for before in (None, "", "\n", "{}"):  # an empty one is what an earlier Khione could leave
+            with self.subTest(before):
+                self.assertEqual(json.loads(self.harden(before)[0])["log-opts"], {"max-size": "10m", "max-file": "3"})
+        after = json.loads(self.harden('{"icc": true, "dns": ["9.9.9.9"], "log-opts": {"max-file": "9"}}')[0])
+        self.assertEqual(after, {"icc": True, "dns": ["9.9.9.9"], "log-opts": {"max-file": "9", "max-size": "10m"},
+                                 "no-new-privileges": True, "log-driver": "json-file"})
+
+    def test_a_mistake_in_them_is_left_and_doesnt_stop_the_rest(self):
+        for before in ('{"icc": true,}', "[]"):
+            with self.subTest(before):
+                self.calls.write_text("")
+                after, said = self.harden(before)
+                self.assertEqual(after, before)
+                self.assertIn("WARNING: There's a mistake in", said)
+                self.assertEqual(self.calls.read_text(), "", "Docker goes on with what it has")
+
+
+class DailyUpdate(Steps):
+    """It waits until somebody has read Arch's news. informant's own check only holds it up for a night."""
+    NEWS = "\x1b[1m0: Something needs doing by hand\x1b[0m   Sat, 26 Dec 2026\n"
+
+    def goes_ahead(self, news):
+        """What the service asks before it starts, asked for real."""
+        self.bash(f"""source <(sed 's#/etc/systemd/system#{self.folder}#g; s#/usr/local/bin#{self.folder}#g' "{SECURITY}")
+            sudo() {{ [[ "$1" == informant ]] || "$@"; }}; informant() {{ :; }}; updating() {{ false; }}
+            switch_on() {{ :; }}; systemctl() {{ :; }}; arch-audit() {{ :; }}
+            configure_auto_updates""")
+        service = (self.folder / "khione-auto-update.service").read_text()
+        asks = [shlex.split(line.partition("=")[2]) for line in service.splitlines() if line.startswith("ExecCondition=")]
+        self.assertEqual(len(asks), 2)
+        (self.folder / "informant").write_text(f'#!/bin/bash\necho "$*" >>"$CALLS"\n[[ "$1" == list ]] && cat "{self.folder}/news"\n')
+        (self.folder / "informant").chmod(0o755)
+        (self.folder / "news").write_text(news)
+        done = subprocess.run(asks[1], capture_output=True, text=True, env={"PATH": f"{self.folder}:/usr/bin", "CALLS": str(self.calls)})
+        self.assertEqual(self.calls.read_text(), "list --unread\n", "`check` would take it for read")
+        self.assertEqual(done.returncode == 0, not done.stdout, "it says why")
+        return done.returncode == 0
+
+    def test_it_waits_for_one_piece_of_news(self):
+        self.assertFalse(self.goes_ahead(self.NEWS))
+
+    def test_and_for_more(self):
+        self.assertFalse(self.goes_ahead(self.NEWS + self.NEWS.replace("0:", "1:")))
+
+    def test_without_news_it_goes_ahead(self):
+        self.assertTrue(self.goes_ahead(""))
 
 
 if __name__ == "__main__":

@@ -29,19 +29,30 @@ SSH_ARGS="-i $CONF_DIR/id_ed25519 -o UserKnownHostsFile=$CONF_DIR/known_hosts -o
 # $UPLOAD_LOCATION/backups (kept 14) -- nothing to trigger here, the
 # source list below just includes that directory. The live Postgres data
 # directory itself is deliberately never a source (see SOURCES below).
+HA_COPY="$PKGLIST_DIR/home-assistant"
 if [[ -f "$CONF_DIR/ha-token" ]]; then
+  asked="$(date +%s.%N)"
   # The token is handed over in a file: anybody signed in can read a program's arguments.
-  curl -sSf -m 300 -H @<(printf 'Authorization: Bearer %s\n' "$(cat "$CONF_DIR/ha-token")") \
+  # It gets an hour: Home Assistant finishes one that's given up on anyway, and then nobody clears it away.
+  if curl -sSf -m 3600 -H @<(printf 'Authorization: Bearer %s\n' "$(cat "$CONF_DIR/ha-token")") \
     -H "Content-Type: application/json" -X POST -d '{}' \
     http://localhost:8123/api/services/backup/create \
-    >/dev/null \
-    || echo "khione-backup-run: HA backup.create failed, continuing with a live /var/lib/hass copy anyway" | systemd-cat -t khione-backup -p warning
+    >/dev/null; then
+    # Home Assistant never clears away one that was asked for like this, so only the newest is kept,
+    # here. The ones people made stay where they are: it makes one at a time, so what's new is ours.
+    mkdir -p "$HA_COPY"
+    chmod 700 "$HA_COPY"
+    rm -f "$HA_COPY"/*.tar
+    find /var/lib/hass/backups -maxdepth 1 -type f -name '*.tar' -newermt "@$asked" -exec mv -t "$HA_COPY" {} +
+  else
+    echo "khione-backup-run: HA backup.create failed, continuing with a live /var/lib/hass copy anyway" | systemd-cat -t khione-backup -p warning
+  fi
 else
   echo "khione-backup-run: no HA token configured, skipping backup.create pre-hook" | systemd-cat -t khione-backup -p warning
 fi
 # backup.create is a synchronous HA service call -- by the time curl
-# returns, a consistent tarball (recorder briefly paused) sits under
-# /var/lib/hass/backups. restic below backs up BOTH that tarball and the
+# returns, a consistent tarball (recorder briefly paused) is there, and
+# goes to $HA_COPY. restic below backs up BOTH that tarball and the
 # live /var/lib/hass tree, so restoring HA should use the tarball, not
 # the live home-assistant_v2.db, which may be mid-write again by then.
 # This also transparently covers ZHA/Zigbee2MQTT's own coordinator and
@@ -91,8 +102,9 @@ while IFS= read -r share; do
 done < <(testparm -s 2>/dev/null | sed -n 's/^\[\(.*\)\]$/\1/p' | grep -vixE 'global|homes|printers|print\$')
 
 # /var/lib/jellyfin holds users, playlists and play history -- for music
-# streamed from Jellyfin, that's the library's state.
-SOURCES=(/etc "$PKGLIST_DIR" /var/lib/immich/library /var/lib/hass /var/lib/jellyfin)
+# streamed from Jellyfin, that's the library's state. /var/lib/samba holds the
+# shares made in Cockpit and everybody's password for them.
+SOURCES=(/etc "$PKGLIST_DIR" /var/lib/immich/library /var/lib/hass /var/lib/jellyfin /var/lib/samba)
 # The download apps' settings and databases (what's wanted, what's been
 # fetched). Their posters (MediaCover) are re-downloadable, logs aren't needed.
 arr_excludes=()
@@ -104,6 +116,10 @@ if [[ "${#samba_paths[@]}" -gt 0 ]]; then
   SOURCES+=("${samba_paths[@]}")
 fi
 echo "khione-backup-run: sources: ${SOURCES[*]}" | systemd-cat -t khione-backup -p info
+
+# A run that was cut off leaves its lock behind, and with that no backup is
+# ever cleared away again, or even made. This only takes locks nobody holds.
+restic -o sftp.args="$SSH_ARGS" unlock &>/dev/null
 
 # A `.nobackup` file in a folder skips that folder, e.g. a media share too
 # big to pay for off-site and re-downloadable anyway: sudo touch /mnt/media/.nobackup

@@ -151,6 +151,10 @@ To leave a folder out, such as a big film collection, put an empty file called `
 
 It keeps the last 7 days, 4 weeks and 6 months.
 
+After a new install, open **Set Up Off-Site Backup** again with the same rsync.net account, and give it that password when it asks.
+
+To put back Home Assistant, take the file in `/var/lib/khione-backup/home-assistant/` from the backup, and upload it under **Settings → System → Backups**. It's only there if you gave the setup an access token.
+
 To put back Jellyfin's users, playlists and history, stop Jellyfin and copy its databases from `/var/lib/khione-backup/jellyfin-db/` in the backup to `/var/lib/jellyfin/data/`. Remove any `-wal` and `-shm` files there.
 
 ## Updates
@@ -164,7 +168,7 @@ To put back Jellyfin's users, playlists and history, stop Jellyfin and copy its 
 - The next morning, **AIDE** on the dashboard's Security page lists every file the update replaced. If that's all it lists, accept it there.
 - To get new versions while they're still being tried, put `channel=early` in `/etc/khione/updates.conf`.
 
-**Arch's packages** update by themselves every day, unless Arch has news you should read first. **Home Assistant** updates when you ask, and Immich and the download apps every night.
+**Arch's packages** update by themselves every day, unless Arch has news you should read first. To read it and update right away, press **Update Everything Now** in Khione Hub. **Home Assistant** updates when you ask, and Immich and the download apps every night.
 
 ## If something's wrong
 

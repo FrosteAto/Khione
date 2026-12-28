@@ -375,15 +375,11 @@ class Update:
 
     def arch(self):
         """Arch's own packages, all of them: it doesn't support new ones on an old system."""
-        if shutil.which("informant"):
-            if self.asked.news_read:
-                self.run(["informant", "read", "--all"], check=False)
-            said = subprocess.run(["informant", "list", "--unread"], capture_output=True, text=True, errors="replace").stdout
-            news = [line.partition(":")[2].strip() for line in re.sub(r"\x1b\[[0-9;]*m", "", said).splitlines()
-                    if re.match(r"\d+:", line)]
-            if news:
-                self.say(state="news", news=news)
-                raise News
+        if self.asked.news_read and shutil.which("informant"):
+            self.run(["informant", "read", "--all", "--no-cache"], check=False)
+        if news := ku.arch_news():
+            self.say(state="news", news=news)
+            raise News
         self.wait_for_pacman()
         if not self.run(["pacman", "-Syu", "--noconfirm"], check=False):
             return

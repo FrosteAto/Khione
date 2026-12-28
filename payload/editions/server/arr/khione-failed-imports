@@ -259,7 +259,7 @@ def songs_in(files):
 
 def need_room(folder, size):
     if shutil.disk_usage(folder).free - size < SPARE:
-        raise Failed("Not enough room on the media drive to unpack and cut downloads.")
+        raise Left("there isn't enough room on the media drive to unpack or cut it")
 
 
 def unpack(files, folder):

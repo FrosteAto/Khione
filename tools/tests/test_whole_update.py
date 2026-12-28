@@ -319,6 +319,17 @@ class OneOffs(unittest.TestCase):
         machine.run(["bash", "/opt/khione/payload/one-off/0001-refused-connections-count.sh"])
         self.assertEqual(machine.text("/var/lib/khione-netnoise/refused.json"), "new\n")
 
+    def test_the_second_check_for_archs_news_goes(self):
+        hook = "etc/pacman.d/hooks/informant.hook"
+        machine = installed("node", OLD[0])
+        self.addCleanup(machine.remove)
+        self.assertIn(hook, machine.files())
+        machine.run(["bash", "/opt/khione/payload/one-off/0002-one-news-check.sh"])
+        self.assertNotIn(hook, machine.files())
+        machine.path("pretend/one").write_text("# mine\n")
+        machine.run(["bash", "-c", f"cp /pretend/one /{hook}; bash /opt/khione/payload/one-off/0002-one-news-check.sh"])
+        self.assertIn(hook, machine.files())
+
 
 @unittest.skipIf(CANT, f"this computer can't pretend: {CANT}")
 class CutOff(unittest.TestCase):

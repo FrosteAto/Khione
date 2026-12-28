@@ -787,7 +787,7 @@ class FirstRun(unittest.TestCase):
         self.assertEqual((self.s.etc / ".env").stat().st_mode & 0o777, 0o600)
 
     def test_waits_for_the_media_drive_and_makes_the_download_folders(self):
-        self.assertIn(f"RequiresMountsFor={self.s.media}", self.s.dropin.read_text())
+        self.assertIn(f'RequiresMountsFor="{self.s.media}"\n', self.s.dropin.read_text())  # its name may have a space
         for kind in ("shows", "films", "music"):
             self.assertTrue((self.s.media / "downloads" / kind).is_dir())
 

@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -388,6 +389,15 @@ def waiting():
         return version if release and version and newer(version, release["VERSION"]) else None
     except Refused:
         return None
+
+
+def arch_news():
+    """The titles of Arch's news nobody has read yet. Listing it doesn't count as reading it, and as
+    long as its cache is left alone, everybody can."""
+    if not shutil.which("informant"):
+        return []
+    said = subprocess.run(["informant", "list", "--unread", "--no-cache"], capture_output=True, text=True, errors="replace").stdout
+    return [line.partition(":")[2].strip() for line in re.sub(r"\x1b\[[0-9;]*m", "", said).splitlines() if re.match(r"\d+:", line)]
 
 
 def checksum(path):

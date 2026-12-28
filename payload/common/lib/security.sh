@@ -324,19 +324,6 @@ configure_auditd() {
 configure_auto_updates() {
   echo "Setting up the daily news-gated auto-update timer..."
   if command -v informant &>/dev/null; then
-    sudo install -d -m755 /etc/pacman.d/hooks
-    sudo tee /etc/pacman.d/hooks/informant.hook >/dev/null <<'EOF'
-[Trigger]
-Operation = Upgrade
-Type = Package
-Target = *
-
-[Action]
-Description = Checking Arch Linux News for relevant updates...
-When = PreTransaction
-Exec = /usr/bin/informant check
-Depends = informant
-EOF
     # informant counts every recent item as unread the first time it runs,
     # and more than one unread item stops an update. This system was just
     # installed from the newest packages, so none of that news is for it.
@@ -354,6 +341,9 @@ After=network-online.target
 Type=oneshot
 # Not while Khione itself is being updated, which starts with the same.
 ExecCondition=/usr/bin/flock -n /run/khione-update.lock true
+# informant's own check stops pacman, but takes a single piece of news for read
+# as it does, so the next night's update would go ahead.
+ExecCondition=/bin/bash -c 'if informant list --unread | grep -q "[0-9]: "; then echo "Arch has news nobody has read, so nothing was updated. To read it: sudo informant read"; exit 1; fi'
 ExecStart=/usr/bin/pacman -Syu --noconfirm
 EOF
   sudo tee /etc/systemd/system/khione-auto-update.timer >/dev/null <<'EOF'
@@ -493,12 +483,11 @@ configure_docker_daemon_hardening() {
   fi
   echo "Hardening the Docker daemon (no-new-privileges, ICC off, log limits)..."
   sudo install -d -m755 /etc/docker
-  local conf=/etc/docker/daemon.json
-  local existing="{}"
+  local conf=/etc/docker/daemon.json existing="" settings
   [[ -f "$conf" ]] && existing="$(cat "$conf")"
-  echo "$existing" | python3 -c '
+  if ! settings="$(python3 -c '
 import json, sys
-d = json.load(sys.stdin)
+d = json.loads(sys.stdin.read().strip() or "{}")
 d.setdefault("no-new-privileges", True)
 d.setdefault("icc", False)
 d.setdefault("log-driver", "json-file")
@@ -506,7 +495,11 @@ d.setdefault("log-opts", {})
 d["log-opts"].setdefault("max-size", "10m")
 d["log-opts"].setdefault("max-file", "3")
 print(json.dumps(d, indent=2))
-' | sudo tee "$conf" >/dev/null
+' <<<"$existing" 2>/dev/null)"; then
+    echo "WARNING: There's a mistake in $conf, so it was left as it is. Docker may not start until it's put right."
+    return 0
+  fi
+  echo "$settings" | sudo tee "$conf" >/dev/null
   systemctl_live restart docker.service
 }
 
@@ -545,7 +538,7 @@ set -uo pipefail
 task_dns_threat_blocking() {
   command -v nmcli &>/dev/null || return 0
   local conn
-  conn="$(nmcli -t -f NAME,TYPE con show --active | awk -F: '$2=="802-3-ethernet" || $2=="802-11-wireless" {print $1; exit}')"
+  conn="$(nmcli -t -f UUID,TYPE con show --active | awk -F: '$2=="802-3-ethernet" || $2=="802-11-wireless" {print $1; exit}')"
   if [[ -z "$conn" ]]; then
     echo "khione-post-boot-tasks: no active wired/wireless connection found, skipping DNS threat blocking."
     return 0

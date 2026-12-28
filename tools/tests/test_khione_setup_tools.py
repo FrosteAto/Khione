@@ -30,6 +30,7 @@ STUBS = {
             'grep -q "token=right" "$1" && echo OK || echo KO',
     "ssh-keyscan": 'echo "|1|x|y ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJi0VsjgmbRVhtB8mBFbmgWjWVtTQnJPZ4XmgTCBGBvB"',
     "restic": 'echo "$*" >>"$STUBS/restic.log"; [ -e "$STUBS/refuse" ] && { echo "Permission denied" >&2; exit 1; }; '
+              '[ -e "$STUBS/password" ] && ! cmp -s "$STUBS/password" "$RESTIC_PASSWORD_FILE" && exit 12; '
               'case "$*" in *init) touch "$STUBS/made";; *) [ -e "$STUBS/made" ];; esac',
     "systemctl": 'echo "$*" >>"$STUBS/systemctl.log"',
 }
@@ -120,6 +121,26 @@ class Backup(Tool):
         messages = self.talk(self.TOOL, *self.ANSWERS)
         self.assertIn("a backup there already", self.said(messages))
         self.assertEqual(before, [(self.tmp / "backup" / name).read_text() for name in ("id_ed25519", "restic-password")])
+
+    def test_a_new_install_finds_the_old_backup_again(self):
+        (self.tmp / "made").touch()
+        (self.tmp / "password").write_text("the one from before\n")
+        messages = self.talk(self.TOOL, *self.ANSWERS[:3], ["a wrong one"], [" the one from before "], [""])
+        self.assertEqual(self.code, 0, self.log)
+        self.assertEqual(self.said(messages).count("made with another password"), 2)
+        self.assertIn("carries on from that", self.said(messages))
+        self.assertNotIn(" init", (self.tmp / "restic.log").read_text())
+        self.assertIn("the one from before", [message["value"] for kind, message in messages if kind == "copy"])
+        self.assertEqual((self.tmp / "backup/restic-password").read_text(), "the one from before\n")
+        self.assertFalse((self.tmp / "backup/restic-password.new").exists())
+
+    def test_giving_up_on_the_password_changes_nothing(self):
+        self.talk(self.TOOL, *self.ANSWERS)
+        before = (self.tmp / "backup/restic-password").read_text()
+        (self.tmp / "password").write_text("somebody else's\n")
+        self.talk(self.TOOL, *self.ANSWERS[:3], ["a wrong one"])  # and then the window is closed
+        self.assertEqual(self.code, 130)
+        self.assertEqual((self.tmp / "backup/restic-password").read_text(), before)
 
     def test_a_fingerprint_that_doesnt_match_stops_it(self):
         messages = self.talk(self.TOOL, *self.ANSWERS[:2], False)

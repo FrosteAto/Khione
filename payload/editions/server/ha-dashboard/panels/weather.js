@@ -122,7 +122,6 @@ main{
 .hero-temp{font-family:var(--font-head);font-weight:800;font-size:clamp(4.2rem,11vw,7.6rem);line-height:.9;letter-spacing:-.02em;}
 .hero-cond{display:flex;flex-direction:column;gap:.15rem;padding-bottom:.6rem;}
 .hero-cond-text{font-size:1.3rem;font-weight:700;font-family:var(--font-head);}
-.hero-feels{font-size:.9rem;opacity:.85;}
 .hero-hilo{font-size:.9rem;opacity:.85;display:flex;gap:.9rem;margin-top:.15rem;}
 .hero-note{
   font-family:var(--font-script);
@@ -1005,7 +1004,6 @@ const PAGE_SHELL_HTML = `
         <div class="hero-temp mono-num" id="hero-temp">&mdash;</div>
         <div class="hero-cond">
           <div class="hero-cond-text" id="hero-cond-text">&nbsp;</div>
-          <div class="hero-feels mono-num" id="hero-feels">&nbsp;</div>
           <div class="hero-hilo mono-num"><span id="hero-hi">H: &mdash;</span><span id="hero-lo">L: &mdash;</span></div>
         </div>
       </div>
@@ -1059,11 +1057,6 @@ const PAGE_SHELL_HTML = `
   <!-- METRICS -->
   <section class="room" aria-label="Supporting conditions">
     <div class="metrics-grid">
-      <div class="metric">
-        <div class="blob blob-green"></div>
-        <div class="metric-icon"><svg viewBox="0 0 24 40"><path d="M9,4 C9,2 10.5,0.5 12,0.5 C13.5,0.5 15,2 15,4 L15,24 C17.6,25.4 19.1,28.5 18.4,31.5 C17.6,35.9 13.6,38.8 9.4,37.7 C5.7,36.8 3.2,33.1 4.1,29.3 C4.7,26.6 6.6,24.4 9,23.6 Z" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.3"/><line x1="12" y1="6" x2="12" y2="24" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/></svg></div>
-        <div><div class="metric-val mono-num">&mdash;</div><div class="metric-label">Feels like</div></div>
-      </div>
       <div class="metric">
         <div class="blob blob-sage"></div>
         <div class="metric-icon"><svg viewBox="0 0 12 18"><use href="#i-drop" fill="var(--khione-blue)"/></svg></div>
@@ -1596,7 +1589,6 @@ class KhioneWeatherPanel extends KhionePanel {
     root.getElementById("hero-temp").textContent = fmtDeg(temp);
     root.getElementById("hero-cond-text").textContent = conditionLabel(condition);
     if (condition in CONDITION_LABEL) root.getElementById("hero-icon-svg").innerHTML = iconMarkup(conditionToIcon(condition, !isDaytime));
-    root.getElementById("hero-feels").textContent = "Feels like " + fmtDeg(temp);
 
     const dailyToday = (this._dailyForecast && this._dailyForecast[0]) || null;
     root.getElementById("hero-hi").textContent = "H: " + fmtDeg(dailyToday ? dailyToday.temperature : null);
@@ -1634,21 +1626,20 @@ class KhioneWeatherPanel extends KhionePanel {
         : '<use href="#i-moon-body" fill="var(--band-ink)"/><use href="#i-moon-cut" fill="var(--card-bg)"/>';
     })();
 
-    // ---- metrics (feels-like / humidity / wind / UV / rain-chance / pressure) ----
+    // ---- metrics (humidity / wind / UV / rain-chance / pressure) ----
     const metricVals = root.querySelectorAll(".metrics-grid .metric-val");
-    if (metricVals.length >= 6) {
-      metricVals[0].textContent = fmtDeg(attrs.temperature);
-      metricVals[1].textContent = attrs.humidity != null ? Math.round(attrs.humidity) + "%" : "—";
+    if (metricVals.length >= 5) {
+      metricVals[0].textContent = attrs.humidity != null ? Math.round(attrs.humidity) + "%" : "—";
       const windUnit = attrs.wind_speed_unit ? " " + attrs.wind_speed_unit : "";
-      metricVals[2].textContent =
+      metricVals[1].textContent =
         attrs.wind_speed != null ? Math.round(attrs.wind_speed) + windUnit + " " + bearingToCompass(attrs.wind_bearing) : "—";
-      metricVals[3].textContent = attrs.uv_index != null ? Math.round(attrs.uv_index) + " · " + uvLabel(attrs.uv_index) : "—";
+      metricVals[2].textContent = attrs.uv_index != null ? Math.round(attrs.uv_index) + " · " + uvLabel(attrs.uv_index) : "—";
       // Met.no says how much rain, never how likely it is.
       const nowForecast = (this._hourlyForecast && this._hourlyForecast[0]) || null;
       const nowPrecip = nowForecast ? nowForecast.precipitation : null;
-      metricVals[4].textContent = nowPrecip != null ? nowPrecip.toFixed(1) + " mm" : "—";
+      metricVals[3].textContent = nowPrecip != null ? nowPrecip.toFixed(1) + " mm" : "—";
       const pressureUnit = attrs.pressure_unit || "hPa";
-      metricVals[5].textContent = attrs.pressure != null ? Math.round(attrs.pressure) + " " + pressureUnit : "—";
+      metricVals[4].textContent = attrs.pressure != null ? Math.round(attrs.pressure) + " " + pressureUnit : "—";
     }
 
     // ---- hourly strip (next 24 hourly forecast entries) ----

@@ -110,21 +110,26 @@ def status(_asked):
 
 
 def notice(_asked):
-    """Run by a timer for whoever is signed in. One notification for each version, and for each update
-    that was cut off. If it can't look or can't show it, the timer's service tries again in a while."""
+    """Run by a timer for whoever is signed in. One notification for each version, for each update that
+    was cut off, and when Arch's updates wait for its news to be read. If it can't look or can't show
+    it, the timer's service tries again in a while."""
     if not ku.read_release():
         return 0
     last = ku.read_status()
     if last.get("state") == "stopped" and ku.remembered().get("stopped") != last["began"]:
         what = "Undoing the last update" if last.get("undoing") else f"The update to Khione {last['version']}" if last["version"] else "Khione's update"
         return show(f"{what} stopped halfway", "The computer went off, or something ended it. It can pick up where it stopped.", "Open", stopped=last["began"])
+    news = ku.arch_news()
+    if news and ku.remembered().get("news") != news:
+        return show("Arch has news to read", "Arch's updates wait until somebody has. Update Everything Now, in Khione Hub, shows it "
+                    "and then updates.", "Open Khione Hub", opens="khione-hub", news=news)
     new = ku.look()
     if not new or ku.remembered().get("told") == new["version"]:
         return 0
     return show(f"Khione {new['version']} is out", "Nothing is installed until you say so. It's in Khione Hub too.", "See What's New", told=new["version"])
 
 
-def show(title, text, button, **remember):
+def show(title, text, button, opens="khione-updates", **remember):
     with subprocess.Popen(
             ["timeout", "12h", "notify-send", "--app-name=Khione Updates", "--icon=system-software-update", "--print-id",
              "--action=default=Open", f"--action=open={button}", title, text], stdout=subprocess.PIPE, text=True) as shown:
@@ -135,7 +140,7 @@ def show(title, text, button, **remember):
         pressed = shown.stdout.read().strip()
     if pressed:
         # On its own, as this program's unit ends here and would take the window with it.
-        subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "/usr/local/bin/khione-updates"], check=False)
+        subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"/usr/local/bin/{opens}"], check=False)
     return 0
 
 

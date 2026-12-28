@@ -392,7 +392,6 @@ const PAGE_SHELL_HTML = `
           </div>
           <p class="hero-note" id="hero-note">&nbsp;</p>
           <div class="weather-stats">
-            <div><b class="tabular" id="wstat-feels">&mdash;</b><span>Feels like</span></div>
             <div class="wind-stat">
               <div><b class="tabular" id="wstat-wind">&mdash;</b><span>Wind</span></div>
               <svg class="wind-compass" viewBox="0 0 32 32" aria-hidden="true">
@@ -813,7 +812,6 @@ class KhioneHomePanel extends KhionePanel {
     root.getElementById("weather-cond").textContent = conditionLabel(condition);
     root.getElementById("weather-icon-use").setAttribute("href", "#" + (CONDITION_ICON[condition] || "i-cloud-sun"));
     root.getElementById("weather-loc").textContent = placeName + (wAttrs.attribution ? " · " + wAttrs.attribution : "");
-    root.getElementById("wstat-feels").textContent = fmtTemp(temp);
     const windUnit = wAttrs.wind_speed_unit || "km/h";
     root.getElementById("wstat-wind").textContent = wAttrs.wind_speed != null ? Math.round(wAttrs.wind_speed) + " " + windUnit : "—";
     root.getElementById("wstat-humidity").textContent = wAttrs.humidity != null ? Math.round(wAttrs.humidity) + "%" : "—";
@@ -977,9 +975,9 @@ class KhioneHomePanel extends KhionePanel {
     root.getElementById("sec-auditd-stat").className = "mini-stat" + (auditdActive ? "" : " warn");
     root.getElementById("sec-outbound").textContent = unusualOutbound > 0 ? unusualOutbound + " unusual" : "normal";
     root.getElementById("sec-outbound-stat").className = "mini-stat" + (unusualOutbound > 0 ? " warn" : "");
-    const aideNextText = aideStatus === "changes_detected" ? "review" : (fmtUntil(secAttrs.aide_next_run) || "—");
+    const aideNextText = aideStatus === "changes_detected" ? "review" : aideStatus === "failed" ? "failed" : (fmtUntil(secAttrs.aide_next_run) || "—");
     root.getElementById("sec-aide-next").textContent = aideNextText;
-    root.getElementById("sec-aide-stat").className = "mini-stat" + (aideStatus === "changes_detected" ? " warn" : "");
+    root.getElementById("sec-aide-stat").className = "mini-stat" + (aideStatus === "changes_detected" || aideStatus === "failed" ? " warn" : "");
     root.getElementById("sec-quad9").textContent = secAttrs.quad9_active === true ? "Quad9" : "off";
     root.getElementById("sec-quad9-stat").className = "mini-stat" + (secAttrs.quad9_active === true ? "" : " warn");
     const refused = ((hass.states["sensor.khione_netnoise"] || {}).attributes || {}).refused;
@@ -1052,22 +1050,17 @@ class KhioneHomePanel extends KhionePanel {
 
     // ---- backup ----
     const bakAttrs = (backup && backup.attributes) || {};
-    const bakBadge = root.getElementById("bak-badge");
     const bakDetailEl = root.getElementById("bak-detail");
-    if (bakAttrs.configured === false) {
-      bakBadge.classList.remove("urgent");
-      root.getElementById("bak-headline").textContent = "not set up";
-      bakDetailEl.hidden = true;
-    } else if (bakAttrs.success === false) {
-      bakBadge.classList.add("urgent");
-      root.getElementById("bak-headline").textContent = "failed";
-      bakDetailEl.hidden = false;
-      bakDetailEl.textContent = bakAttrs.output_tail || "Check the khione-backup service log.";
-    } else {
-      bakBadge.classList.remove("urgent");
-      root.getElementById("bak-headline").textContent = "ok";
-      bakDetailEl.hidden = true;
-    }
+    const bakSays = bakAttrs.configured === false ? "not set up"
+      : bakAttrs.success === false ? "failed"
+      : bakAttrs.success !== true ? "unknown"
+      // It runs every night.
+      : bakAttrs.last_run_finished > Date.now() / 1000 - 2 * 86400 ? "ok" : "too old";
+    const bakWrong = bakSays === "failed" || bakSays === "too old";
+    root.getElementById("bak-badge").classList.toggle("urgent", bakWrong);
+    root.getElementById("bak-headline").textContent = bakSays;
+    bakDetailEl.hidden = !bakWrong;
+    bakDetailEl.textContent = (bakSays === "failed" && bakAttrs.output_tail) || "Check the khione-backup service log.";
     root.getElementById("bak-last").textContent = fmtAgo(bakAttrs.last_run_finished) || "—";
     root.getElementById("bak-snapshots").textContent = bakAttrs.total_snapshots ?? "—";
     root.getElementById("bak-added").textContent = bakAttrs.data_added_mb != null ? Math.round(bakAttrs.data_added_mb) + " MB" : "—";

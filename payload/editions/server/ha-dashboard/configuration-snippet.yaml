@@ -105,6 +105,7 @@ command_line:
       value_template: "{{ value_json.banned_ips | int + value_json.crowdsec_decisions | int }}"
       unit_of_measurement: blocks
       json_attributes:
+        - checked_at
         - banned_ips
         - crowdsec_decisions
         - aide_status

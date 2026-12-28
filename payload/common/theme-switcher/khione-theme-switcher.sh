@@ -148,53 +148,6 @@ refresh_running_kde_apps() {
   fi
 }
 
-signal_running_apps_to_reload() {
-  # Systemic config-reload signal for non-Qt apps (terminals, editors, etc.).
-  #
-  # After dotfiles are applied the configs of apps like kitty, btop,
-  # alacritty, etc. have changed on disk.  Many modern applications honour
-  # SIGUSR1 as a "re-read your config" signal.  Rather than maintaining a
-  # hardcoded list, we:
-  #   1. Derive candidate process names from the config directories we just
-  #      wrote (e.g. config/kitty/... → "kitty").
-  #   2. Find running processes that match each name via pgrep.
-  #   3. Only send SIGUSR1 if the process handles the signal — either via a
-  #      traditional handler (SigCgt) or via signalfd/sigwaitinfo (SigBlk
-  #      without SigIgn).  This avoids accidentally terminating apps that
-  #      use the default SIGUSR1 disposition (which is to terminate).
-  local -a app_names=("$@")
-  [ "${#app_names[@]}" -eq 0 ] && return 0
-  command -v pgrep >/dev/null 2>&1 || return 0
-
-  local name pid sig_caught sig_blocked sig_ignored
-  for name in "${app_names[@]}"; do
-    [ -n "$name" ] || continue
-    while IFS= read -r pid; do
-      [ -n "$pid" ] || continue
-      [ -r "/proc/$pid/status" ] || continue
-      sig_caught="$(awk '/^SigCgt:/{print $2}' "/proc/$pid/status" 2>/dev/null)" || continue
-      sig_blocked="$(awk '/^SigBlk:/{print $2}' "/proc/$pid/status" 2>/dev/null)" || continue
-      sig_ignored="$(awk '/^SigIgn:/{print $2}' "/proc/$pid/status" 2>/dev/null)" || continue
-      [ -n "$sig_caught" ] && [ -n "$sig_blocked" ] && [ -n "$sig_ignored" ] || continue
-      # SIGUSR1 is signal 10 on Linux.  Bit (10-1) = 9 → mask 0x200.
-      #
-      # Traditional handler:  SigCgt has the bit → app uses signal()/sigaction().
-      # signalfd / sigwaitinfo: SigBlk has the bit (signal blocked so it queues
-      #   on the fd) and SigIgn does NOT (not discarded).  Modern event-loop apps
-      #   like kitty use this pattern.
-      local handles_usr1=0
-      if (( 16#${sig_caught} & 16#200 )); then
-        handles_usr1=1
-      elif (( 16#${sig_blocked} & 16#200 )) && ! (( 16#${sig_ignored} & 16#200 )); then
-        handles_usr1=1
-      fi
-      if [ "$handles_usr1" -eq 1 ]; then
-        kill -USR1 "$pid" 2>/dev/null || true
-      fi
-    done < <(pgrep -x "$name" 2>/dev/null || true)
-  done
-}
-
 refresh_plasma_theme() {
   local qdbus_bin
   qdbus_bin="$(command -v qdbus || command -v qdbus6 || true)"
@@ -516,16 +469,6 @@ main() {
   # Restore the compiled C++ version from the backup saved during install.
   restore_kara_plasmoid
 
-  # Capture the PREVIOUS theme's managed dotfile entries BEFORE apply_theme_dotfiles
-  # overwrites the state file.  We need these later to signal apps whose configs were
-  # removed (e.g. switching server→desktop removes kitty.conf — kitty should still be
-  # told to reload so it picks up the change).
-  local _old_dotfiles_entries=""
-  local _dotfiles_state_path="$HOME/.local/share/khione/active-theme-dotfiles.txt"
-  if [ -f "$_dotfiles_state_path" ]; then
-    _old_dotfiles_entries="$(cat "$_dotfiles_state_path")"
-  fi
-
   if ! apply_theme_dotfiles "$selected_dotfiles_key" "$selected"; then
     echo "Warning: Could not apply dotfiles for theme: $selected_name" >&2
     # Continue — dotfiles failure should not prevent the rest of the theme from applying.
@@ -569,40 +512,9 @@ main() {
     # CursorChanged notification to pick up the new theme.
     apply_cursor_theme
 
-    # Signal non-Qt apps (kitty, btop, alacritty, etc.) to reload their configs.
-    # We derive process names from the config directories that were just written
-    # AND from the previous theme's entries (captured before apply_theme_dotfiles
-    # overwrote the state file).  This ensures apps whose configs were removed
-    # during a theme switch are also told to reload.
-    local dotfiles_state="$HOME/.local/share/khione/active-theme-dotfiles.txt"
-    local _combined_entries=""
-    if [ -f "$dotfiles_state" ]; then
-      _combined_entries="$(cat "$dotfiles_state")"
-    fi
-    if [ -n "$_old_dotfiles_entries" ]; then
-      _combined_entries="${_combined_entries}${_combined_entries:+$'\n'}${_old_dotfiles_entries}"
-    fi
-    if [ -n "$_combined_entries" ]; then
-      local -a reload_app_names=()
-      local _entry _app
-      while IFS= read -r _entry; do
-        _app=""
-        case "$_entry" in
-          config/*/*)
-            _app="${_entry#config/}"
-            _app="${_app%%/*}"
-            ;;
-          local/share/*/*)
-            _app="${_entry#local/share/}"
-            _app="${_app%%/*}"
-            ;;
-        esac
-        if [ -n "$_app" ] && [[ " ${reload_app_names[*]:-} " != *" $_app "* ]]; then
-          reload_app_names+=("$_app")
-        fi
-      done <<< "$_combined_entries"
-      signal_running_apps_to_reload "${reload_app_names[@]}"
-    fi
+    # The programs a theme has settings for, each with the signal that has it read them again.
+    pkill -USR1 -u "$UID" -x kitty || true
+    pkill -USR2 -u "$UID" -x btop || true
 
     # Apply wallpaper via the live scripting API AFTER plasmashell restarts.
     # The on-disk appletsrc patch alone is unreliable because konsave-restored

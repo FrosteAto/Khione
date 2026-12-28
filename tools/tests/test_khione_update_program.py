@@ -234,6 +234,20 @@ class TheNotice(OnNode):
         put_out(self.machine, published("coming", "stranger"), NEXT)
         self.assertEqual(self.notice()[1], 1)
 
+    def test_archs_news_is_told_about_once_and_opens_the_hub(self):
+        """Its updates wait for that, every night."""
+        self.machine.path("pretend/news").write_text("By hand\n")
+        self.machine.path("pretend/pressed").write_text("open\n")
+        self.assertEqual(self.notice(), (0, 1, 1))
+        self.assertIn("Arch has news to read", self.called("notify-send")[0])
+        self.assertIn("/usr/local/bin/khione-hub", self.called("systemd-run")[0])
+        self.assertTrue(self.machine.path("pretend/news").exists(), "nobody has read it yet")
+        self.assertEqual(self.notice(), (0, 1, 1))
+        self.assertIn(f"Khione {NEXT} is out", self.called("notify-send")[0])
+        self.assertEqual(self.notice(), (0, 0, 0))
+        self.machine.path("pretend/news").write_text("Another\nBy hand\n")
+        self.assertEqual(self.notice(), (0, 1, 1))
+
     def test_an_update_that_isnt_khiones_is_never_shown(self):
         put_out(self.machine, published("coming", "stranger"), NEXT)
         self.assertEqual(self.notice(), (1, 0, 0))

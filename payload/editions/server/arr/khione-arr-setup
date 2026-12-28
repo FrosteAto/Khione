@@ -525,7 +525,7 @@ def set_up_folders(jf, notes):
     say(f"Downloads go to {downloads}, on the same drive as the library.")
     changed = write_env({"MEDIA_DIR": media})
     dropin = ("[Unit]\n# Written by Set Up Downloads: start the download apps only once the media drive\n"
-              f"# is mounted, so nothing lands on the system drive if it isn't.\nRequiresMountsFor={media}\n")
+              f"# is mounted, so nothing lands on the system drive if it isn't.\nRequiresMountsFor=\"{media}\"\n")
     try:
         with open(DROPIN) as f:
             same = f.read() == dropin

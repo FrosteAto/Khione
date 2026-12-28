@@ -184,7 +184,10 @@ export function conditionLabel(condition) {
 export function computeCritical(secAttrs, sysAttrs, patAttrs, netAttrs) {
   const reasons = [];
   if (secAttrs.auditd_active === undefined) reasons.push("security data unavailable");
+  // It's collected every 10 minutes. Once that stops, what it said last stays there.
+  else if (!(secAttrs.checked_at > Date.now() / 1000 - 3600)) reasons.push("security data is more than an hour old");
   if (secAttrs.aide_status === "changes_detected") reasons.push("AIDE detected file changes");
+  if (secAttrs.aide_status === "failed") reasons.push("AIDE couldn't check for file changes");
   if (secAttrs.auditd_active === false) reasons.push("auditd is down");
   if (secAttrs.fail2ban_active === false) reasons.push("fail2ban is down");
   if (secAttrs.crowdsec_active === false) reasons.push("CrowdSec is down");

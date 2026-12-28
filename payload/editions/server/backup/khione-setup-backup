@@ -102,7 +102,14 @@ def set_up():
     restic = ["restic", "-r", repo, "-o", f"sftp.args={ssh}"]
     env = dict(os.environ, RESTIC_PASSWORD_FILE=PASSWORD)
     say("Connecting...")
-    if run(*restic, "snapshots", env=env).returncode == 0:
+    ended = run(*restic, "snapshots", env=env).returncode
+    while ended == 12:  # there's a backup, and this isn't its password
+        say("There's a backup there already, made with another password. It was shown when that backup was set up.")
+        write_private("restic-password.new", ks.ask_secret("Backup password") + "\n")
+        ended = run(*restic, "snapshots", env=dict(env, RESTIC_PASSWORD_FILE=PASSWORD + ".new")).returncode
+        if ended == 0:
+            os.replace(PASSWORD + ".new", PASSWORD)
+    if ended == 0:
         say("There's a backup there already, so it carries on from that.")
     elif run(*restic, "init", env=env).returncode == 0:
         say("Ready for the first backup.")

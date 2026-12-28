@@ -15,7 +15,7 @@ configure_post_boot_tasks
 NMCLI = """#!/bin/bash
 cd "$(dirname "$0")"
 case "$*" in
-  *"--active"*) cat active ;;
+  *"UUID,TYPE con show --active") cat active ;;  # a name may have a colon in it
   "-g ipv4.dns"*) cat dns 2>/dev/null ;;
   "con mod "*"ipv4.dns "*) echo "9.9.9.9,149.112.112.112" > dns ;;
   "con up"*) echo "$*" >> ups ;;
@@ -32,7 +32,7 @@ class Dns(unittest.TestCase):
         self.run_it(["bash", "-c", INSTALL])
         (self.root / "nmcli").write_text(NMCLI)
         (self.root / "nmcli").chmod(0o755)
-        (self.root / "active").write_text("khione:wireguard\nHome Wi-Fi:802-11-wireless\ndocker0:bridge\n")
+        (self.root / "active").write_text("1a-2b:wireguard\n3c-4d:802-11-wireless\n5e-6f:bridge\n")
 
     def run_it(self, argv):
         done = subprocess.run(argv, capture_output=True, text=True, env=self.env)
@@ -49,11 +49,11 @@ class Dns(unittest.TestCase):
         self.assertIn("Wants=network-online.target", unit)
 
     def test_only_the_first_boot_reconnects(self):
-        self.assertEqual(self.boot(), ["con up Home Wi-Fi"])
-        self.assertEqual(self.boot(), ["con up Home Wi-Fi"], "the second boot left the connection alone")
+        self.assertEqual(self.boot(), ["con up 3c-4d"])
+        self.assertEqual(self.boot(), ["con up 3c-4d"], "the second boot left the connection alone")
 
     def test_no_network_is_not_a_failure(self):
-        (self.root / "active").write_text("docker0:bridge\n")
+        (self.root / "active").write_text("5e-6f:bridge\n")
         self.assertEqual(self.boot(), [])
 
 

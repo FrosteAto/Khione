@@ -104,6 +104,8 @@ def busy():
         server.snapshot("khione_actions", {"action": "update_official", "started_at": LATELY, "finished_at": LATELY + 9, "success": True,
                                            "output_tail": "fine"})
         states = sensors(server, states)
+    # Just now, whatever hour a test says it is.
+    states["sensor.khione_security"]["attributes"]["checked_at"] += 86400
     for name in ("jellyfin", "cockpit"):
         states[f"binary_sensor.khione_{name}"] = {"state": "on" if name == "cockpit" else "off", "attributes": {}}
     with tempfile.TemporaryDirectory() as folder:
@@ -357,6 +359,21 @@ class Home(Case):
                 self.show("home", {**self.states, "sensor.khione_downloads": sensor})
                 self.assertEqual((self.text("svc-downloads-status"), self.text("svc-vpn-status")), (downloads, vpn))
 
+    def test_the_backup(self):
+        now = int(time.time())
+        for attributes, says, urgent, detail in (
+                ({"configured": True, "success": True, "last_run_finished": now - 30 * 3600}, "ok", False, ""),
+                ({"configured": True, "success": True, "last_run_finished": now - 3 * 86400}, "too old", True, "Check the khione-backup service log."),
+                ({"configured": True, "success": False, "last_run_finished": now, "output_tail": "no room"}, "failed", True, "no room"),
+                ({"configured": True, "success": False, "last_run_finished": now}, "failed", True, "Check the khione-backup service log."),
+                ({"configured": False, "success": False}, "not set up", False, ""),
+                ({}, "unknown", False, "")):
+            with self.subTest(attributes):
+                self.show("home", {**self.states, "sensor.khione_backup": {"state": "x", "attributes": attributes}})
+                self.assertEqual(self.text("bak-headline"), says)
+                self.assertEqual(self.js("return at('bak-badge').classList.contains('urgent')"), urgent)
+                self.assertEqual(self.js("return at('bak-detail').hidden ? '' : at('bak-detail').textContent"), detail)
+
     def test_a_new_khione(self):
         self.show("home")
         self.assertEqual(self.text("pat-khione"), "4.0.2 is out")
@@ -378,6 +395,23 @@ class Home(Case):
         self.assertEqual(self.text("updates-summary-khione"), "Khione: 4.0.0")
         self.assertRegex(self.text("aide-summary"), r"^Clean, last checked \d+h ago$")
         self.assertFalse(self.js("return at('btn-aide-accept').checkVisibility()"))
+        # The same, from before the collector stopped.
+        for old in (int(time.time()) - 7200, None):
+            fine["sensor.khione_security"]["attributes"]["checked_at"] = old
+            self.show("home", fine)
+            self.assertEqual(self.text("sec-headline"), "security data is more than an hour old")
+            self.show("security", fine)
+            self.assertTrue(self.js("return at('critical-banner').checkVisibility()"))
+
+    def test_when_aide_couldnt_check(self):
+        security = self.states["sensor.khione_security"]
+        states = {**self.states, "sensor.khione_security": {**security, "attributes": {**security["attributes"], "aide_status": "failed"}}}
+        self.show("home", states)
+        self.assertTrue(self.text("sec-headline").startswith("AIDE couldn't check for file changes; "))
+        self.assertEqual((self.text("sec-aide-next"), self.js("return at('sec-aide-stat').className")), ("failed", "mini-stat warn"))
+        self.show("security", states)
+        self.assertEqual((self.text("aide-summary"), self.js("return at('dot-aide').className")), ("The check didn't work", "status-dot off"))
+        self.assertFalse(self.js("return at('btn-aide-accept').checkVisibility()"), "there's nothing to accept")
 
 
 class Security(Case):
@@ -472,6 +506,48 @@ class Todo(Case):
         self.show("todo")
         self.js("const title = root.querySelectorAll('.note-title')[1]; title.focus(); title.value = 'Oat milk'; title.blur()")
         self.assertEqual(self.calls(), [["pyscript", "khione_todo_save_card", {"id": id, "title": "Oat milk", "body": "**two** pints\nand bread"}]])
+
+    # khione_todo.py, a while away: it reads all the notes, and writes them all back when it's done.
+    FAR_AWAY = """
+        let file = JSON.stringify([{id: "a", title: "", body: ""}]);
+        const now = () => ({"sensor.khione_todo_cards": {state: "1", attributes: {cards: JSON.parse(file)}}});
+        const make = () => Object.assign(home(now()), {callService: async (_, service, data) => {
+          let cards = JSON.parse(file);
+          calls.push(service);
+          await new Promise((r) => setTimeout(r, 40));
+          if (service === "khione_todo_add_card") cards.unshift({id: "b", title: "", body: ""});
+          if (service === "khione_todo_save_card") Object.assign(cards.find((c) => c.id === data.id), data);
+          if (service === "khione_todo_delete_card") cards = cards.filter((c) => c.id !== data.id);
+          file = JSON.stringify(cards);
+          panel.hass = make();
+        }});
+        window.saved = () => JSON.parse(file).map((c) => [c.id, c.title, c.body]);
+        window.type = (what, text) => { const box = root.querySelector(what); box.focus(); box.value = text; box.blur(); };
+        panel.hass = make();"""
+
+    def test_nothing_typed_is_lost_when_home_assistant_takes_a_while(self):
+        self.show("todo")
+        self.js(self.FAR_AWAY)
+        self.js("type('.note-title', 'Shopping'); root.querySelector('.note-body-view').click()")
+        self.assertEqual(self.js("return root.querySelector('.note-title').value"), "Shopping")
+        self.js("type('.note-body-edit', 'milk'); panel.hass = panel._hass; root.querySelector('.note-body-view').click()")
+        self.assertEqual(self.js("return root.activeElement.value"), "milk")
+        self.js("type('.note-body-edit', 'milk, bread')")
+        self.browser.until("calls.length === 3 && saved()[0][2] === 'milk, bread'")
+        self.assertEqual(self.js("return saved()"), [["a", "Shopping", "milk, bread"]])
+
+    def test_two_things_at_once(self):
+        self.show("todo")
+        self.js(self.FAR_AWAY)
+        self.js("type('.note-title', 'Shopping'); at('btn-add-note').click()")
+        self.browser.until("calls.length === 2 && saved().length === 2")
+        self.assertEqual(self.js("return saved()"), [["b", "", ""], ["a", "Shopping", ""]])
+
+    def test_after_one_that_failed_the_next_still_goes(self):
+        self.show("todo")
+        self.js("window.refuse = true; type = (text) => { const box = root.querySelector('.note-title'); box.focus(); box.value = text; box.blur(); }; type('x')")
+        self.js("window.refuse = false; type('y')")
+        self.assertEqual([call[2]["title"] for call in self.calls()], ["x", "y"])
 
     def test_deleting(self):
         self.show("todo")
@@ -649,7 +725,9 @@ class Weather(Case):
         self.show("weather", now=12)
         self.assertEqual((self.text("hero-temp"), self.text("hero-cond-text")), ("12°", "Lightning, rain"))
         self.assertEqual(self.js("return [...root.querySelectorAll('.metric-val')].map((e) => e.textContent)"),
-                         ["12°", "81%", "34 km/h N", "1 · Low", "0.4 mm", "1009 hPa"])
+                         ["81%", "34 km/h N", "1 · Low", "0.4 mm", "1009 hPa"])
+        self.assertEqual(self.js("return [...root.querySelectorAll('.metric-label')].map((e) => e.textContent)"),
+                         ["Humidity", "Wind", "UV index", "Rain, next hr", "Pressure"])
         self.assertEqual((self.text("arc-sunrise-label"), self.text("arc-sunset-label"), self.text("daylight-duration")),
                          ("Sunrise 08:30", "Sunset 16:30", "8h 0m of daylight today"))
         self.assertEqual((self.js("return root.querySelectorAll('.hour-dot').length"), self.js("return root.querySelectorAll('.day').length")), (24, 6))

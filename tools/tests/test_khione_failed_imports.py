@@ -566,9 +566,11 @@ class RealSound(Case):
         folder = self.songs("Night Trees", TEN)
         subprocess.run(["7z", "a", "-bd", f"{folder}.zip", str(folder)], check=True, capture_output=True)
         self.lidarr.failed(f"{folder}.zip", self.lidarr.album("Night Trees", TEN))
+        self.lidarr.failed(self.songs("Day Trees", TEN), self.lidarr.album("Day Trees", TEN))
         with mock.patch.object(imports.shutil, "disk_usage", lambda _: mock.Mock(free=10)):
-            with self.assertRaisesRegex(imports.Failed, "Not enough room"):
-                imports.unpack([f"{folder}.zip"], str(self.downloads))
+            said = self.run_it()
+        self.assertIn("left in Lidarr's queue, because there isn't enough room", said)
+        self.assertIn("10 songs imported", said, "the one after it has nothing to unpack")
 
 
 class Small(unittest.TestCase):

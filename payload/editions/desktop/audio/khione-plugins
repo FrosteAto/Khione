@@ -12,10 +12,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, "/usr/local/lib/khione")
+from khione_ui import heading, row
 from PySide6.QtCore import QProcess, QStandardPaths, Qt
 from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QMessageBox,
+    QApplication, QFileDialog, QFrame, QInputDialog, QLabel, QMessageBox,
     QPlainTextEdit, QProgressBar, QPushButton, QStackedWidget, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
 )
@@ -123,7 +125,6 @@ class Window(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
         self.step = heading("")
-        self.step.setWordWrap(True)
         self.hint = QLabel()
         self.hint.setWordWrap(True)
         self.bar = QProgressBar()
@@ -300,23 +301,6 @@ class Window(QWidget):
             self.process.finished.disconnect()
             self.process.terminate()
             self.process.waitForFinished(3000)
-
-
-def heading(text):
-    label = QLabel(text)
-    font = label.font()
-    font.setPointSizeF(font.pointSizeF() * 1.4)
-    font.setBold(True)
-    label.setFont(font)
-    return label
-
-
-def row(*widgets):
-    """Widgets side by side; None is the gap that pushes the rest to the right."""
-    layout = QHBoxLayout()
-    for widget in widgets:
-        layout.addStretch() if widget is None else layout.addWidget(widget)
-    return layout
 
 
 def downloads():
