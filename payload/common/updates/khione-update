@@ -6,11 +6,12 @@ has it installed.
     khione-update status         how the last update went
     sudo khione-update apply     install the newest (--news-read once you've read Arch's news)
     sudo khione-update undo      put Khione's files back as they were before the last update
+    sudo khione-update undo-arch put Arch's packages back as they were before their last update
 
 What the window Khione Updates and its timer use:
 
     khione-update start          apply or undo in the background, so it outlives the window
-    khione-update notice         the look every day and after signing in, with a notification the first time
+    khione-update notice         every hour and after signing in: a notification if there's something to know
     khione-update known          for the Server's dashboard, which asks every hour
 
 And get-khione-updates.sh on the release page, for a Khione from before 4.0:
@@ -21,6 +22,7 @@ The updating itself is done by payload/update.py of the new version: this only g
 that a fault in how an update is done can be fixed in the update.
 """
 import argparse
+import glob
 import json
 import os
 import pwd
@@ -29,7 +31,10 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
+import textwrap
 import time
+import urllib.parse
 from functools import lru_cache
 from pathlib import Path
 
@@ -47,7 +52,7 @@ UNKNOWN = ("This Khione is from before 4.0, and doesn't know its own version. Th
 def main():
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("-h", "--help", action="store_true")
-    parser.add_argument("what", nargs="?", default="check", choices=["check", "status", "apply", "undo", "start", "notice", "known", "adopt"])
+    parser.add_argument("what", nargs="?", default="check", choices=["check", "status", "apply", "undo", "undo-arch", "start", "notice", "known", "adopt"])
     parser.add_argument("more", nargs="?", choices=["undo"])
     parser.add_argument("--news-read", action="store_true")
     parser.add_argument("--yes", action="store_true")
@@ -55,11 +60,11 @@ def main():
     if asked.help:
         print(__doc__)
         return 0
-    if asked.what in ("apply", "undo", "start", "adopt") and os.geteuid():
+    if asked.what in ("apply", "undo", "undo-arch", "start", "adopt") and os.geteuid():
         sys.exit(f"This changes the system: sudo khione-update {asked.what}")
     os.umask(0o022)
     try:
-        return globals()[asked.what](asked) or 0
+        return globals()[asked.what.replace("-", "_")](asked) or 0
     except ku.Refused as why:
         print(why, file=sys.stderr)
         return 1
@@ -111,28 +116,36 @@ def status(_asked):
 
 def notice(_asked):
     """Run by a timer for whoever is signed in. One notification for each version, for each update that
-    was cut off, and when Arch's updates wait for its news to be read. If it can't look or can't show
-    it, the timer's service tries again in a while."""
+    was cut off, for each new kernel, and when Arch's updates wait for its news to be read. What takes
+    the internet is done once a day. If it can't look or can't show it, the timer's service tries
+    again in a while."""
     if not ku.read_release():
         return 0
     last = ku.read_status()
     if last.get("state") == "stopped" and ku.remembered().get("stopped") != last["began"]:
         what = "Undoing the last update" if last.get("undoing") else f"The update to Khione {last['version']}" if last["version"] else "Khione's update"
         return show(f"{what} stopped halfway", "The computer went off, or something ended it. It can pick up where it stopped.", "Open", stopped=last["began"])
+    if ku.new_kernel() and ku.remembered().get("restart") != os.uname().release:
+        return show("Restart when it suits you", "There's a new kernel. Until the computer restarts, something you plug in, like a USB "
+                    "stick, may not work.", restart=os.uname().release)
+    if time.time() - ku.remembered().get("noticed", 0) < 20 * 3600:
+        return 0
     news = ku.arch_news()
     if news and ku.remembered().get("news") != news:
         return show("Arch has news to read", "Arch's updates wait until somebody has. Update Everything Now, in Khione Hub, shows it "
                     "and then updates.", "Open Khione Hub", opens="khione-hub", news=news)
     new = ku.look()
     if not new or ku.remembered().get("told") == new["version"]:
+        ku.remember(noticed=int(time.time()))
         return 0
-    return show(f"Khione {new['version']} is out", "Nothing is installed until you say so. It's in Khione Hub too.", "See What's New", told=new["version"])
+    return show(f"Khione {new['version']} is out", "Nothing is installed until you say so. It's in Khione Hub too.", "See What's New", told=new["version"], noticed=int(time.time()))
 
 
-def show(title, text, button, opens="khione-updates", **remember):
+def show(title, text, button=None, opens="khione-updates", **remember):
+    actions = ["--action=default=Open", f"--action=open={button}"] if button else ["--expire-time=0"]
     with subprocess.Popen(
             ["timeout", "12h", "notify-send", "--app-name=Khione Updates", "--icon=system-software-update", "--print-id",
-             "--action=default=Open", f"--action=open={button}", title, text], stdout=subprocess.PIPE, text=True) as shown:
+             *actions, title, text], stdout=subprocess.PIPE, text=True) as shown:
         if not shown.stdout.readline().strip():
             print("The notification couldn't be shown.", file=sys.stderr)
             return 1
@@ -152,7 +165,7 @@ def known(_asked):
             ku.look()
         except ku.Refused as why:
             print(why, file=sys.stderr)
-    print(json.dumps({"version": found["VERSION"], "new": ku.waiting()} if found else {}))
+    print(json.dumps({"version": found["VERSION"], "new": ku.waiting(), "restart": ku.new_kernel()} if found else {}))
 
 
 # ---- installing ----
@@ -256,6 +269,49 @@ def undo(_asked):
         if not ku.can_undo():
             raise ku.Refused("There's no update to undo.")
         return hand_over(BEFORE / "update.py", lock, "undo")
+
+
+def undo_arch(asked):
+    """Arch's packages from before their last update. Most are still here, as khione-tidy-packages keeps
+    the version before. The rest come from Arch's archive, and pacman checks who signed those.
+
+    shortcut: packages that the update took away or added stay that way. If the old ones can't do
+    without, pacman says so and changes nothing. Worth more if that ever happens to somebody."""
+    found = ku.arch_update()
+    if not found:
+        raise ku.Refused("There's no update of Arch's to undo.")
+    when, changed = found
+    files = {name: old_package(name, *versions) for name, versions in changed.items()}
+    fetch = sum(file.startswith("https:") for file in files.values())
+    print(f"Arch's last update was on {when[:10]} at {when[11:16]}, with {len(changed)} package{'s' * (len(changed) > 1)}:\n\n"
+          f"{textwrap.fill(', '.join(sorted(changed)), 100)}\n")
+    if fetch:
+        print(f"{fetch} of the old versions aren't on this computer any more, so they come from Arch's archive.")
+    if not asked.yes and not agreed(f"Put {'all of them' if len(changed) > 1 else 'it'} back as before? [Y/n] "):
+        print("Nothing was changed.")
+        return 1
+    with ku.hold(), tempfile.TemporaryDirectory(prefix="khione-hooks-") as hooks:
+        # informant would stop this until somebody has read Arch's news. That's for updating.
+        for hook in Path("/etc/pacman.d/hooks").glob("*.hook"):
+            if "informant" not in hook.name:
+                Path(hooks, hook.name).symlink_to(hook)
+        Path(hooks, "00-informant.hook").symlink_to("/dev/null")
+        if subprocess.run(["pacman", "-U", "--noconfirm", "--hookdir", hooks, *files.values()]).returncode:
+            raise ku.Refused("\nThat didn't work. What pacman says about it is above.")
+        ku.write(ku.ARCH_WAITS, "")
+    print("\nDone. Restart the computer to use them.\nArch's updates wait a week now, so the trouble may be fixed by then. Until "
+          "then, don't install new programs: they may need the newer versions. To update sooner: Update Everything Now, in Khione Hub. A new version of Khione "
+          "updates them too.")
+
+
+def old_package(name, before, after):
+    """Where a package's old version is: a file, or an address that pacman takes."""
+    kept = [file for file in Path("/var/cache/pacman/pkg").glob(f"{glob.escape(f'{name}-{before}-')}*.pkg.tar.*") if file.suffix != ".sig"]
+    if kept:
+        return str(kept[0])
+    about = Path("/var/lib/pacman/local", f"{name}-{after}", "desc").read_text()
+    kind = re.search(r"^%ARCH%\n(\S+)", about, re.M)[1]
+    return f"https://archive.archlinux.org/packages/{name[0]}/{name}/{urllib.parse.quote(f'{name}-{before}-{kind}')}.pkg.tar.zst"
 
 
 # ---- a Khione from before 4.0 ----

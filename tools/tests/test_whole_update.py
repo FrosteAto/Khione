@@ -330,6 +330,20 @@ class OneOffs(unittest.TestCase):
         machine.run(["bash", "-c", f"cp /pretend/one /{hook}; bash /opt/khione/payload/one-off/0002-one-news-check.sh"])
         self.assertIn(hook, machine.files())
 
+    def test_aide_goes_or_says_why_not(self):
+        def aides():
+            return {path for path in machine.files() if "aide" in path and "cache/" not in path and not path.startswith("var/log/")}
+        script = ["bash", "/opt/khione/payload/one-off/0003-aide-only-on-the-server.sh"]
+        machine = installed("node", OLD[0])
+        self.addCleanup(machine.remove)
+        self.assertIn("etc/systemd/system/timers.target.wants/aidecheck.timer", aides())
+        machine.path("pretend/broken").write_text("pacman -Rs *\n")
+        self.assertIn("WARNING: AIDE couldn't be removed", machine.run(script).stdout)
+        machine.path("pretend/broken").unlink()
+        machine.run(script)
+        self.assertEqual(aides(), set())
+        machine.run(script)
+
 
 @unittest.skipIf(CANT, f"this computer can't pretend: {CANT}")
 class CutOff(unittest.TestCase):
@@ -476,8 +490,6 @@ class NewPackages(unittest.TestCase):
         self.machine = installed("node", OLD[-1])
         self.addCleanup(self.machine.remove)
         self.machine.path("pretend/new-packages").write_text("mesa 99.0-1\nnano 99.0-1\n")
-        self.kernel = self.machine.path("usr/lib/modules") / os.uname().release
-        self.kernel.mkdir(parents=True)
 
     def finished(self, status):
         self.assertEqual(status["state"], "done")
@@ -503,7 +515,7 @@ class NewPackages(unittest.TestCase):
         self.machine.path("pretend/new-packages").write_text("nano 99.0-1\n")
         _, status = update(self.machine)
         self.assertNotRegex(" ".join(status["restart"]), "always running|kernel")
-        self.kernel.rmdir()
+        self.machine.path(f"usr/lib/modules/{os.uname().release}/vmlinuz").unlink()
         _, status = update(self.machine, "--again")
         self.assertIn("there's a new kernel", status["restart"])
 

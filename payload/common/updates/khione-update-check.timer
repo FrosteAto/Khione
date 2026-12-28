@@ -1,12 +1,11 @@
 [Unit]
-Description=Look for a new version of Khione every day
+Description=Look for a new version of Khione every day, and whether to restart every hour
 ConditionUser=!@system
 
 [Timer]
-OnCalendar=daily
+OnCalendar=hourly
 # An update may have been cut off by whatever made somebody sign in again.
 OnStartupSec=1min
-Persistent=true
 RandomizedDelaySec=2min
 
 [Install]

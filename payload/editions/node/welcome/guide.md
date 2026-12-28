@@ -20,6 +20,8 @@ sudo informant read
 yay
 ```
 
+If something stopped working after Arch's last update, **Undo Arch's Update** in Khione Hub puts those packages back as they were. Arch's updates then wait a week.
+
 The installer's logs are in `/var/log/khione/` and `/var/log/archinstall/install.log`.
 
 ## What's new

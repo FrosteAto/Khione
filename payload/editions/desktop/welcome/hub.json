@@ -42,6 +42,33 @@
     ]
   },
   {
+    "title": "Backup",
+    "tools": [
+      "khione-pc-backup",
+      {
+        "label": "Back Up Now",
+        "text": "Sends what's new to your Khione Server. It happens by itself every day.",
+        "icon": "document-send",
+        "job": [
+          "systemctl",
+          "--user",
+          "start",
+          "khione-pc-backup.service"
+        ],
+        "skipped": "There's nowhere to send it yet. Open Back Up This PC first."
+      },
+      {
+        "label": "Open My Backups",
+        "text": "Shows your files as they were on each day, to copy something back.",
+        "icon": "folder-open",
+        "job": [
+          "khione-pc-backup",
+          "open"
+        ]
+      }
+    ]
+  },
+  {
     "title": "This computer",
     "tools": [
       "khione-welcome",
@@ -56,6 +83,18 @@
           "sh",
           "-c",
           "sudo informant read; yay"
+        ]
+      },
+      {
+        "label": "Undo Arch's Update",
+        "text": "For when something stopped working after Arch's last update. It lists what goes back first.",
+        "icon": "edit-undo",
+        "run": [
+          "kitty",
+          "--hold",
+          "sudo",
+          "khione-update",
+          "undo-arch"
         ]
       }
     ]

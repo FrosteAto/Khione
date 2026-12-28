@@ -48,6 +48,7 @@ def ready():
         raise Failed(f"this PC still needs {', '.join(needed)}. Run: sudo pacman -S --needed {' '.join(needed)}")
     DATA.mkdir(parents=True, exist_ok=True)
     DATA.chmod(0o700)
+    (DATA / ".nobackup").touch()  # for Back Up This PC: these are big, and can be made again
 
 
 def awake():

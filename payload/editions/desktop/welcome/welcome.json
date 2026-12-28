@@ -42,6 +42,16 @@
       ]
     },
     {
+      "title": "Keep your files safe",
+      "text": "With a Khione Server, this PC can back itself up to it every day. It takes about 2 minutes to set up.",
+      "buttons": [
+        {
+          "label": "Back Up This PC",
+          "app": "khione-pc-backup"
+        }
+      ]
+    },
+    {
       "title": "Stay up to date",
       "text": "Arch's packages update by themselves every day, and AUR apps when you ask. When there's a new version of Khione you get a notification.",
       "buttons": [

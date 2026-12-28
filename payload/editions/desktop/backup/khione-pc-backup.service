@@ -1,0 +1,12 @@
+[Unit]
+Description=Back up this PC to the Khione Server
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/local/bin/khione-pc-backup is-set-up
+ExecStart=/usr/local/bin/khione-pc-backup run
+# The Server is off, or this PC is somewhere else: again in an hour.
+RestartForceExitStatus=75
+RestartSec=1h
+Nice=19
+IOSchedulingClass=idle

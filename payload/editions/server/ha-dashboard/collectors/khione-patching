@@ -1,6 +1,7 @@
 #!/bin/bash
 # When Arch's updates last went in and go in next, its unread news, what the AUR has
-# newer versions of, and whether Khione itself has one, for the Security page.
+# newer versions of, whether Khione itself has one, and whether a new kernel waits
+# for a restart, for the Security page.
 set -euo pipefail
 
 # As seconds: browsers can't read systemd's own way of writing a time. It says
@@ -51,5 +52,6 @@ print(json.dumps({
     "aur_update_packages": aur,
     "khione_version": khione.get("version"),
     "khione_new": khione.get("new"),
+    "restart_needed": khione.get("restart", False),
 }))
 PYEOF

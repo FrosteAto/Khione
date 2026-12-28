@@ -354,7 +354,8 @@ class KhioneSecurityPanel extends KhionePanel {
       : "Khione: " + (patAttrs.khione_version || "—");
     root.getElementById("updates-summary-official").textContent =
       "Official updates pending: " + officialUpdates +
-      (newsUnread > 0 ? " — blocked by " + newsUnread + " unread Arch News item" + (newsUnread === 1 ? "" : "s") : "");
+      (newsUnread > 0 ? " — blocked by " + newsUnread + " unread Arch News item" + (newsUnread === 1 ? "" : "s") : "") +
+      (patAttrs.restart_needed ? ". There's a new kernel: restart the Server when it suits you" : "");
     root.getElementById("updates-summary-aur").textContent =
       "AUR updates pending: " + aurUpdates;
     const securityDetail = Array.isArray(sysAttrs.security_detail) ? sysAttrs.security_detail : [];

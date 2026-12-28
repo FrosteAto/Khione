@@ -42,6 +42,16 @@ def firewall(m):
     return f"{len(wanted)} openings" if wanted else "nothing gets in"
 
 
+@check("It starts with the newest kernel, and a spare one is in the start menu", *BOTH_TIMES, only=("desktop", "ulw"))
+def kernels(m):
+    menu = m.lines(r"grep -oP '^\s*linux\s+\S*/\Kvmlinuz-\S+' /boot/grub/grub.cfg")
+    if menu[:1] != ["vmlinuz-linux"] or "vmlinuz-linux-lts" not in menu:
+        raise Wrong(f"The menu has {', '.join(menu)}")
+    if "lts" in (running := m.text("uname -r")):
+        raise Wrong(f"It started with {running}")
+    return running
+
+
 @check("Nothing failed while starting", *BOTH_TIMES)
 def failed_services(m):
     wrong_if((line.split()[0] for line in m.lines("systemctl --failed --no-legend --plain")), "Failed")
@@ -101,7 +111,7 @@ def auditing(m):
     rules = m.lines("auditctl -l")
     wanted = m.lines("grep -h '^-w' /etc/audit/rules.d/*khione*")
     wrong_if([rule for rule in wanted if rule not in rules], "Not recorded")
-    if m.run("systemctl is-enabled aidecheck.timer && test -s /var/lib/aide/aide.db.gz")[0]:
+    if "aide" in m.settings["AUR_PACKAGES"] and m.run("systemctl is-enabled aidecheck.timer && test -s /var/lib/aide/aide.db.gz")[0]:
         raise Wrong("The daily check has no first picture of the files to compare with")
     return f"{len(rules)} rules"
 
@@ -148,7 +158,7 @@ def owner(m):
     wrong_if(m.lines(f"find /home/{USER} ! -user {USER} | head -20"), "Not theirs")
 
 
-@check("The daily look at system files notices a stranger, and nothing much else on a new install", "start", new=True)
+@check("The daily look at system files notices a stranger, and nothing much else on a new install", "start", only=("server",), new=True)
 def file_check(m):
     stranger = "/usr/local/bin/khione-test-stranger"
     m.ok(f"touch {stranger}")

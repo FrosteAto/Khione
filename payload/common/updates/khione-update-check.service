@@ -1,5 +1,5 @@
 [Unit]
-Description=Look for a new version of Khione
+Description=Look for a new version of Khione, and whether to restart
 ConditionUser=!@system
 
 [Service]

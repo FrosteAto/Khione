@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Print Queue Applet
+Comment=Not started, to save memory. Printing works without it, and Print Settings shows the queue
+Hidden=true

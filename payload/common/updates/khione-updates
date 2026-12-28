@@ -116,7 +116,7 @@ class Updates:
         if self.asking:
             return Page("Undo the last update?", (
                 ("text", f"Khione's own files go back to how they were in {self.status.get('from')}. What you changed since then stays."),
-                ("text", "Arch's packages stay as new as they are, because going back a version isn't something Arch can do.")),
+                ("text", "Arch's packages stay as new as they are. For those there's Undo Arch's Update, in Khione Hub.")),
                 (("Undo It", "undo"), ("Back", "back")))
         trouble = (("text", self.trouble),) if self.trouble else ()
         if self.status.get("undoing") and state in ("failed", "stopped"):

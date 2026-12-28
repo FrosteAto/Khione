@@ -154,6 +154,8 @@ def hub_tools(m):
                 manager = "systemctl --user" if "--user" in tool["job"] else "systemctl"
                 if m.run(f"{AS_USER if '--user' in tool['job'] else ''}{manager} cat {tool['job'][-1]}")[0]:
                     raise Wrong(f"{tool['job'][-1]} isn't there")
+            elif in_desktop(m, f"command -v {tool['job'][0]}")[0]:
+                raise Wrong(f"{tool['job'][0]} isn't there")
             opened += 1
         except Wrong as found:
             problems.append(f"{name}: {found}")

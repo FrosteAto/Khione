@@ -173,7 +173,6 @@ with_sudoers_rule() {
 source "$MODE_FILE"
 
 SETUP_SECURITY_HARDENING="${SETUP_SECURITY_HARDENING:-false}"
-FIM_SCOPE="${FIM_SCOPE:-full}"
 GPU_DRIVERS_32BIT="${GPU_DRIVERS_32BIT:-false}"
 
 init_paths "$REPO_ROOT" "$ARCH_USER"
@@ -197,6 +196,7 @@ SETUP_TOOLS_DIR_REL="${SETUP_TOOLS_DIR_REL:-}"
 MOCHA_ENGINE_FILE="${MOCHA_ENGINE_FILE:-$REPO_ROOT/editions/desktop/dotfiles/local/share/Steam/millennium/themes/khione-mocha/generate.py}"
 SETUP_OFFSITE_BACKUP="${SETUP_OFFSITE_BACKUP:-false}"
 BACKUP_DIR_REL="${BACKUP_DIR_REL:-}"
+PC_BACKUP_DIR_REL="${PC_BACKUP_DIR_REL:-}"
 VPN_DIR_REL="${VPN_DIR_REL:-}"
 VPN_SUBNET="${VPN_SUBNET:-}"
 ROOTFS_OVERLAY_REL="${ROOTFS_OVERLAY_REL:-}"
@@ -241,7 +241,9 @@ else
 fi
 
 section "Installing official packages"
+only_with_room_in_boot OFFICIAL_PACKAGES
 install_official_packages OFFICIAL_PACKAGES
+configure_spare_kernel OFFICIAL_PACKAGES
 if ! updating || ((${#FLATPAK_PACKAGES[@]})); then
   flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo ||
     echo "WARNING: couldn't add Flathub, where Flatpak apps come from. Add it with: flatpak remote-add flathub https://flathub.org/repo/flathub.flatpakrepo"
@@ -281,6 +283,7 @@ configure_landing_page "${LANDING_PAGE_DIR_REL:+$REPO_ROOT/$LANDING_PAGE_DIR_REL
 if [[ "$SETUP_OFFSITE_BACKUP" == "true" ]]; then
   configure_backup_restic "${BACKUP_DIR_REL:+$REPO_ROOT/$BACKUP_DIR_REL}"
 fi
+configure_pc_backup "${PC_BACKUP_DIR_REL:+$REPO_ROOT/$PC_BACKUP_DIR_REL}"
 configure_vpn "${VPN_DIR_REL:+$REPO_ROOT/$VPN_DIR_REL}" "$VPN_SUBNET"
 configure_local_names
 enable_services SERVICES_ENABLE
@@ -297,7 +300,7 @@ if [[ "$SETUP_SECURITY_HARDENING" == "true" ]]; then
   configure_sysctl_hardening
   configure_fail2ban FAIL2BAN_JAILS
   configure_crowdsec
-  configure_file_integrity_monitoring "$FIM_SCOPE" FIM_EXTRA_WATCH
+  configure_file_integrity_monitoring FIM_EXTRA_WATCH
   configure_auditd AUDITD_EXTRA_WATCH
   configure_auto_updates
   configure_post_boot_tasks

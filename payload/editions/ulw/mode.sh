@@ -15,15 +15,22 @@ OFFICIAL_PACKAGES=(
   xfce4-screenshooter xfce4-taskmanager
   arch-audit informant audit libnotify
   pacman-contrib      # khione-tidy-packages removes old downloads with it
+  linux-lts           # a second kernel to start with if a new one doesn't work
+  power-profiles-daemon  # battery or performance, in Xfce's power manager
+  blueman             # Bluetooth
+  cups system-config-printer
 )
 
-AUR_PACKAGES=( aide )
+AUR_PACKAGES=()
 
 FLATPAK_PACKAGES=()
 
 SERVICES_ENABLE=(
   NetworkManager.service greetd.service ufw.service
-  avahi-daemon.service   # finds the Server by name
+  avahi-daemon.service   # finds the Server by name, and printers
+  cups.socket            # printing starts when something prints
+  bluetooth.service
+  power-profiles-daemon.service
 )
 SERVICES_MASK=()
 
@@ -41,7 +48,6 @@ CURSOR_THEME_SIZE="32"
 
 KITTY_TRANSLUCENCY_FIX_REL="editions/ulw/kitty-translucency-fix"
 
-# See payload/editions/desktop/mode.sh for why fail2ban/CrowdSec/apparmor
+# See payload/editions/desktop/mode.sh for why fail2ban/CrowdSec/apparmor/AIDE
 # are deliberately left out here.
 SETUP_SECURITY_HARDENING="true"
-FIM_SCOPE="system-only"

@@ -150,6 +150,7 @@ command_line:
         - aur_update_packages
         - khione_version
         - khione_new
+        - restart_needed
       scan_interval: 60
   - sensor:
       name: Khione Backup
@@ -225,7 +226,8 @@ command_line:
   - binary_sensor:
       name: Khione Cockpit
       unique_id: khione_cockpit
-      command: "curl -fsSk -o /dev/null https://localhost:9090 && echo 0 || echo 1"
+      # Only knocks: every page that's asked for starts a program, and 8 lines in the log.
+      command: "nc -z -w 3 localhost 9090 && echo 0 || echo 1"
       payload_on: "0"
       payload_off: "1"
       command_timeout: 5

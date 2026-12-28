@@ -72,7 +72,7 @@ class Installed:
     def test_it_finishes_without_trouble(self):
         self.assertIn("Installation complete.", self.output)
         self.assertIn("Restart the computer to start Khione.", self.output)
-        expected = ("authorized_keys is empty",) if self.edition == "server" else ()
+        expected = ("authorized_keys is empty",) if self.edition in ("server", "desktop") else ()
         trouble = [line for line in self.output.splitlines() if TROUBLE.search(line) and not any(e in line for e in expected)]
         self.assertEqual(trouble, [])
 
@@ -248,7 +248,7 @@ class StepsThatFail(unittest.TestCase):
 
     # Only looks, or tidies up, or a thing that isn't missed.
     HARMLESS = ("kwriteconfig6 ", "kreadconfig6 ", "kbuildsycoca6 ", "auditctl -D", "auditctl -w ", "augenrules ", "etckeeper commit ", "systemctl reload ",
-                "pacman -Qq jack2", "pacman -Si ", "update-desktop-database ", "cscli console disable ")
+                "pacman -Qq jack2", "pacman -Qq linux-lts", "pacman -Si ", "update-desktop-database ", "cscli console disable ")
 
     @classmethod
     def setUpClass(cls):
@@ -306,7 +306,7 @@ class StepsThatFail(unittest.TestCase):
     def test_it_can_be_run_again_after_stopping_anywhere(self):
         """And ends up the same as if nothing had happened."""
         for edition, broken in (("server", "pacman -U *"), ("server", "systemctl enable docker.service"), ("server", "cscli bouncers *"),
-                                ("desktop", "git clone *kara*"), ("node", "pipx *"), ("ulw", "gcc *"), ("ulw", "aide --init")):
+                                ("desktop", "git clone *kara*"), ("node", "pipx *"), ("ulw", "gcc *"), ("server", "aide --init")):
             with self.subTest(edition=edition, broken=broken), self.machine(edition) as usual, self.machine(edition, broken) as machine:
                 usual.install()
                 self.assertNotEqual(machine.install(check=False).returncode, 0)

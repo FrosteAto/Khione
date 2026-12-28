@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Blueman Applet
+Comment=Bluetooth in the panel, on a computer that has it. This one takes the place of blueman's own
+Icon=blueman
+Exec=sh -c "test ! -d /sys/class/bluetooth || exec blueman-applet"

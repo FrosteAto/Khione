@@ -380,10 +380,16 @@ class Home(Case):
         self.show("security")
         self.assertEqual(self.text("updates-summary-khione"), "Khione 4.0.2 is out. To install it, open Khione Updates on the Server.")
 
+    def test_a_new_kernel(self):
+        self.show("home")
+        self.assertEqual((self.text("pat-official"), self.js("return at('pat-official-stat').className")), ("restart", "mini-stat warn"))
+        self.show("security")
+        self.assertTrue(self.text("updates-summary-official").endswith(". There's a new kernel: restart the Server when it suits you"))
+
     def test_when_all_is_well(self):
         fine = {name: dict(state) for name, state in self.states.items()}
         for name, changes in {"security": {"aide_status": "clean", "banned_ips": 0, "crowdsec_decisions": 0}, "netwatch": {"unusual_outbound": 0},
-                              "system": {"security_updates": 0}, "patching": {"news_unread": 0, "aur_updates": 0, "khione_new": None},
+                              "system": {"security_updates": 0}, "patching": {"news_unread": 0, "aur_updates": 0, "khione_new": None, "restart_needed": False},
                               "backup": {"success": True}}.items():
             fine[f"sensor.khione_{name}"]["attributes"] = {**fine[f"sensor.khione_{name}"]["attributes"], **changes}
         self.show("home", fine)
@@ -393,6 +399,7 @@ class Home(Case):
         self.show("security", fine)
         self.assertFalse(self.js("return at('critical-banner').checkVisibility()"))
         self.assertEqual(self.text("updates-summary-khione"), "Khione: 4.0.0")
+        self.assertNotIn("kernel", self.text("updates-summary-official"))
         self.assertRegex(self.text("aide-summary"), r"^Clean, last checked \d+h ago$")
         self.assertFalse(self.js("return at('btn-aide-accept').checkVisibility()"))
         # The same, from before the collector stopped.

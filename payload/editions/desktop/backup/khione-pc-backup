@@ -1,0 +1,325 @@
+#!/usr/bin/python3 -I
+"""Back up this PC to a Khione Server, every day: the home folder, encrypted, with older versions kept.
+
+    khione-pc-backup              set it up (KRunner and Khione Hub: Back Up This PC). Again is safe
+    khione-pc-backup run          back up now. khione-pc-backup.timer does it every day
+    khione-pc-backup open         show what's in the backups as folders, to get something back
+    khione-pc-backup is-set-up    for the timer's service
+
+restic does the work, over SSH. The key it signs in with is only for files, and only used here.
+A folder with a file called .nobackup in it is left out.
+"""
+import base64
+import getpass
+import json
+import os
+import pathlib
+import re
+import secrets
+import socket
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, "/usr/local/lib/khione")
+import khione_setup as ks
+from khione_setup import Stop, say
+
+HOME = pathlib.Path.home()
+CONF = HOME / ".config/khione/backup"  # to: where it goes. key, known_hosts and password: how it gets in
+STATE = HOME / ".local/state/khione/backup.json"
+RUN = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or CONF)
+UNIT = "khione-pc-backup"
+# What can be downloaded or made again.
+LEFT_OUT = [f"{HOME}/{name}" for name in (
+    ".cache", ".local/share/Trash", ".config/*/*Cache", ".var/app/*/cache",
+    ".local/share/Steam/steamapps/common", ".local/share/Steam/steamapps/shadercache", ".local/share/Steam/steamapps/downloading")]
+SPARE = 10e9  # what always stays free on the Server, or it would stop working
+WORRY = 7 * 86400  # how long the Server can be out of reach before somebody has to know
+TRY_LATER = 75
+
+ABOUT = {
+    "title": "Back Up This PC",
+    "icon": "drive-harddisk",
+    "root": False,
+    "intro": "Sends your home folder to your Khione Server every day, encrypted, and keeps older versions too. "
+             "Running this again is safe.",
+    "needs": ["Your Khione Server, switched on", "The username and password you sign in to it with"],
+    "steps": ["Your Khione Server", "Let this PC in", "Start the backup"],
+}
+
+
+class Unreachable(Exception):
+    """The Server is off, or this PC is somewhere else."""
+
+
+class NotLetIn(Stop):
+    pass
+
+
+def private(name, content):
+    CONF.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with os.fdopen(os.open(CONF / name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(content)
+
+
+def there():
+    """(user@server, folder on it), or None if this isn't set up."""
+    try:
+        found = json.loads((CONF / "to").read_text())
+        return found["server"], found["folder"]
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+# ---- the connection ----
+
+def ssh_options(new=False):
+    """One connection that everything shares: the Server's firewall turns away whoever makes many."""
+    return ["-i", str(CONF / "key"), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+            "-o", f"UserKnownHostsFile={CONF}/known_hosts", "-o", f"StrictHostKeyChecking={'accept-new' if new else 'yes'}",
+            "-o", "ServerAliveInterval=30", "-o", "ControlMaster=auto", "-o", f"ControlPath={RUN}/khione-backup-%C", "-o", "ControlPersist=30"]
+
+
+def sftp(server, *commands, new=False):
+    return subprocess.run(["sftp", *ssh_options(new), "-b", "-", server], input="\n".join(commands) + "\n",
+                          capture_output=True, text=True, env=os.environ | {"LC_ALL": "C"})
+
+
+def room(server, folder, new=False):
+    """Bytes free in the folder for the backups, which is made if it isn't there."""
+    parts = pathlib.PurePosixPath(folder).parts
+    folders = [str(pathlib.PurePosixPath(*parts[:end])) for end in range(1, len(parts) + 1)]
+    done = sftp(server, *(f"-mkdir {quoted(each)}" for each in folders if each != "/"), f"df {quoted(folder)}", new=new)
+    said = [line for line in done.stderr.splitlines() if line.strip() not in ("", "Connection closed")] or ["no answer"]
+    if done.returncode == 255:
+        if re.search("Permission denied|Too many authentication failures|verification failed", done.stderr):
+            raise NotLetIn(f"The Server doesn't let this PC in any more. Open Back Up This PC to set that right. ({said[-1]})")
+        raise Unreachable(said[-1])
+    numbers = re.search(r"^\s*\d+\s+\d+\s+(\d+)\s+\d+\s+\d+%", done.stdout, re.M)
+    if done.returncode or not numbers:
+        raise Stop(f"The folder {folder} on the Server can't be used. ({said[-1]})")
+    return int(numbers[1]) * 1024
+
+
+def quoted(path):
+    return '"' + re.sub(r'(["\\*?\[])', r"\\\1", path) + '"'
+
+
+def restic(*command, to=None, password="password"):
+    server, folder = to or there()
+    return ["restic", "-r", f"sftp:{server}:{folder}/{socket.gethostname()}", "-o", f"sftp.args={' '.join(ssh_options())}",
+            "--password-file", CONF / password, *command]
+
+
+# ---- setting it up ----
+
+def set_up():
+    ks.step(1, ABOUT["steps"])
+    was = there()
+    server, folder = was or ("", ".local/share/khione-backups")
+    user, _, address = server.rpartition("@")
+    say(f"Your home folder is about {size() / 1e9:.0f} GB, without games and what programs can download again.")
+    say("Away from home, the address is 10.73.0.1, with the VPN on. If the Server has a bigger drive, give a folder on that one, like "
+        "/mnt/media/backups.")
+    while True:
+        address, user, folder = ks.ask_form(ks.text("The Server's address", address or "khione-svr.local"),
+                                            ks.text("Your username on it", user or getpass.getuser()),
+                                            ks.text("Folder for backups, on the Server", folder))
+        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", address) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", user) and re.fullmatch(r"[^\s'\"\\:]+", folder):
+            break
+        say("One of those can't be right. The address is like khione-svr.local, and a folder can't have spaces in it.")
+    server, folder = f"{user}@{address}", folder.removeprefix("~/").rstrip("/")
+
+    ks.step(2, ABOUT["steps"])
+    if not (CONF / "key").exists():
+        private("known_hosts", "")
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", f"khione-backup@{socket.gethostname()}", "-f", CONF / "key"], check=True)
+    free = let_in(server, folder, first=not was or was[0] != server)
+    say("This PC can put files on the Server now.")
+
+    ks.step(3, ABOUT["steps"])
+    if ks.ask_yes(f"Send it off-site too, with the Server's own nightly backup? That takes up to {size() / 1e9:.0f} GB more there.", False):
+        sftp(server, f"-rm {quoted(folder + '/.nobackup')}")
+    else:
+        private("empty", "")
+        if sftp(server, f"put {quoted(f'{CONF}/empty')} {quoted(folder + '/.nobackup')}").returncode:
+            raise Stop("The Server couldn't be told to leave this out of its own backup.")
+    if not (CONF / "password").exists():
+        private("password", base64.b32encode(secrets.token_bytes(20)).decode() + "\n")
+    to = server, folder
+    ended = quiet("snapshots", to=to)
+    while ended == 12:  # there's a backup, and this isn't its password
+        say(f"There's a backup there already from a PC called {socket.gethostname()}, with another password. It was shown when that backup "
+            "was set up. If it's another PC's, stop here, and give this one another name first.")
+        private("password.new", ks.ask_secret("Backup password") + "\n")
+        ended = quiet("snapshots", to=to, password="password.new")
+        if ended == 0:
+            os.replace(CONF / "password.new", CONF / "password")
+    if ended == 0:
+        say("There's a backup of this PC there already, so it carries on from that.")
+    elif free - size() < SPARE:
+        raise Stop(f"There's {free / 1e9:.0f} GB free there, which is too little for this PC and the Server both. Run this again with "
+                   "a folder on a bigger drive.")
+    elif quiet("init", to=to):
+        raise Stop("The backup couldn't be started there. Why is under Details.")
+    private("to", json.dumps({"server": server, "folder": folder}))
+    remember(done=time.time())
+    subprocess.run(["systemctl", "--user", "enable", "--now", f"{UNIT}.timer"], check=True, capture_output=True)
+    subprocess.run(["systemctl", "--user", "start", "--no-block", f"{UNIT}.service"], check=True)
+
+    ks.finish("Done. This PC backs up every day")
+    say("Keep this password somewhere safe that isn't this PC, like your password manager. Without it, nobody can open the backup, you "
+        "included.")
+    with open(CONF / "password") as f:
+        ks.copyable("Backup password", f.read().strip())
+    say("The first backup is going now, and can take a few hours. To get something back: Open My Backups, in Khione Hub.")
+    return 0
+
+
+def let_in(server, folder, first):
+    """Puts this PC's key on the Server, if it isn't there yet. Gives the room there is."""
+    try:
+        return room(server, folder, new=first)
+    except Unreachable as why:
+        raise Stop(f"The Server doesn't answer. Is it on, and is the address right? ({why})") from None
+    except NotLetIn as why:
+        if "verification failed" in str(why):
+            if not ks.ask_yes("This isn't the Server it was last time, or it was installed again. Was it?", False):
+                raise Stop("Then something else may be answering in its place, so nothing was sent.") from None
+            private("known_hosts", "")
+            return let_in(server, folder, first=True)
+    line = f'restrict,command="internal-sftp" {(CONF / "key.pub").read_text().strip()}'
+    known = ["-o", f"UserKnownHostsFile={CONF}/known_hosts", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=10"]
+    add = [server, "umask 077; mkdir -p .ssh; cat >>.ssh/authorized_keys"]
+
+    def send(*options, **env):
+        done = subprocess.run(["ssh", *known, *options, *add], input=f"\n{line}\n", capture_output=True, text=True, env=os.environ | env)
+        ks.log(done.stderr.strip())
+        return done
+    # Somebody may sign in to it with a key of their own already.
+    done = send("-o", "BatchMode=yes")
+    for _ in range(3):  # after 5 the Server turns this PC away for a while
+        if not done.returncode:
+            return room(server, folder)
+        ways = re.search(r"Permission denied \((.*)\)", done.stderr)
+        if ways and not re.search("password|keyboard", ways[1]):
+            say("The Server only lets keys in. On the Server, add this line to the file .ssh/authorized_keys in your home folder:")
+            ks.copyable("This PC's key", line)
+            ks.wait_for_you("it's there")
+            return room(server, folder)
+        password = ks.ask_secret(f"Password of {server}")
+        # ssh asks a program for it. This one is the program: see the end.
+        done = send("-o", "PubkeyAuthentication=no", "-o", "NumberOfPasswordPrompts=1", SSH_ASKPASS=os.path.abspath(sys.argv[0]),
+                    SSH_ASKPASS_REQUIRE="force", KHIONE_SERVER_PASSWORD=password)
+        if done.returncode:
+            say("The Server didn't accept that password.")
+    if done.returncode:
+        raise Stop("The Server didn't let this PC in after three tries. Wait 10 minutes before the next one, as it turns away whoever keeps trying.")
+    return room(server, folder)
+
+
+def size():
+    global _size
+    if _size is None:
+        said = subprocess.run(["du", "-sxB1", *(f"--exclude={each}" for each in LEFT_OUT), HOME], capture_output=True, text=True).stdout
+        _size = int(said.split()[0])
+    return _size
+
+
+_size = None
+
+
+def quiet(*command, **options):
+    done = subprocess.run(restic(*command, **options), capture_output=True, text=True)
+    for line in done.stderr.splitlines():
+        ks.log(line)
+    return done.returncode
+
+
+# ---- every day ----
+
+def run():
+    server, folder = there()
+    try:
+        if room(server, folder) < SPARE:
+            return tell("The Server's drive is nearly full, so this PC wasn't backed up.")
+    except Unreachable as why:
+        print(f"The Server doesn't answer: {why}", file=sys.stderr)
+        away = time.time() - remembered().get("done", 0)
+        if away > WORRY:
+            tell(f"This PC hasn't been backed up for {away / 86400:.0f} days, because it can't reach your Khione Server.")
+        return TRY_LATER
+    except Stop as why:
+        return tell(str(why))
+
+    def go(*command):
+        return subprocess.run(restic(*command)).returncode
+    go("unlock")  # one that was cut off leaves its lock, and this only takes those
+    done = go("backup", HOME, "--one-file-system", "--exclude-caches", "--exclude-if-present", ".nobackup",
+              *(f"--exclude={each}" for each in LEFT_OUT), "--tag", "khione-pc")
+    if done not in (0, 3):  # 3: a few files couldn't be read, and everything else is in it
+        return tell("The backup didn't work.")
+    remember(done=time.time())
+    if go("forget", "--keep-daily", "7", "--keep-weekly", "4", "--keep-monthly", "6", "--prune"):
+        return tell("This PC is backed up, but old versions couldn't be cleared away.")
+    return 0
+
+
+def tell(what):
+    """In the log, and once a day on the screen."""
+    print(what, file=sys.stderr)
+    if time.time() - remembered().get("told", 0) > 20 * 3600:
+        remember(told=time.time())
+        subprocess.run(["notify-send", "--app-name=Khione Backup", "--icon=drive-harddisk", "Back Up This PC", what], check=False)
+    return 1
+
+
+def remembered():
+    try:
+        return dict(json.loads(STATE.read_text()))
+    except (OSError, ValueError):
+        return {}
+
+
+def remember(**what):
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    STATE.write_text(json.dumps(remembered() | what))
+
+
+# ---- getting something back ----
+
+def show():
+    """The backups as folders, until the computer is off or 12 hours have gone by."""
+    folder = RUN / "khione-backups"
+    if not os.path.ismount(folder):
+        folder.mkdir(exist_ok=True)
+        server, where = there()
+        try:
+            room(server, where)
+        except Unreachable:
+            raise Stop("The Server doesn't answer. Is it on?") from None
+        # Without a lock, so the daily one can still clear old versions away.
+        subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--unit=khione-backups-open", "--property=RuntimeMaxSec=12h", "--property=KillSignal=SIGINT",
+                        *restic("mount", "--no-lock", folder)], check=True)
+        until = time.monotonic() + 60
+        while not os.path.ismount(folder):
+            if time.monotonic() > until:
+                raise Stop("The backups couldn't be opened. Why is in: journalctl --user -u khione-backups-open")
+            time.sleep(0.5)
+    subprocess.Popen(["xdg-open", folder / "snapshots"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+    return 0
+
+
+if __name__ == "__main__":
+    if "KHIONE_SERVER_PASSWORD" in os.environ:  # it's ssh, asking for the password: see let_in
+        print(os.environ["KHIONE_SERVER_PASSWORD"])
+        sys.exit()
+    job = {"run": run, "open": show, "is-set-up": lambda: there() is None}.get(" ".join(sys.argv[1:]))
+    try:
+        if job in (run, show) and not there():
+            raise Stop("There are no backups yet. Open Back Up This PC first.")
+        sys.exit(job() if job else ks.main(ABOUT, set_up))
+    except Stop as problem:
+        sys.exit(str(problem))

@@ -133,6 +133,40 @@ install_official_packages() {
   sudo pacman -S --needed --noconfirm "${official[@]}"
 }
 
+# Takes the spare kernel back out of the list if /boot is small. A full one would leave the main
+# kernel's next update half written, and that's the one the computer starts with.
+only_with_room_in_boot() {
+  local -n wanted_ones="$1"
+  local name free
+  local -a rest=()
+  [[ " ${wanted_ones[*]} " == *" linux-lts "* ]] && ! pacman -Qq linux-lts &>/dev/null || return 0
+  free="$(df --output=avail -BM /boot | tail -1 | tr -dc 0-9)"
+  ((free < 250)) || return 0
+  echo "WARNING: /boot has ${free} MB free, too little for a spare kernel, so there isn't one."
+  for name in "${wanted_ones[@]}"; do
+    [[ "$name" == linux-lts ]] || rest+=("$name")
+  done
+  wanted_ones=("${rest[@]}")
+}
+
+# Has the start menu offer the spare kernel, for when the newest one doesn't work. The Server and
+# Node have only linux-lts, so there's nothing to do there.
+configure_spare_kernel() {
+  local -n just_installed="$1"
+  local settings="${KHIONE_GRUB_SETTINGS:-/etc/default/grub}" menu="${KHIONE_GRUB_MENU:-/boot/grub/grub.cfg}"
+  [[ " ${just_installed[*]} " == *" linux-lts "* ]] && pacman -Qq linux &>/dev/null || return 0
+  if ! sudo test -f "$menu"; then
+    echo "WARNING: there's a spare kernel now, linux-lts, but this computer doesn't start with GRUB, so it isn't in the start menu yet."
+    return 0
+  fi
+  echo "Putting the spare kernel in the start menu..."
+  # GRUB takes linux-lts for the newer one, by its name, and would start with it from now on.
+  grep -q "^GRUB_TOP_LEVEL=" "$settings" ||
+    printf '\n# khione: the kernel to start with. The other is under Advanced options.\nGRUB_TOP_LEVEL=/boot/vmlinuz-linux\n' |
+    sudo tee -a "$settings" >/dev/null
+  sudo grub-mkconfig -o "$menu" || echo "WARNING: the start menu couldn't be made again. Try: sudo grub-mkconfig -o $menu"
+}
+
 # Settings for everything built from the AUR; makepkg reads this for every build, yay's included.
 # Go's default GOPATH is a visible ~/go, and AUR builds of Go programs (yay itself, crowdsec)
 # fill it with over a gigabyte of modules. Go also builds in /tmp, which is held in memory: half
@@ -437,6 +471,9 @@ configure_host_collectors() {
   echo "Installing host collector scripts and systemd units..."
   # SATA drive temperatures (khione-temps) come from the drivetemp module.
   echo drivetemp | sudo tee /etc/modules-load.d/drivetemp.conf >/dev/null
+  # mdadm watches RAID arrays by itself, but stops if nobody has told it what to do when a drive
+  # drops out. This has the dashboard say so at once.
+  sudo install -Dm644 /dev/stdin /etc/mdadm.conf.d/khione.conf <<<"PROGRAM /usr/local/bin/khione-disks"
   local f name
   for f in "$src_dir"/*; do
     [[ -f "$f" ]] || continue
@@ -639,7 +676,9 @@ configure_setup_tools() {
   echo "Installing the setup tools' window..."
   sudo install -Dm644 "$lib_dir/khione_setup.py" /usr/local/lib/khione/khione_setup.py
   sudo install -Dm755 "$lib_dir/khione-setup-window" /usr/local/bin/khione-setup-window
-  sudo install -Dm644 "$lib_dir/org.khione.setup.policy" /usr/share/polkit-1/actions/org.khione.setup.policy
+  # Only the Server's tools change the system, and this names each of them.
+  [[ "${MODE:-server}" != server ]] ||
+    sudo install -Dm644 "$lib_dir/org.khione.setup.policy" /usr/share/polkit-1/actions/org.khione.setup.policy
 }
 
 # A setup tool, and its entry in KRunner. The entry opens it in
@@ -1166,6 +1205,18 @@ configure_backup_restic() {
   fi
 
   systemctl_live daemon-reload
+}
+
+# Back Up This PC, on Desktop: the home folder goes to the Khione Server. Nothing runs until somebody
+# has set it up, which is also what switches its timer on.
+configure_pc_backup() {
+  local assets_dir="$1"
+  [[ -n "$assets_dir" ]] || return 0
+  echo "Installing Back Up This PC..."
+  install_setup_tool "$assets_dir/khione-pc-backup" "Back Up This PC" \
+    "Send this PC's files to your Khione Server every day" \
+    drive-harddisk "backup;restore;server;"
+  sudo install -Dm644 -t /etc/systemd/user "$assets_dir"/khione-pc-backup.{service,timer}
 }
 
 # ---------------------------------------------------------------------

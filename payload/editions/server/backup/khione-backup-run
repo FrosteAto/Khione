@@ -115,6 +115,10 @@ fi
 if [[ "${#samba_paths[@]}" -gt 0 ]]; then
   SOURCES+=("${samba_paths[@]}")
 fi
+# Backups other Khione PCs send here. Off-site only for whoever said so on theirs: the rest have a .nobackup in it.
+for folder in /home/*/.local/share/khione-backups; do
+  [[ -d "$folder" && ! -L "$folder" ]] && SOURCES+=("$folder")
+done
 echo "khione-backup-run: sources: ${SOURCES[*]}" | systemd-cat -t khione-backup -p info
 
 # A run that was cut off leaves its lock behind, and with that no backup is

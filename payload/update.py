@@ -657,7 +657,7 @@ class Update:
 
     def why_restart(self, changed):
         why, before = [], json.loads(PACKAGES.read_text()) if PACKAGES.exists() else {}
-        if not Path("/usr/lib/modules", os.uname().release).exists():
+        if ku.new_kernel():
             why.append("there's a new kernel")
         elif any(NEEDS_A_RESTART.fullmatch(name) and version != before.get(name) for name, version in self.packages().items()):
             why.append("parts of the system that are always running are new")
@@ -668,7 +668,7 @@ class Update:
     # ---- going back ----
 
     def undo(self):
-        """Khione's files as they were. Not Arch's packages: pacman can't go back a day."""
+        """Khione's files as they were. Arch's packages are for khione-update undo-arch."""
         plan = self.old_plan()
         if not plan or plan["finished"] and self.version not in (plan["from"], plan["to"]):
             raise ku.Refused("There's no update to undo.")

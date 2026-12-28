@@ -143,9 +143,10 @@ def install(edition, root):
         script.append(f'configure_setup_tools "{folder}/lib"')
         for call in re.findall(r'^ *(install_setup_tool "\$(?:.|\\\n)*?[^\\])$', COMMON.read_text(), re.M):
             name = re.match(r'install_setup_tool "\$(\w+)/?([\w-]*)"', call)
-            tool = next(folder.glob(f"*/{name[2] or 'khione-jellyfin-plugins'}"))
-            script.append(call.replace(name[0], f'install_setup_tool "{tool}"'))
+            for tool in folder.glob(f"*/{name[2] or 'khione-jellyfin-plugins'}"):
+                script.append(call.replace(name[0], f'install_setup_tool "{tool}"'))
     if edition == "desktop":
+        script.append(f'configure_setup_tools "{PAYLOAD}/editions/server/lib"; configure_pc_backup "{folder}/backup"')
         script.append(f'cd "{folder}/audio"; sudo install -m755 khione-plugins /usr/local/bin/; '
                       "sudo install -m644 khione-plugins*.desktop /usr/share/applications/")
     done = subprocess.run(["bash", "-c", "\n".join(script)], capture_output=True, text=True,
@@ -212,9 +213,9 @@ class Buttons(Installed):
             self.assertTrue(os.access(self.roots["server"] / "usr/local/bin" / tool, os.X_OK), tool)
 
     def test_jobs_are_ones_the_edition_has(self):
-        units = {path.name for folder in ("editions/server", "common/theming-guards")
+        units = {path.name for folder in ("editions/server", "editions/desktop", "common/theming-guards")
                  for path in (PAYLOAD / folder).rglob("*.service")}
-        for edition, _, content in self.each():
+        for edition, root, content in self.each():
             for _, tools in hub.groups(content):
                 for tool in tools:
                     for key in ("label", "text", "icon"):
@@ -223,6 +224,8 @@ class Buttons(Installed):
                     if job[:1] == ["systemctl"]:
                         self.assertIn(job[-1], units)
                         self.assertIn("skipped", tool)
+                    elif job[:1] == ["khione-pc-backup"]:
+                        self.assertTrue(os.access(root / "usr/local/bin" / job[0], os.X_OK))
                     elif job:
                         shipped = job[2].replace("~/.local/", "")
                         self.assertTrue((PAYLOAD / "editions" / edition / "dotfiles/local" / shipped).exists())

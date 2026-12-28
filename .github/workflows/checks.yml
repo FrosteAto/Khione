@@ -34,7 +34,7 @@ jobs:
           pacman -Syu --noconfirm --needed
           7zip desktop-file-utils docker docker-compose ffmpeg git gtk4 libadwaita nodejs openssh
           pyside6 python-gobject python-jinja python-pyflakes python-yaml
-          qt6-webengine shellcheck ttf-dejavu wireguard-tools
+          qt6-webengine restic shellcheck ttf-dejavu wireguard-tools
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

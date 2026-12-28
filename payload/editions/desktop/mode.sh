@@ -23,6 +23,10 @@ OFFICIAL_PACKAGES=(
   gimp inkscape carla ark qbittorrent prismlauncher protontricks kamoso
   arch-audit informant audit libnotify
   pacman-contrib      # khione-tidy-packages removes old downloads with it
+  linux-lts           # a second kernel to start with if a new one doesn't work
+  power-profiles-daemon  # the battery and performance slider
+  fwupd               # lets Discover update the computer's own firmware
+  restic openssh      # Back Up This PC
 )
 
 # The installer adds graphics drivers for the GPU it finds; Steam's 32-bit games need
@@ -39,7 +43,6 @@ AUR_PACKAGES=(
   lsp-plugins hayase-desktop-bin input-wacom-dkms-git
   millennium
   # tone3000-plugin disabled: slow install
-  aide
 )
 
 FLATPAK_PACKAGES=(
@@ -51,20 +54,24 @@ SERVICES_ENABLE=(
   avahi-daemon.service   # finds the Server by name, and printers
   cups.socket            # printing starts when something prints
   bluetooth.service
+  power-profiles-daemon.service
 )
 SERVICES_MASK=()
 
 FIREWALL_RULES=()
 
 SETUP_AUDIO_PRODUCTION=true
+# Back Up This PC asks its questions in the same window as the Server's setup tools.
+SETUP_TOOLS_DIR_REL="editions/server/lib"
+PC_BACKUP_DIR_REL="editions/desktop/backup"
 SETUP_THEMING_GUARDS=true
 ICON_THEME_REL="YAMIS.tar.gz"
 
 # No fail2ban/CrowdSec/apparmor here -- no sshd on this edition to
 # protect, and AppArmor's documented systemd-boot+UKI+Secure-Boot boot
 # risk can't be ruled out on hardware this installer doesn't control
-# the way it could be confirmed safe on the server. AIDE/auditd/sysctls/
+# the way it could be confirmed safe on the server. auditd/sysctls/
 # pam_faillock/the update timer all still apply -- generic hardening,
-# not tied to running an exposed service.
+# not tied to running an exposed service. No AIDE either: it lists every
+# file an update changed, and there's no dashboard here to look at that.
 SETUP_SECURITY_HARDENING="true"
-FIM_SCOPE="system-only"

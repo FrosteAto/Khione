@@ -45,6 +45,18 @@
         ]
       },
       {
+        "label": "Undo Arch's Update",
+        "text": "For when something stopped working after Arch's last update. It lists what goes back first.",
+        "icon": "edit-undo",
+        "run": [
+          "kitty",
+          "--hold",
+          "sudo",
+          "khione-update",
+          "undo-arch"
+        ]
+      },
+      {
         "label": "Back Up Now",
         "text": "Sends a new off-site backup. It happens by itself every night.",
         "icon": "document-send",

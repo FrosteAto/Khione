@@ -215,19 +215,16 @@ EOF
 }
 
 # ---------------------------------------------------------------------
-# AIDE: a daily list of the system files that have changed. scope="full" is the
-# Server. "system-only", for the others, leaves out home folders, Steam and
-# Flatpak, whose daily changes would bury the ones that matter. The folders in
-# the second argument's list are always watched.
+# AIDE, on the Server: a daily list of the system files that have changed, for
+# the dashboard. The folders in the list this is given are always watched.
 # ---------------------------------------------------------------------
 configure_file_integrity_monitoring() {
-  local scope="$1"
-  local -n extra_watch="$2"
+  local -n extra_watch="$1"
   if ! command -v aide &>/dev/null; then
     echo "aide not installed, skipping."
     return 0
   fi
-  echo "Setting up AIDE file-integrity monitoring (scope=$scope)..."
+  echo "Setting up AIDE file-integrity monitoring..."
 
   if ! sudo grep -q "^# khione: additions" /etc/aide.conf 2>/dev/null; then
     {
@@ -242,11 +239,6 @@ configure_file_integrity_monitoring() {
       # are in are watched themselves, and so are the scripts it runs (/etc/.git/hooks).
       echo "!/etc/.git/objects"
       echo "!/etc/.git/logs"
-      if [[ "$scope" == "system-only" ]]; then
-        echo "!/home"
-        echo "!/var/lib/flatpak"
-        echo "!/var/cache/pacman"
-      fi
       local p
       for p in "${extra_watch[@]}"; do
         # A space in a path has to be escaped.
@@ -344,6 +336,8 @@ ExecCondition=/usr/bin/flock -n /run/khione-update.lock true
 # informant's own check stops pacman, but takes a single piece of news for read
 # as it does, so the next night's update would go ahead.
 ExecCondition=/bin/bash -c 'if informant list --unread | grep -q "[0-9]: "; then echo "Arch has news nobody has read, so nothing was updated. To read it: sudo informant read"; exit 1; fi'
+# Somebody undid the last one, and this would bring it right back. See khione-update undo-arch.
+ExecCondition=/bin/bash -c 'if [[ -n "$(find /var/lib/khione/arch-waits -mtime -7 2>/dev/null)" ]]; then echo "The last update was undone, so this waits for a week."; exit 1; fi'
 ExecStart=/usr/bin/pacman -Syu --noconfirm
 EOF
   sudo tee /etc/systemd/system/khione-auto-update.timer >/dev/null <<'EOF'

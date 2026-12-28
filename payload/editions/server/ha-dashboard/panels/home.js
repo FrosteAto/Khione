@@ -517,7 +517,7 @@ const PAGE_SHELL_HTML = `
           <div class="rail-group-head">PATCHING</div>
           <div class="mini-stats">
             <div class="mini-stat" id="pat-khione-stat"><b class="tabular" id="pat-khione">&mdash;</b><span>Khione</span></div>
-            <div class="mini-stat"><b class="tabular" id="pat-official">&mdash;</b><span>official updates</span></div>
+            <div class="mini-stat" id="pat-official-stat"><b class="tabular" id="pat-official">&mdash;</b><span>official updates</span></div>
             <div class="mini-stat" id="pat-advisories-stat"><b class="tabular" id="pat-advisories">&mdash;</b><span>security advisories</span></div>
             <div class="mini-stat" id="pat-aur-stat"><b class="tabular" id="pat-aur">&mdash;</b><span>CrowdSec (AUR)</span></div>
             <div class="mini-stat" id="pat-news-stat"><b class="tabular" id="pat-news">&mdash;</b><span>Arch News gate</span></div>
@@ -1006,7 +1006,10 @@ class KhioneHomePanel extends KhionePanel {
     const patKhioneStat = root.getElementById("pat-khione-stat");
     patKhioneStat.className = "mini-stat" + (patAttrs.khione_new ? " warn" : "");
     patKhioneStat.title = patAttrs.khione_new ? "To install it, open Khione Updates on the Server." : "";
-    root.getElementById("pat-official").textContent = sysAttrs.updates ?? "—";
+    root.getElementById("pat-official").textContent = patAttrs.restart_needed ? "restart" : sysAttrs.updates ?? "—";
+    const patOfficialStat = root.getElementById("pat-official-stat");
+    patOfficialStat.className = "mini-stat" + (patAttrs.restart_needed ? " warn" : "");
+    patOfficialStat.title = patAttrs.restart_needed ? "There's a new kernel. Restart the Server when it suits you." : "";
     root.getElementById("pat-advisories").textContent = securityCount;
     const patAdvisoriesStat = root.getElementById("pat-advisories-stat");
     const patDetailEl = root.getElementById("pat-detail");

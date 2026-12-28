@@ -132,7 +132,7 @@ def krita(m):
                                 "b)_Basic-2_Opacity_Copy.kpp") if name not in there], "Not there after opening it")
 
 
-@check("Something can be printed", "features", only=("desktop",))
+@check("Something can be printed", "features", only=("desktop", "ulw"))
 def printing(m):
     said = m.as_user("lpstat -r")[1]
     if "scheduler is running" not in said:

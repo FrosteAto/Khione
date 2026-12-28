@@ -149,6 +149,8 @@ Every night this server can send an encrypted copy of its settings, photos, Home
 
 To leave a folder out, such as a big film collection, put an empty file called `.nobackup` in it.
 
+Computers with Khione Desktop can back themselves up to this server, in `.local/share/khione-backups` in your home folder. Those go off-site too if you say so on that computer.
+
 It keeps the last 7 days, 4 weeks and 6 months.
 
 After a new install, open **Set Up Off-Site Backup** again with the same rsync.net account, and give it that password when it asks.
@@ -169,6 +171,10 @@ To put back Jellyfin's users, playlists and history, stop Jellyfin and copy its 
 - To get new versions while they're still being tried, put `channel=early` in `/etc/khione/updates.conf`.
 
 **Arch's packages** update by themselves every day, unless Arch has news you should read first. To read it and update right away, press **Update Everything Now** in Khione Hub. **Home Assistant** updates when you ask, and Immich and the download apps every night.
+
+If something stopped working after Arch's last update, **Undo Arch's Update** in Khione Hub puts those packages back as they were. Arch's updates then wait a week.
+
+A new kernel only starts working when the server restarts. The dashboard says so when there is one, and it can wait until it suits you.
 
 ## If something's wrong
 

@@ -8,6 +8,7 @@ import os
 import shlex
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -228,7 +229,7 @@ class FileWatcher(Steps):
           aide() {{ echo "the picture was taken too early"; exit 1; }}
           sudo() {{ [[ $1 == systemctl ]] || "${{@//\\/etc\\/aide.conf/{conf}}}"; }}
           EXTRA=("/var/lib/some app")
-          configure_file_integrity_monitoring everything EXTRA""")
+          configure_file_integrity_monitoring EXTRA""")
         text = conf.read_text()
         self.assertIn("/usr      NORMAL\n/boot DATAONLY\n", text)
         self.assertIn("/var/lib/some\\ app NORMAL\n", text)
@@ -268,19 +269,23 @@ class DailyUpdate(Steps):
     """It waits until somebody has read Arch's news. informant's own check only holds it up for a night."""
     NEWS = "\x1b[1m0: Something needs doing by hand\x1b[0m   Sat, 26 Dec 2026\n"
 
-    def goes_ahead(self, news):
-        """What the service asks before it starts, asked for real."""
+    def asks(self):
+        """What the service asks before it starts."""
         self.bash(f"""source <(sed 's#/etc/systemd/system#{self.folder}#g; s#/usr/local/bin#{self.folder}#g' "{SECURITY}")
             sudo() {{ [[ "$1" == informant ]] || "$@"; }}; informant() {{ :; }}; updating() {{ false; }}
             switch_on() {{ :; }}; systemctl() {{ :; }}; arch-audit() {{ :; }}
             configure_auto_updates""")
         service = (self.folder / "khione-auto-update.service").read_text()
         asks = [shlex.split(line.partition("=")[2]) for line in service.splitlines() if line.startswith("ExecCondition=")]
-        self.assertEqual(len(asks), 2)
+        self.assertEqual(len(asks), 3)
+        return asks
+
+    def goes_ahead(self, news):
+        ask = self.asks()[1]
         (self.folder / "informant").write_text(f'#!/bin/bash\necho "$*" >>"$CALLS"\n[[ "$1" == list ]] && cat "{self.folder}/news"\n')
         (self.folder / "informant").chmod(0o755)
         (self.folder / "news").write_text(news)
-        done = subprocess.run(asks[1], capture_output=True, text=True, env={"PATH": f"{self.folder}:/usr/bin", "CALLS": str(self.calls)})
+        done = subprocess.run(ask, capture_output=True, text=True, env={"PATH": f"{self.folder}:/usr/bin", "CALLS": str(self.calls)})
         self.assertEqual(self.calls.read_text(), "list --unread\n", "`check` would take it for read")
         self.assertEqual(done.returncode == 0, not done.stdout, "it says why")
         return done.returncode == 0
@@ -293,6 +298,66 @@ class DailyUpdate(Steps):
 
     def test_without_news_it_goes_ahead(self):
         self.assertTrue(self.goes_ahead(""))
+
+    def test_it_waits_a_week_after_one_was_undone(self):
+        """What khione-update undo-arch leaves. Without it, the next night brings the same trouble back."""
+        program, flag, ask = self.asks()[2]
+        self.assertIn(" /var/lib/khione/arch-waits ", ask)
+        undone = self.folder / "arch-waits"
+        ask = ask.replace("/var/lib/khione/arch-waits", str(undone))
+
+        def waits():
+            done = subprocess.run([program, flag, ask], capture_output=True, text=True)
+            self.assertEqual((done.returncode == 1, done.stderr), (bool(done.stdout), ""))
+            return done.returncode == 1
+        self.assertFalse(waits())
+        undone.touch()
+        self.assertTrue(waits())
+        os.utime(undone, (time.time() - 8 * 86400,) * 2)
+        self.assertFalse(waits())
+
+
+class SpareKernel(Steps):
+    def wanted(self, free, have="linux"):
+        return self.bash(f"""df() {{ printf 'Avail\n%sM\n' {free}; }}; pacman() {{ [[ " {have} " == *" $2 "* ]]; }}
+            WANTED=(base linux linux-lts kitty); only_with_room_in_boot WANTED; echo "${{WANTED[@]}}" """)
+
+    def test_a_small_boot_goes_without(self):
+        """A full /boot leaves the main kernel's next update half written."""
+        self.assertEqual(self.wanted(251), "base linux linux-lts kitty\n")
+        said = self.wanted(249)
+        self.assertIn("WARNING: /boot has 249 MB free", said)
+        self.assertTrue(said.endswith("\nbase linux kitty\n"))
+        self.assertEqual(self.wanted(10, have="linux linux-lts"), "base linux linux-lts kitty\n", "it's in there already")
+
+    def in_the_menu(self, packages="linux-lts", have="linux linux-lts", settings="GRUB_DEFAULT=0\n", menu=True):
+        (self.folder / "grub").write_text(settings)
+        if menu:
+            (self.folder / "grub.cfg").touch()
+        self.calls.write_text("")
+        said = self.bash(f"""sudo() {{ "$@"; }}; grub-mkconfig() {{ echo "$*" >>"$CALLS"; }}; pacman() {{ [[ " {have} " == *" $2 "* ]]; }}
+            GOT=({packages}); configure_spare_kernel GOT""", KHIONE_GRUB_SETTINGS=f"{self.folder}/grub", KHIONE_GRUB_MENU=f"{self.folder}/grub.cfg")
+        return said, (self.folder / "grub").read_text(), self.calls.read_text()
+
+    def test_the_computer_keeps_starting_with_the_newest(self):
+        _, settings, calls = self.in_the_menu()
+        self.assertTrue(settings.startswith("GRUB_DEFAULT=0\n"))
+        self.assertTrue(settings.endswith("\nGRUB_TOP_LEVEL=/boot/vmlinuz-linux\n"))
+        self.assertEqual(calls, f"-o {self.folder}/grub.cfg\n")
+        self.assertEqual(self.in_the_menu(settings=settings)[1], settings, "once is enough")
+        own = "GRUB_TOP_LEVEL=/boot/vmlinuz-linux-zen\n"
+        self.assertEqual(self.in_the_menu(settings=own)[1], own)
+
+    def test_nothing_to_do(self):
+        untouched = ("", "GRUB_DEFAULT=0\n", "")
+        self.assertEqual(self.in_the_menu(packages="kitty"), untouched)
+        self.assertEqual(self.in_the_menu(have="linux-lts"), untouched, "the Server's only kernel")
+        self.assertEqual(self.in_the_menu(packages=""), untouched)
+
+    def test_another_start_menu_is_left_alone(self):
+        said, settings, calls = self.in_the_menu(menu=False)
+        self.assertIn("WARNING: ", said)
+        self.assertEqual((settings, calls), ("GRUB_DEFAULT=0\n", ""))
 
 
 if __name__ == "__main__":

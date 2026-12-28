@@ -130,6 +130,7 @@ class OnNode(unittest.TestCase):
     def setUp(self):
         self.machine = self.clean.copy()
         self.addCleanup(self.machine.remove)
+        self.kernel = self.machine.path(f"usr/lib/modules/{os.uname().release}/vmlinuz")
 
     def run_as_user(self, *command, **more):
         return self.machine.run([*AS_USER, PROGRAM, *command], check=False, **more)
@@ -175,13 +176,14 @@ class Looking(OnNode):
             done = self.run_as_root("known")
             self.assertEqual(done.returncode, 0, done.stderr)
             return json.loads(done.stdout)
-        self.assertEqual(known(), {"version": NEW, "new": NEXT})
+        self.assertEqual(known(), {"version": NEW, "new": NEXT, "restart": False})
         # It asks every hour, but GitHub only once a day.
         shutil.rmtree(self.machine.path("pretend/site"))
-        self.assertEqual(known(), {"version": NEW, "new": NEXT})
+        self.assertEqual(known(), {"version": NEW, "new": NEXT, "restart": False})
         newest = self.machine.path("var/lib/khione/newest.json")
         newest.write_text(json.dumps({"checked": 5, "version": None}))
-        self.assertEqual(known(), {"version": NEW, "new": None})
+        self.kernel.unlink()
+        self.assertEqual(known(), {"version": NEW, "new": None, "restart": True})
         self.machine.path("etc/khione/release").unlink()
         self.assertEqual(known(), {})
 
@@ -190,8 +192,10 @@ class Looking(OnNode):
 
 
 class TheNotice(OnNode):
-    def notice(self):
+    def notice(self, later="a day"):
         self.machine.path("pretend/calls").write_text("")
+        if later == "a day":
+            self.machine.run(["sed", "-i", "-E", 's/"noticed": [0-9]+/"noticed": 5/', f"/{HOME}/.local/state/khione/updates.json"], check=False)
         done = self.run_as_user("notice")
         return done.returncode, len(self.called("notify-send")), len(self.called("systemd-run"))
 
@@ -201,6 +205,23 @@ class TheNotice(OnNode):
         self.assertIn(f"Khione {NEXT} is out", self.called("notify-send")[0])
         self.assertIn("khione-updates", self.called("systemd-run")[0])
         self.assertEqual(self.notice(), (0, 0, 0))
+
+    def test_it_asks_the_internet_once_a_day(self):
+        """The timer goes every hour, for what's on this computer itself."""
+        self.notice()
+        self.assertEqual(len(self.called("informant")), 1)
+        put_out(self.machine, published("coming", "stranger"), NEXT)
+        self.assertEqual(self.notice("an hour"), (0, 0, 0))
+        self.assertEqual(self.called("informant"), [])
+        self.assertEqual(self.notice(), (1, 0, 0), "it looks again")
+
+    def test_a_new_kernel_asks_for_a_restart_once(self):
+        """Until then, what wasn't loaded yet is gone: a USB stick that's plugged in does nothing."""
+        self.notice()
+        self.kernel.unlink()
+        self.assertEqual(self.notice("an hour"), (0, 1, 0))
+        self.assertIn("Restart when it suits you", self.called("notify-send")[0])
+        self.assertEqual(self.notice("an hour"), (0, 0, 0))
 
     def test_closing_it_opens_nothing(self):
         self.machine.path("pretend/pressed").write_text("")
@@ -251,6 +272,68 @@ class TheNotice(OnNode):
     def test_an_update_that_isnt_khiones_is_never_shown(self):
         put_out(self.machine, published("coming", "stranger"), NEXT)
         self.assertEqual(self.notice(), (1, 0, 0))
+
+
+class UndoingArch(OnNode):
+    """Arch's own packages, back as they were before their last update."""
+
+    def setUp(self):
+        super().setUp()
+        self.new("kitty 99.0-1\nnano 1:99.0-1\n")
+
+    def new(self, packages):
+        self.machine.path("pretend/new-packages").write_text(packages)
+        self.machine.run(["pacman", "-Syu"])
+
+    def version(self, *names):
+        return [self.machine.path(f"pretend/installed/{name}").read_text().strip() for name in names]
+
+    def undo(self):
+        self.machine.path("pretend/calls").write_text("")
+        return self.run_as_root("undo-arch", "--yes")
+
+    def test_there_and_back(self):
+        self.assertEqual(self.version("kitty", "nano"), ["99.0-1", "1:99.0-1"])
+        self.machine.run(["touch", "/var/cache/pacman/pkg/kitty-1.0-1-x86_64.pkg.tar.zst"])
+        done = self.undo()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("on 2026-12-28 at 16:07, with 2 packages:\n\nkitty, nano\n", done.stdout)
+        self.assertIn("1 of the old versions aren't on this computer", done.stdout)
+        [call] = self.called("pacman -U")
+        self.assertRegex(call, r" /var/cache/pacman/pkg/kitty-1.0-1-x86_64.pkg.tar.zst "
+                               r"https://archive.archlinux.org/packages/n/nano/nano-1.0-1-x86_64.pkg.tar.zst$")
+        self.assertEqual(self.version("kitty", "nano"), ["1.0-1", "1.0-1"])
+        self.assertTrue(self.machine.path("var/lib/khione/arch-waits").exists(), "or tonight brings it back")
+        self.assertIn("There's no update of Arch's to undo", self.undo().stderr)
+
+    def test_archs_news_doesnt_stop_it_and_the_other_hooks_stay(self):
+        write = self.machine.path("etc/pacman.d/hooks/mine.hook")
+        self.machine.run(["touch", "/etc/pacman.d/hooks/mine.hook"])
+        self.assertTrue(write.exists())
+        self.assertEqual(self.undo().returncode, 0)
+        hooks = self.machine.path("pretend/hooks").read_text()
+        self.assertIn("00-informant.hook -> /dev/null", hooks)
+        self.assertIn("mine.hook -> /etc/pacman.d/hooks/mine.hook", hooks)
+
+    def test_another_goes_one_step_further_back(self):
+        self.new("kitty 99.0-2\n")
+        self.machine.run(["touch", "/var/cache/pacman/pkg/kitty-99.0-1-x86_64.pkg.tar.zst"])
+        self.undo()
+        self.assertEqual(self.version("kitty", "nano"), ["99.0-1", "1:99.0-1"])
+        self.undo()
+        self.assertEqual(self.version("kitty", "nano"), ["1.0-1", "1.0-1"])
+
+    def test_when_pacman_refuses_nothing_waits(self):
+        self.machine.path("pretend/broken").write_text("pacman -U *\n")
+        done = self.undo()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("That didn't work", done.stderr)
+        self.assertFalse(self.machine.path("var/lib/khione/arch-waits").exists())
+
+    def test_it_asks_first(self):
+        done = self.run_as_root("undo-arch")
+        self.assertEqual((done.returncode, self.called("pacman -U")), (1, []))
+        self.assertIn("nobody to ask", done.stderr)
 
 
 class Installing(OnNode):

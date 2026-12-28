@@ -73,19 +73,26 @@ case "$name" in
   pacman)
     action="$1"; shift
     packages=() version=""
+    [[ "$*" != *--hookdir* ]] || { ls -l "${@:3:1}" >/pretend/hooks; set -- "${@:4}"; }
     for word in "$@"; do [[ "$word" == -* ]] || packages+=("$word"); done
     case "$action" in
       -S | -Syu | -Rdd | -U)
         as_root
         for package in "${packages[@]}"; do
           if [[ "$action" == -U ]]; then
-            [[ -f "$package" ]] || fail "'$package': could not find or read package"
+            [[ -f "$package" || "$package" == https://* ]] || fail "'$package': could not find or read package"
             package="${package##*/}"; version="${package#"${package%%-[0-9]*}"-}"; package="${package%%-[0-9]*}"
           fi
           if [[ "$action" == -Rdd ]]; then rm -f "/pretend/installed/$package"; else install_package "$package" "${version%-*.pkg.tar*}"; fi
         done
         if [[ "$action" == -Syu && -f /pretend/new-packages ]]; then
-          while read -r package version; do echo "$version" >"/pretend/installed/$package"; done </pretend/new-packages
+          echo "[2026-12-28T16:07:01+0000] [PACMAN] starting full system upgrade" >>/var/log/pacman.log
+          while read -r package version; do
+            echo "[2026-12-28T16:07:09+0000] [ALPM] upgraded $package ($(<"/pretend/installed/$package") -> $version)" >>/var/log/pacman.log
+            mkdir -p "/var/lib/pacman/local/$package-$version"
+            printf '%%NAME%%\n%s\n\n%%ARCH%%\nx86_64\n' "$package" >"/var/lib/pacman/local/$package-$version/desc"
+            echo "$version" >"/pretend/installed/$package"
+          done </pretend/new-packages
         fi
         ;;
       -Q | -Qq)
@@ -97,9 +104,12 @@ case "$name" in
         ;;
       -Qqo) grep -rqxF "${packages[0]}" /pretend/packaged 2>/dev/null || fail "error: No package owns ${packages[0]}" ;;
       -Qdtq) [[ ! -e /pretend/installed/only-to-build ]] || echo only-to-build ;;
-      -Rns)
+      -Rns | -Rs)
         as_root
-        for package in "${packages[@]}"; do rm "/pretend/installed/$package" || exit; done
+        for package in "${packages[@]}"; do
+          rm "/pretend/installed/$package" || exit
+          [[ ! -d "/pretend/packages/$package" ]] || (cd "/pretend/packages/$package" && find . ! -type d -print0 | (cd / && xargs -0 rm -f))
+        done
         ;;
       -Si) printf 'Name            : %s\nVersion         : 0.1-1\n' "${packages[0]}" ;;
       *) fail "the tests don't know $action" ;;
@@ -250,6 +260,8 @@ case "$name" in
       read) rm -f /pretend/news ;;
     esac
     ;;
+
+  grub-mkconfig) as_root; (cd /pretend/installed && printf 'linux /boot/vmlinuz-%s\n' linux*) >"$2" ;;
 
   sleep | reboot | udevadm | sysctl | flatpak | augenrules | kwriteconfig6 | kreadconfig6 | \
     kbuildsycoca6 | update-desktop-database | sshd | ssh-keygen | systemd-tmpfiles) ;;

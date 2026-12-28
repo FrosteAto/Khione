@@ -52,7 +52,7 @@ Role       Gaming + dev + creative
 DE         KDE Plasma
 Terminal   kitty
 Est. Size  ~25 GB
-Packages   92 (pacman)
+Packages   97 (pacman)
 ```
 
 Where it all began. After one too many rounds of distro-hopping and reinstalling everything from scratch, I scripted my way to a distro with EVERYTHING I need pre-installed - not a 'bloat is the enemy' minimal setup, though it's still light and efficient.
@@ -64,6 +64,7 @@ Where it all began. After one too many rounds of distro-hopping and reinstalling
 - **Music production:** Bitwig Studio, with [Windows plugins and Hatsune Miku](#windows-plugins-in-bitwig)
 - **Looks:** KDE Plasma with several themes. Steam, Discord, Feishin and Jellyfin match in Catppuccin Mocha
 - **Hardware:** printers, scanners and Wacom tablets work out of the box
+- **Backups:** your files go to your Khione Server every day, encrypted
 
 <p align="center">
   <img width="3440" height="1440" alt="Khione Desktop screenshot 2" src="./docs/images/Desktop.png" />
@@ -310,12 +311,13 @@ Role       Ultra-Lightweight, build-it-yourself
 DE         Xfce
 Terminal   kitty
 Est. Size  ~5 GB
-Packages   53 (pacman)
+Packages   58 (pacman)
 ```
 
 Xfce instead of KDE Plasma, a file manager, a browser, and otherwise pretty much a blank slate.
 
 - **Featherweight:** idles at under 1 GB of RAM
+- **Ready to connect:** Bluetooth and printers work out of the box
 - **Still the Khione treatment:** a colour-coded theme as close to the KDE editions as can be
 
 <p align="center">
@@ -424,7 +426,7 @@ All in **Khione Hub**. Press Alt + Space, type Khione and open it.
 ## How do I update?
 
 - **Khione:** you get a notification when there's a new version. Press **Update Now** in Khione Updates. Your own settings stay, and you can undo it.
-- **Arch's packages** update by themselves every day.
+- **Arch's packages** update by themselves every day. If one breaks something, press **Undo Arch's Update** in Khione Hub.
 - **Everything else:** press **Update Everything Now** in Khione Hub, or just type yay into the terminal. Very handy.
 
 Still on 3.4.0 or 3.4.1? Paste this into a terminal, once:

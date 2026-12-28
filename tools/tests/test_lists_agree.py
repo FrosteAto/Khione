@@ -88,7 +88,7 @@ class Packages(unittest.TestCase):
             for package in ("ufw", "git", "flatpak", "greetd", "greetd-tuigreet", "arch-audit", "informant", "audit", "python", "firefox", "kitty",
                             "nss-mdns", "avahi", "xorg"):
                 self.assertIn(package, mode["OFFICIAL_PACKAGES"], edition)
-            self.assertIn("aide", mode["AUR_PACKAGES"], edition)
+            self.assertEqual("aide" in mode["AUR_PACKAGES"], edition == "server", "only its dashboard shows what AIDE finds")
 
 
 class Ports(unittest.TestCase):

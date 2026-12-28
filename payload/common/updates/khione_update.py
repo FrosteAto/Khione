@@ -23,6 +23,8 @@ KEYS = Path("/usr/local/lib/khione/update-keys")
 STATE = Path("/var/lib/khione")
 STATUS = STATE / "update.json"  # how the newest update is going, for the window
 LOCK = Path("/run/khione-update.lock")
+ARCH_WAITS = STATE / "arch-waits"  # there for a week after one of Arch's updates was undone: khione-auto-update.service looks
+PACMAN_LOG = Path("/var/log/pacman.log")
 ADDRESS = "https://github.com/FrosteAto/Khione/releases"
 RELEASES = "https://api.github.com/repos/FrosteAto/Khione/releases?per_page=20"
 INFO, ARCHIVE = "khione-update.json", "khione-update-{}.tar.xz"
@@ -168,7 +170,7 @@ OURS = re.compile(r"""
 """, re.X)
 # Changed in place, by Khione and by others. Each step that does is careful with the rest of the file.
 SHARED = re.compile(r"""
-    etc/(nsswitch|pacman|makepkg|aide)\.conf | etc/environment | etc/ufw/.* | etc/docker/daemon\.json | etc/samba/smb\.conf
+    etc/(nsswitch|pacman|makepkg|aide)\.conf | etc/environment | etc/default/grub | etc/ufw/.* | etc/docker/daemon\.json | etc/samba/smb\.conf
   | etc/security/faillock\.conf | etc/crowdsec/.* | etc/(immich|arr)/\.env | etc/arr/gluetun-auth\.toml | etc/wireguard/.*
   | etc/jellyfin/.* | var/lib/hass/(configuration\.yaml|snapshots/.*) | var/lib/arr/.*
   | ~/\.config/(kdeglobals|kded[56]rc|plasma-welcomerc|BetterDiscord/data/stable/settings\.json)
@@ -391,6 +393,12 @@ def waiting():
         return None
 
 
+def new_kernel():
+    """Whether an update has replaced the kernel that's running. The parts of it that weren't loaded yet
+    are gone then, so until a restart things like a USB stick may not work."""
+    return not Path("/usr/lib/modules", os.uname().release, "vmlinuz").exists()
+
+
 def arch_news():
     """The titles of Arch's news nobody has read yet. Listing it doesn't count as reading it, and as
     long as its cache is left alone, everybody can."""
@@ -398,6 +406,29 @@ def arch_news():
         return []
     said = subprocess.run(["informant", "list", "--unread", "--no-cache"], capture_output=True, text=True, errors="replace").stdout
     return [line.partition(":")[2].strip() for line in re.sub(r"\x1b\[[0-9;]*m", "", said).splitlines() if re.match(r"\d+:", line)]
+
+
+def arch_update():
+    """(when it was, {package: (version before, version after)}) of Arch's last update, or None. Only
+    what's still the way it left it: once it's been undone, the last one is the one before."""
+    updates, going = [], False
+    with open(PACMAN_LOG, errors="replace") as log:
+        for line in log:
+            found = re.match(r"\[([^]]+)\] \[(?:PACMAN|ALPM)\] (Running |starting full system upgrade|upgraded (\S+) \((\S+) -> (\S+)\))", line)
+            if not found:
+                continue
+            if not found[3]:
+                going = found[2] != "Running "
+                if going:
+                    updates.append((found[1], {}))
+            elif going:
+                updates[-1][1][found[3]] = found[4], found[5]
+    said = subprocess.run(["pacman", "-Q"], capture_output=True, text=True).stdout
+    here = dict(line.split(" ", 1) for line in said.splitlines() if " " in line)
+    for when, changed in reversed(updates):
+        if left := {name: versions for name, versions in changed.items() if here.get(name) == versions[1]}:
+            return when, left
+    return None
 
 
 def checksum(path):

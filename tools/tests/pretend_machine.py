@@ -26,7 +26,7 @@ EDITIONS = ("desktop", "server", "node", "ulw")
 
 # What a system has before Khione's own packages: Arch's base, base-devel and git.
 BASIC = """
-[ awk base64 basename bash cat chgrp chmod chown cmp cp cut date diff dirname du env expr find flock gawk getent grep groupadd
+[ awk base64 basename bash cat chgrp chmod chown cmp cp cut date df diff dirname du env expr find flock gawk getent grep groupadd
 gzip head id install ln ls mkdir mkfifo mktemp mv nl nproc openssl paste pwd python python3 readlink realpath rm rmdir sed
 seq setpriv setsid sh sha256sum sort stat stdbuf systemd-sysusers tac tail tar tee test timeout touch tr true uname uniq unlink
 useradd usermod vercmp visudo wc which whoami xargs xz
@@ -56,13 +56,19 @@ def service(*names):
 
 
 # The part of each package that an install looks at. A Path is linked to, text is written.
+KERNEL = {f"usr/lib/modules/{os.uname().release}/vmlinuz": ""}
 PACKAGES = {
+    "grub": {**program("grub-mkconfig"), "etc/default/grub": "GRUB_DEFAULT=0\nGRUB_TIMEOUT=5\n", "boot/grub/grub.cfg": ""},
+    "linux": KERNEL,
+    "linux-lts": KERNEL,
     "networkmanager": service("NetworkManager.service"),
     "ufw": {**program("ufw"), **service("ufw.service"), "etc/ufw/ufw.conf": "# Start on boot.\nENABLED=no\n\nLOGLEVEL=low\n"},
     "greetd": {**service("greetd.service"), "etc/greetd/config.toml": "[terminal]\nvt = 1\n",
                "etc/pam.d/greetd": "#%PAM-1.0\nauth include system-local-login\naccount include system-local-login\n"
                                    "session include system-local-login\n"},
     "plasma": {**program("kwriteconfig6", "kreadconfig6", "kbuildsycoca6"), **service("bluetooth.service")},
+    "blueman": service("bluetooth.service"),
+    "power-profiles-daemon": service("power-profiles-daemon.service"),
     "kitty": {**program("kitty"), "usr/share/applications/kitty.desktop": KITTY,
               "usr/share/applications/kitty-open.desktop": KITTY.replace("Exec=kitty\nI", "Exec=kitty +open %U\nI")},
     "xfce4": {"usr/share/xfce4/helpers/kitty.desktop": "[Desktop Entry]\nVersion=1.0\nType=X-XFCE-Helper\n"
@@ -263,8 +269,9 @@ class Machine:
             (self.root / "pretend" / name).chmod(0o755)
         (self.root / "pretend/calls").touch()
         (self.root / "pretend/calls").chmod(0o666)
+        kernel = "linux-lts" if edition in ("server", "node") else "linux"
         try:
-            self.run(["bash", "-c", f"chown -R {user}: /home/{user} && pacman -S base base-devel git networkmanager"])
+            self.run(["bash", "-c", f"chown -R {user}: /home/{user} && pacman -S base base-devel git networkmanager grub {kernel}"])
         except BaseException:
             self.remove()
             raise

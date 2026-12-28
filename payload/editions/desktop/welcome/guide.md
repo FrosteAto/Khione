@@ -20,6 +20,17 @@ Music, films and shows stream from the Jellyfin server on your Khione Server.
 
 Away from home, connect the VPN first and use `http://10.73.0.1:8096` instead. Both apps are pinned to the taskbar.
 
+## Backups
+
+**Back Up This PC**, in Khione Hub, sends your home folder to your Khione Server every day, encrypted. It keeps the last 7 days, 4 weeks and 6 months.
+
+- Keep the password it shows somewhere safe that isn't this PC. Without it, nobody can open the backup, you included.
+- **Open My Backups** shows your files as they were on each day, as ordinary folders. Copy back what you need.
+- Games from Steam and caches are left out, as they can be downloaded again. To leave out another folder, put an empty file called `.nobackup` in it.
+- If the Server is off or you're away, it tries again every hour. You get a notification if that lasts longer than a week.
+
+After a new install, open **Back Up This PC** again and give it the password from before. Your old backups are then there again.
+
 ## Themes
 
 **Khione Theme Switcher**, in KRunner, changes the whole desktop at once: colours, wallpaper, cursor and icons.
@@ -39,7 +50,7 @@ Discord, Steam and Jellyfin Desktop apply Catppuccin Mocha on their own. To chan
 
 - Settings you've changed stay yours. If Khione has a newer version of one, the window names it and shows what's different.
 - Khione's own programs and services are replaced. To change a service and keep it that way, use `sudo systemctl edit` and its name.
-- **Undo the Update** puts Khione's files back as they were. Arch's packages stay new.
+- **Undo the Update** puts Khione's files back as they were. Arch's packages stay new: they have their own undo, below.
 - To get new versions while they're still being tried, put `channel=early` in `/etc/khione/updates.conf`.
 
 **Arch's packages** update by themselves every day. Updates wait only when Arch has news you should read first. Apps from the AUR (Discord, Bitwig, Visual Studio Code and a few more) update only when you ask, so press **Update Everything Now** on the first page every week or two, or do it in a terminal:
@@ -48,6 +59,10 @@ Discord, Steam and Jellyfin Desktop apply Catppuccin Mocha on their own. To chan
 sudo informant read
 yay
 ```
+
+If something stopped working after Arch's last update, **Undo Arch's Update** in Khione Hub puts those packages back as they were. Arch's updates then wait a week.
+
+If a new kernel doesn't start, there's a spare one: choose **Advanced options** in the start menu, and then the line with **linux-lts**.
 
 The installer's logs are in `/var/log/khione/` and `/var/log/archinstall/install.log`.
 
