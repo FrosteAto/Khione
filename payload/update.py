@@ -91,6 +91,9 @@ def main():
         if not asked.what and not asked.again and release["VERSION"] == (HERE / "VERSION").read_text().strip():
             print(f"This is Khione {release['VERSION']} already.")
             return 0
+        if why := nobody(release["KHIONE_USER"]):
+            ku.write(ku.STATUS, json.dumps({"state": "failed", "why": why, "began": time.time_ns(), "version": None, "undo": ku.can_undo()}))
+            sys.exit(why)
         work = Update(release, asked, lock)
         try:
             work.undo() if asked.what else work.update()
@@ -103,6 +106,15 @@ def main():
             print(wrong, file=sys.stderr)
             return 1
     return 0
+
+
+def nobody(user):
+    """What's wrong if whoever Khione was set up for isn't here."""
+    try:
+        home = pwd.getpwnam(user).pw_dir
+    except KeyError:
+        return f"Khione was set up for {user}, but {user} has no account here any more. {ku.RELEASE} says whose settings are Khione's."
+    return "" if os.path.isdir(home) else f"{home} isn't there. Khione's settings are in it, so it's needed for this."
 
 
 def stopped(number, _frame):

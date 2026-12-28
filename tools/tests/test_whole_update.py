@@ -534,6 +534,20 @@ class NotNow(unittest.TestCase):
         ku.write_release("99.0.0", "node", USER, self.machine.path("etc/khione/release"))
         self.refused("failed", "99.0.0")
 
+    def test_who_it_was_set_up_for_is_gone(self):
+        """Or the home folder isn't there right now, and everything in it would be taken for taken away."""
+        home = self.machine.path(HOME)
+        home.rename(home.with_name("elsewhere"))
+        done, status = update(self.machine, check=False)
+        self.assertEqual((done.returncode, status["state"]), (1, "failed"))
+        self.assertIn(f"/{HOME} isn't there", status["why"])
+        self.assertFalse(home.exists())
+        ku.write_release(OLD[-1], "node", "somebody", self.machine.path("etc/khione/release"))
+        done, status = update(self.machine, check=False)
+        self.assertEqual((done.returncode, status["state"]), (1, "failed"))
+        self.assertIn("somebody has no account", status["why"])
+        self.assertNotIn("Traceback", done.stderr)
+
     def test_only_root_can(self):
         done = self.machine.run(["setpriv", "--reuid", USER, "--regid", USER, "--clear-groups", *UPDATE], check=False)
         self.assertEqual(done.returncode, 1)
