@@ -10,7 +10,8 @@ from .desktop import PLASMA, close, in_desktop, opens, start, windows
 HOME = f"/home/{USER}"
 # They need an account or a big download before they show a window.
 # HP's scan app only says that there's no scanner, in a box without a title, which windows() can't see.
-NEEDS_MORE = {"steam", "unityhub", "protonvpn-app", "proton.vpn.app.gtk", "yad-settings", "hp-uiscan"}
+# Bluetooth's settings need an adapter.
+NEEDS_MORE = {"steam", "unityhub", "protonvpn-app", "proton.vpn.app.gtk", "yad-settings", "hp-uiscan", "blueman-adapters"}
 
 
 @check("Sound plays", "features")

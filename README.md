@@ -52,7 +52,7 @@ Role       Gaming + dev + creative
 DE         KDE Plasma
 Terminal   kitty
 Est. Size  ~25 GB
-Packages   97 (pacman)
+Packages   98 (pacman)
 ```
 
 Where it all began. After one too many rounds of distro-hopping and reinstalling everything from scratch, I scripted my way to a distro with EVERYTHING I need pre-installed - not a 'bloat is the enemy' minimal setup, though it's still light and efficient.

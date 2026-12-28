@@ -301,10 +301,10 @@ def show():
             raise Stop("The Server doesn't answer. Is it on?") from None
         # Without a lock, so the daily one can still clear old versions away.
         subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--unit=khione-backups-open", "--property=RuntimeMaxSec=12h", "--property=KillSignal=SIGINT",
-                        *restic("mount", "--no-lock", folder)], check=True)
+                        *restic("mount", "--no-lock", "--time-template", "2006-01-02 15:04", folder)], check=True)
         until = time.monotonic() + 60
         while not os.path.ismount(folder):
-            if time.monotonic() > until:
+            if time.monotonic() > until or subprocess.run(["systemctl", "--user", "--quiet", "is-active", "khione-backups-open"]).returncode:
                 raise Stop("The backups couldn't be opened. Why is in: journalctl --user -u khione-backups-open")
             time.sleep(0.5)
     subprocess.Popen(["xdg-open", folder / "snapshots"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

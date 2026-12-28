@@ -26,7 +26,7 @@ OFFICIAL_PACKAGES=(
   linux-lts           # a second kernel to start with if a new one doesn't work
   power-profiles-daemon  # the battery and performance slider
   fwupd               # lets Discover update the computer's own firmware
-  restic openssh      # Back Up This PC
+  restic openssh fuse2  # Back Up This PC
 )
 
 # The installer adds graphics drivers for the GPU it finds; Steam's 32-bit games need
