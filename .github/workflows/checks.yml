@@ -14,8 +14,14 @@ jobs:
   # Everything that can be tested without installing Khione for real. The rest
   # needs virtual machines, on a computer of your own: python3 tools/test-lab.py
   quick:
+    name: Tests (${{ matrix.part }})
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
+    # Updating takes as long to test as all the rest, so the two go side by side.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [updating, the rest]
     # What Khione itself runs on, so the same Python, Qt and Bash.
     container:
       image: archlinux:base-devel
@@ -54,9 +60,18 @@ jobs:
 
       - name: Tests
         shell: bash
-        run: >-
-          runuser -u tester -- env HOME=/home/tester QT_QPA_PLATFORM=offscreen KHIONE_TESTS=all
-          python3 -m unittest discover -v -s tools/tests 2>&1 | tee /tmp/tests.txt
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          cd tools/tests
+          updating=(test_whole_update.py test_khione_update_program.py)
+          if [ "$PART" = updating ]; then
+            files=("${updating[@]}")
+          else
+            mapfile -t files < <(printf '%s\n' test_*.py | grep -vxF "$(printf '%s\n' "${updating[@]}")")
+          fi
+          runuser -u tester -- env HOME=/home/tester QT_QPA_PLATFORM=offscreen KHIONE_TESTS=all \
+            python3 -m unittest -v "${files[@]%.py}" 2>&1 | tee /tmp/tests.txt
 
       # Tests skip themselves where a program they need is missing. Here that would go
       # unnoticed. One of them needs the modules of the running kernel, which is Ubuntu's.
