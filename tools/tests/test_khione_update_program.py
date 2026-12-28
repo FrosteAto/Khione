@@ -391,6 +391,7 @@ class Installing(OnNode):
 @unittest.skipIf(CANT, f"this computer can't pretend: {CANT}")
 class FromBefore(unittest.TestCase):
     """A Khione that doesn't look for updates, and doesn't know its version."""
+    OLD = [version for version in whole.OLD if ku.newer("4.0.0", version)]
 
     def machine(self, edition, version):
         machine = whole.installed(edition, version)
@@ -405,7 +406,7 @@ class FromBefore(unittest.TestCase):
         return machine.run(["env", "KHIONE_SITE=file:///pretend/site", "bash", "/pretend/get.sh", *more], check=False)
 
     def test_every_edition_and_version_is_recognised(self):
-        for version in whole.OLD:
+        for version in self.OLD:
             for edition in pretend.EDITIONS:
                 with self.subTest(edition=edition, version=version):
                     machine = self.machine(edition, version)
@@ -444,7 +445,7 @@ class FromBefore(unittest.TestCase):
             self.assertEqual(ku.read_release(Path(folder, "release")), {"VERSION": "3.4.1", "EDITION": "server", "KHIONE_USER": "tester"})
 
     def test_it_ends_up_on_this_version_and_looks_for_the_next(self):
-        machine = self.machine("node", whole.OLD[0])
+        machine = self.machine("node", self.OLD[0])
         done = self.get(machine, "--yes")
         self.assertEqual(done.returncode, 0, done.stdout[-3000:] + done.stderr[-3000:])
         self.assertEqual(ku.read_release(machine.path("etc/khione/release")), {"VERSION": NEW, "EDITION": "node", "KHIONE_USER": USER})
@@ -454,7 +455,7 @@ class FromBefore(unittest.TestCase):
 
     def test_archs_news_is_shown_first(self):
         """The update stops for it, and names a command that they don't have yet."""
-        machine = self.machine("node", whole.OLD[-1])
+        machine = self.machine("node", self.OLD[-1])
         machine.path("pretend/news").write_text("Manual intervention needed\n")
         done = self.get(machine, "--yes")
         self.assertNotEqual(done.returncode, 0)
@@ -467,7 +468,7 @@ class FromBefore(unittest.TestCase):
         self.assertEqual(ku.read_release(machine.path("etc/khione/release"))["VERSION"], NEW)
 
     def test_the_script_refuses_what_isnt_signed_or_was_swapped(self):
-        machine = self.machine("node", whole.OLD[-1])
+        machine = self.machine("node", self.OLD[-1])
         before = whole.steady(machine.files())
         put_out(machine, published("this", "stranger"), NEW)
         shutil.copy(published("this") / "get-khione-updates.sh", machine.path("pretend/get.sh"))
