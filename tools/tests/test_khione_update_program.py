@@ -452,6 +452,20 @@ class FromBefore(unittest.TestCase):
         put_out(machine, published("coming"), NEXT)
         self.assertIn(f"Khione {NEXT} is out", machine.run([*AS_USER, PROGRAM]).stdout)
 
+    def test_archs_news_is_shown_first(self):
+        """The update stops for it, and names a command that they don't have yet."""
+        machine = self.machine("node", whole.OLD[-1])
+        machine.path("pretend/news").write_text("Manual intervention needed\n")
+        done = self.get(machine, "--yes")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("Manual intervention needed", done.stdout)
+        self.assertNotIn("khione-update apply", done.stdout + done.stderr)
+        self.assertFalse(machine.path("etc/khione/release").exists())
+        self.assertTrue(machine.path("pretend/news").exists())
+        done = machine.run(["bash", "-c", "echo | KHIONE_SITE=file:///pretend/site bash /pretend/get.sh --yes"], check=False)
+        self.assertEqual(done.returncode, 0, done.stdout[-3000:] + done.stderr[-3000:])
+        self.assertEqual(ku.read_release(machine.path("etc/khione/release"))["VERSION"], NEW)
+
     def test_the_script_refuses_what_isnt_signed_or_was_swapped(self):
         machine = self.machine("node", whole.OLD[-1])
         before = whole.steady(machine.files())

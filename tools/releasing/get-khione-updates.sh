@@ -28,6 +28,15 @@ value() {
   python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$folder/khione-update.json" "$1"
 }
 
+# The update stops for this too, but then names a command that comes with it.
+read_news() {
+  local news
+  news="$(informant list --unread 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | sed -n 's/^[0-9]*: */- /p')" || true
+  [[ -n "$news" ]] || return 1
+  printf 'Arch has news to read before an update:\n%s\nIt'"'"'s at https://archlinux.org/news\n' "$news"
+  read -rp "Press Enter once you've read it, or Ctrl+C to stop. " || stop "There's nobody to ask here. Nothing was changed."
+}
+
 # Everything is in here and called on the last line, so half a download of this script does nothing.
 main() {
   umask 022
@@ -52,6 +61,7 @@ main() {
   tar -xJf "$folder/$file" -C "$folder/khione" --no-same-owner --no-same-permissions
   rm "$folder/$file"
 
+  if read_news; then set -- "$@" --news-read; fi
   python3 -I "$folder/khione/payload/common/updates/khione-update" adopt "$@"
 }
 
