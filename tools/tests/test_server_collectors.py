@@ -242,7 +242,7 @@ class Publishing(Case):
         self.assertFalse((folder / "disks.json").is_symlink())
 
     def test_nothing_goes_round_it(self):
-        for path in (*COLLECTORS.iterdir(), BACKUP):
+        for path in (*filter(Path.is_file, COLLECTORS.iterdir()), BACKUP):
             self.assertNotRegex(path.read_text(), r"""(out|OUT|SNAPSHOT|\.json)["} +]*\.tmp""", path.name)
 
 

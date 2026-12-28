@@ -37,6 +37,8 @@ WAY_OUT = [*(f"usr/local/bin/{name}" for name in ("khione-update", "khione-updat
 # Changed or taken away by somebody in CutOff.lived_in.
 SOMEBODYS = [f"{HOME}/.config/kitty/kitty.conf", "etc/greetd/config.toml", f"{HOME}/.config/autostart/khione-welcome.desktop",
              "etc/systemd/system/khione-auto-update.timer"]
+# What only asks something. One of these that breaks looks just like "no", to any script.
+QUESTIONS = ("sudo grep ", "pacman -Q", "sudo pacman -Q")
 # Checked in full with KHIONE_TESTS=all, which takes some minutes. With KHIONE_TESTS=every-step an update
 # is also stopped at every single step of it, which takes most of an hour.
 EVERY_STEP = os.environ.get("KHIONE_TESTS") == "every-step"
@@ -337,9 +339,13 @@ class CutOff(unittest.TestCase):
         update(usual)
         return before, usual
 
-    def places(self, usual):
+    def places(self, usual, how):
         """Which calls of a stand-in to stop at."""
         calls = [what for _, what in usual.calls()]
+        if how == "break":
+            # Not at a question: one that breaks looks just like "no". The next one that isn't, then.
+            does = [number for number, what in enumerate(calls, 1) if not what.startswith(QUESTIONS)]
+            return sorted({next(number for number in does if number >= at) for at in self.places(usual, "off")})
         first = next(number for number, what in enumerate(calls, 1) if what.startswith("pacman -Syu"))
         last = len(calls)
         if EVERY_STEP:
@@ -393,7 +399,7 @@ class CutOff(unittest.TestCase):
                 machine.remove()
 
         with ThreadPoolExecutor(4) as several:
-            ends = list(several.map(stop, self.places(usual)))
+            ends = list(several.map(stop, self.places(usual, how)))
         self.assertIn("finished", ends)
         self.assertIn("undone", ends)
 
