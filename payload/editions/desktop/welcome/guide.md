@@ -35,7 +35,7 @@ Discord, Steam and Jellyfin Desktop apply Catppuccin Mocha on their own. To chan
 
 ## Updates
 
-**Khione itself:** you get a notification when there's a new version. **Khione Updates**, in Khione Hub, shows what's new and installs it.
+**Khione itself:** you get a notification when there's a new version. **Khione Updates**, in Khione Hub, shows what's new and installs it. If the computer goes off halfway, open it again and it picks up where it stopped.
 
 - Settings you've changed stay yours. If Khione has a newer version of one, the window names it and shows what's different.
 - Khione's own programs and services are replaced. To change a service and keep it that way, use `sudo systemctl edit` and its name.
