@@ -6,6 +6,7 @@ real, with stand-ins for the programs it asks.
 """
 import ipaddress
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -157,10 +158,14 @@ class HomeAssistantSettings(Case):
     """Khione's part of configuration.yaml goes in between two marks, and the rest is yours."""
     YOURS = "default_config:\n\n# my own\nautomation: !include automations.yaml\nhomeassistant:\n  name: \"a $HOME `x` \\\\ b\"\n"
 
-    def merge(self, snippet):
+    def put_in(self, snippet):
+        """What it says about it."""
         (self.folder / "snippet").write_text(snippet)
-        self.run_it("bash", "-c", f'set -euo pipefail; sudo() {{ "$@"; }}\n{function("merge_ha_configuration_snippet")}\nmerge_ha_configuration_snippet "$1" "$2"',
-                    "_", self.folder / "snippet", self.folder / "configuration.yaml")
+        return self.run_it("bash", "-c", f'set -euo pipefail; sudo() {{ "$@"; }}\n{function("merge_ha_configuration_snippet")}\nmerge_ha_configuration_snippet "$1" "$2"',
+                           "_", self.folder / "snippet", self.folder / "configuration.yaml")
+
+    def merge(self, snippet):
+        self.put_in(snippet)
         return (self.folder / "configuration.yaml").read_text()
 
     def test_a_new_one(self):
@@ -184,6 +189,30 @@ class HomeAssistantSettings(Case):
         once = self.merge("one: 1\n")
         (self.folder / "configuration.yaml").write_text(once + once.removeprefix(self.YOURS))
         self.assertEqual(self.merge("one: 1\n").count("one: 1"), 1)
+
+    def test_who_can_read_it_stays_the_same(self):
+        settings = self.folder / "configuration.yaml"
+        self.merge("one: 1\n")
+        self.assertEqual(settings.stat().st_mode & 0o777, 0o644)
+        settings.chmod(0o600)
+        self.merge("two: 2\n")
+        self.assertEqual(settings.stat().st_mode & 0o777, 0o600)
+
+    def test_a_link_or_a_pipe_in_its_place_leads_nowhere(self):
+        """Home Assistant's container can put one there, and this is root."""
+        settings, outside = self.folder / "configuration.yaml", self.folder / "outside"
+        outside.write_text("not Home Assistant's\n")
+        for what, make in (("a link", lambda: settings.symlink_to(outside)),
+                           ("a link to nothing", lambda: settings.symlink_to(self.folder / "nothing")),
+                           ("a pipe", lambda: os.mkfifo(settings))):
+            with self.subTest(what):
+                make()
+                before = settings.lstat()
+                self.assertIn("WARNING: ", self.put_in("one: 1\n"))
+                self.assertEqual(settings.lstat(), before)
+                self.assertEqual(outside.read_text(), "not Home Assistant's\n")
+                self.assertEqual({path.name for path in self.folder.iterdir()}, {"bin", "snippet", "outside", "configuration.yaml"})
+                settings.unlink()
 
 
 class NodePage(Case):
@@ -283,6 +312,16 @@ class NowPlaying(Case):
         self.playing(("Playing", "p", "Simon & <Garfunkel>", "\"it's\" </txt> $(x) `y` \\n %s"))
         self.assertEqual(self.show()["tool"], "\"it's\" </txt> $(x) `y` \\n %s\nSimon & <Garfunkel>\np")
         self.assertTrue(self.box().strip().startswith("Simon & <Garfunkel> – "))
+
+    def test_a_title_cant_pass_for_another_player(self):
+        """A web page may put a line break in one, and there's a player on each line. What the panel finds
+        between click marks, it runs."""
+        fake = "p</txtclick><img>x.png</img><click>touch x</click><txtclick>"
+        self.playing(("Paused", "firefox.instance_1_23", "a", f"b\nPlaying\x1f{fake}\x1fSomebody\x1fA song"))
+        for mode in (None, "prev", "toggle", "next"):
+            shown = self.show(mode)
+            self.assertEqual(set(shown), {"txt", "tool", "txtclick"}, mode)
+            self.assertIn(" click -p firefox.instance_1_23 ", shown["txtclick"])
 
     def test_a_long_title_goes_round_and_the_box_stays_the_same_size(self):
         self.playing(("Playing", "p", "Somebody", "A title that is a good deal longer than the box it has"))

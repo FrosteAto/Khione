@@ -26,6 +26,7 @@ skips whatever is already done, and asks again so you can change an answer. Open
 12. Accepts its own changes into AIDE's baseline, but only if nothing else changed.
 """
 import base64
+import contextlib
 import hashlib
 import http.cookiejar
 import json
@@ -33,6 +34,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -234,16 +236,54 @@ def wait_for(what, seconds, check):
 
 # --- files --------------------------------------------------------------------------------
 
-def write_file(path, text, mode=0o600, owner=None):
-    """Write path in one step, keeping mode (and owner, given as (uid, gid))."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.khione-tmp"
-    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "w") as f:
-        f.write(text)
-    os.chmod(tmp, mode)
-    if owner is not None:
-        os.chown(tmp, *owner)
-    os.replace(tmp, path)
+def write_file(path, text, mode=0o600, owner=None, folder=None):
+    """Write path in one step, keeping mode (and owner, given as (uid, gid)). In an app's folder, path is
+    the file's name and folder comes from app_folder."""
+    if folder is None:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{secrets.token_hex(8)}.khione-tmp"
+    try:
+        # O_EXCL: always a new file, never what a link leads to.
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=folder), "w") as f:
+            f.write(text)
+            os.fchmod(f.fileno(), mode)
+            if owner is not None:
+                os.fchown(f.fileno(), *owner)
+        os.replace(tmp, path, src_dir_fd=folder, dst_dir_fd=folder)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp, dir_fd=folder)
+        raise
+
+
+@contextlib.contextmanager
+def app_folder(base, *names):
+    """The folder names lead to from base, opened, and made if it isn't there. The download apps can change
+    what's below base, and this runs as root, so a link there isn't followed: it could lead anywhere."""
+    path, folder = base, os.open(base, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for name in names:
+            path = os.path.join(path, name)
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(name, dir_fd=folder)
+            try:
+                inside = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+            except NotADirectoryError:  # which a link counts as
+                raise Stop(f"{path} isn't an ordinary folder. Move it out of the way, then run this again.") from None
+            os.close(folder)
+            folder = inside
+        yield folder
+    finally:
+        os.close(folder)
+
+
+def make_download_folder(downloads, name, owner):
+    media, last = os.path.split(downloads)
+    with app_folder(media, last, name) as folder:
+        try:
+            os.chown(folder, *owner)
+        except PermissionError:
+            pass  # exFAT: every file already belongs to the user the drive is mounted for
 
 
 def read_env():
@@ -481,12 +521,7 @@ def set_up_folders(jf, notes):
     env = read_env()
     owner = (int(env.get("PUID", 1000)), int(env.get("PGID", 1000)))
     for kind in ("shows", "films", "music"):
-        path = os.path.join(downloads, kind)
-        os.makedirs(path, exist_ok=True)
-        try:
-            os.chown(path, *owner)
-        except PermissionError:
-            pass  # exFAT: every file already belongs to the user the drive is mounted for
+        make_download_folder(downloads, kind, owner)
     say(f"Downloads go to {downloads}, on the same drive as the library.")
     changed = write_env({"MEDIA_DIR": media})
     dropin = ("[Unit]\n# Written by Set Up Downloads: start the download apps only once the media drive\n"
@@ -658,6 +693,25 @@ def login_in_use(qbt, bazarr, apps, user, password):
     return auth.get("type") == "form" and auth.get("username") == user
 
 
+def save_qbittorrent_login(user, password_hash):
+    """In its settings file, while it's stopped."""
+    name, text, owner = "qBittorrent.conf", "", None
+    base = os.path.join(DATA_DIR, "qbittorrent")
+    with app_folder(base, "qBittorrent") as folder:
+        try:
+            # A link isn't followed, and a pipe doesn't keep it waiting.
+            with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)) as f:
+                about = os.fstat(f.fileno())
+                if not stat.S_ISREG(about.st_mode):
+                    raise OSError
+                text, owner = f.read(), (about.st_uid, about.st_gid)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            raise Stop(f"{base}/qBittorrent/{name} isn't an ordinary file. Move it out of the way, then run this again.") from None
+        write_file(name, qbt_login_settings(text, user, password_hash), 0o600, owner, folder)
+
+
 def set_up_login(qbt, bazarr, apps):
     current = arr_api("sonarr").get("/config/host").get("username") or ks.invoking_user()
     say("One username and password for every download app's web page (Seerr uses your Jellyfin accounts instead).")
@@ -675,16 +729,8 @@ def set_up_login(qbt, bazarr, apps):
 
     # qBittorrent keeps its login in its settings file, so set it there while it's stopped:
     # that works whatever the old password was.
-    conf = os.path.join(DATA_DIR, "qbittorrent/qBittorrent/qBittorrent.conf")
     run(compose("stop", "qbittorrent"))
-    stat = os.stat(conf) if os.path.exists(conf) else None
-    try:
-        with open(conf) as f:
-            text = f.read()
-    except FileNotFoundError:
-        text = ""
-    write_file(conf, qbt_login_settings(text, user, qbt_password_hash(password)), 0o600,
-               (stat.st_uid, stat.st_gid) if stat else None)
+    save_qbittorrent_login(user, qbt_password_hash(password))
     run(compose("start", "qbittorrent"))
     wait_for("qBittorrent", APP_WAIT, qbt.up)
     if not qbt.login(user, password):
@@ -718,13 +764,12 @@ def unfinished_on_ssd(downloads):
 
 
 def make_unfinished_folder():
-    folder = os.path.join(DATA_DIR, "qbittorrent", os.path.basename(UNFINISHED))
     env = read_env()
     owner = (int(env.get("PUID", 1000)), int(env.get("PGID", 1000)))
-    os.makedirs(folder, exist_ok=True)
-    os.chown(folder, *owner)
-    # The nightly backup skips a folder with this file in it.
-    write_file(os.path.join(folder, ".nobackup"), "", 0o644, owner)
+    with app_folder(os.path.join(DATA_DIR, "qbittorrent"), os.path.basename(UNFINISHED)) as folder:
+        os.chown(folder, *owner)
+        # The nightly backup skips a folder with this file in it.
+        write_file(".nobackup", "", 0o644, owner, folder)
 
 
 def set_up_qbittorrent(qbt, downloads, port):
@@ -948,12 +993,7 @@ def set_up_youtube(roots, downloads, notes):
         say("YouTube: left as it was, without a key")
         notes.append("YouTube: not set up (no AcoustID key). Run this again once you have one.")
         return
-    folder = os.path.join(downloads, "youtube")
-    os.makedirs(folder, exist_ok=True)
-    try:
-        os.chown(folder, int(env.get("PUID", 1000)), int(env.get("PGID", 1000)))
-    except PermissionError:
-        pass  # exFAT, as in set_up_folders
+    make_download_folder(downloads, "youtube", (int(env.get("PUID", 1000)), int(env.get("PGID", 1000))))
     client_key = env.get("YOUTUBE_API_KEY") or secrets.token_hex(16)
     write_env({"COMPOSE_PROFILES": YOUTUBE_PROFILE, "ACOUSTID_API_KEY": key, "YOUTUBE_API_KEY": client_key})
     if not was_on:

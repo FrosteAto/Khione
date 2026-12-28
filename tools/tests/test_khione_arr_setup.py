@@ -1179,6 +1179,78 @@ class Drives(unittest.TestCase):
         self.assertTrue(prefs["temp_path_enabled"])
 
 
+class AppsFolders(unittest.TestCase):
+    """What the download apps can write to. One that was broken into could leave a link there, and
+    this program is root: it mustn't be led anywhere else."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.folder = self.tmp / "data/qbittorrent/qBittorrent"
+        self.folder.mkdir(parents=True)
+        self.outside = self.tmp / "outside"
+        self.outside.mkdir()
+        (self.outside / "qBittorrent.conf").write_text("not qBittorrent's\n")
+        (self.tmp / ".env").write_text(f"PUID={os.getuid()}\nPGID={os.getgid()}\n")
+        for name, value in (("DATA_DIR", str(self.tmp / "data")), ("ARR_DIR", str(self.tmp))):
+            patch = mock.patch.object(arr, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def nothing_outside_changed(self):
+        self.assertEqual({path.name: path.read_text() for path in self.outside.iterdir()}, {"qBittorrent.conf": "not qBittorrent's\n"})
+
+    def test_a_file_is_never_written_through_a_link(self):
+        path = self.folder / "x.conf"
+        for name in ("x.conf", "x.conf.khione-tmp"):
+            (self.folder / name).symlink_to(self.outside / "qBittorrent.conf")
+        arr.write_file(str(path), "mine\n", 0o640)
+        self.nothing_outside_changed()
+        self.assertEqual((path.is_symlink(), path.read_text(), path.stat().st_mode & 0o777), (False, "mine\n", 0o640))
+
+    def test_nothing_is_left_when_a_file_cant_be_written(self):
+        with mock.patch.object(arr.os, "replace", side_effect=OSError), self.assertRaises(OSError):
+            arr.write_file(str(self.folder / "x.conf"), "secret\n")
+        self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_the_login_stays_with_qbittorrent(self):
+        conf = self.folder / "qBittorrent.conf"
+        conf.write_text("[WebUI]\nLocalHostAuth=false\n")
+        arr.save_qbittorrent_login("dob", "HASH")
+        self.assertEqual(conf.read_text(), "[WebUI]\nLocalHostAuth=false\nUsername=dob\nPassword_PBKDF2=HASH\n")
+        conf.unlink()
+        arr.save_qbittorrent_login("dob", "HASH")
+        self.assertIn("Username=dob\n", conf.read_text())
+        conf.unlink()
+        for what, make in (("a link", lambda: conf.symlink_to(self.outside / "qBittorrent.conf")), ("a pipe", lambda: os.mkfifo(conf))):
+            with self.subTest(what):
+                make()
+                with self.assertRaisesRegex(ks.Stop, "qBittorrent.conf isn't an ordinary file"):
+                    arr.save_qbittorrent_login("dob", "HASH")
+                conf.unlink()
+        self.folder.rmdir()
+        self.folder.symlink_to(self.outside)
+        with self.assertRaisesRegex(ks.Stop, "qBittorrent isn't an ordinary folder"):
+            arr.save_qbittorrent_login("dob", "HASH")
+        self.nothing_outside_changed()
+
+    def test_a_folder_that_leads_elsewhere_isnt_given_away(self):
+        incomplete, downloads = self.tmp / "data/qbittorrent/incomplete", self.tmp / "media/downloads"
+        downloads.mkdir(parents=True)
+        for link, make in ((incomplete, arr.make_unfinished_folder),
+                           (downloads / "music", lambda: arr.make_download_folder(str(downloads), "music", (os.getuid(), os.getgid())))):
+            with self.subTest(link.name), mock.patch.object(arr.os, "chown") as chown:
+                link.symlink_to(self.outside)
+                with self.assertRaisesRegex(ks.Stop, f"{link.name} isn't an ordinary folder"):
+                    make()
+                chown.assert_not_called()
+                link.unlink()
+                make()
+                self.assertTrue(link.is_dir())
+        self.nothing_outside_changed()
+
+
 class Helpers(unittest.TestCase):
     def test_qbittorrent_login_replies_in_4_and_5(self):
         fake = FakeQbittorrent(None)

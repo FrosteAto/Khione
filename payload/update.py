@@ -127,7 +127,9 @@ class News(Exception):
 
 class Files:
     """Files by their path in the lists, which starts with ~ for the home folder. Somebody can have
-    any folder of theirs lead somewhere else, so in there this does everything as them, not as root."""
+    any folder of theirs lead somewhere else, so in there this does everything as them, not as root. So
+    can a program in a container, and where one did, there's nothing there and nothing gets written."""
+    CONTAINERS = re.compile(r"(var/lib/hass|var/lib/arr/[^/]+)/")
 
     def __init__(self, user):
         self.user = pwd.getpwnam(user)
@@ -135,7 +137,14 @@ class Files:
     def real(self, path):
         return Path(self.user.pw_dir, path[2:]) if path.startswith("~/") else Path("/", path)
 
+    def _led_away(self, path):
+        """Whether a folder inside a container's own is a link."""
+        its = self.CONTAINERS.match(path)
+        return its and any(Path("/", folder).is_symlink() for folder in Path(path).parents if len(str(folder)) > len(its[1]))
+
     def _do(self, path, act, *given):
+        if self._led_away(path):
+            return None
         return self._as_them(act, self.real(path), *given) if path.startswith("~/") else act(self.real(path), *given)
 
     def _as_them(self, act, *given):

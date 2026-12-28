@@ -480,38 +480,59 @@ configure_home_assistant() {
   systemctl_live daemon-reload
 }
 
+# Home Assistant's container can change everything in /var/lib/hass, and this runs as root. So whatever
+# is at target_file is only read if it's a file and not a link, and what's written is a new file that
+# takes its place: a link would have root read or write any file on the computer.
 merge_ha_configuration_snippet() {
   local snippet_file="$1"
   local target_file="$2"
-  local marker_begin="# --- khione-ha-dashboard:begin (managed by the Khione installer, do not edit between markers) ---"
-  local marker_end="# --- khione-ha-dashboard:end ---"
+  sudo python3 -I - "$snippet_file" "$target_file" <<'PY'
+import os
+import stat
+import sys
+import tempfile
 
-  if [[ ! -f "$target_file" ]]; then
-    echo "No existing HA configuration.yaml — seeding a fresh one."
-    printf 'default_config:\n' | sudo tee "$target_file" >/dev/null
-  fi
+BEGIN = b"# --- khione-ha-dashboard:begin (managed by the Khione installer, do not edit between markers) ---"
+END = b"# --- khione-ha-dashboard:end ---"
+snippet, target = sys.argv[1:]
+mode, owner = 0o644, (0, 0)
+try:
+    # A pipe would keep it waiting for ever without O_NONBLOCK.
+    with open(target, "rb", opener=lambda path, flags: os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as f:
+        about = os.fstat(f.fileno())
+        if not stat.S_ISREG(about.st_mode):
+            raise OSError
+        mode, owner, text = about.st_mode & 0o777, (about.st_uid, about.st_gid), f.read()
+except FileNotFoundError:
+    print("No existing HA configuration.yaml — seeding a fresh one.")
+    text = b"default_config:\n"
+except OSError:
+    print(f"WARNING: {target} isn't an ordinary file, so Khione's part of it was left out.")
+    sys.exit()
 
-  # Always strip-then-reapply rather than skip-if-present: this function
-  # gets called again whenever configuration-snippet.yaml's content
-  # changes (not just on first install), so it must be safe to re-run
-  # with different content, not just idempotent against identical
-  # content. Handles stripping MULTIPLE existing blocks defensively, in
-  # case an earlier version of this function (or a manual patch) ever
-  # left more than one behind.
-  local stripped
-  stripped="$(sudo awk -v b="$marker_begin" -v e="$marker_end" '
-    $0 == b { skip=1; next }
-    $0 == e { skip=0; next }
-    !skip { print }
-  ' "$target_file")"
+# Always taken out and put in again, as what's in the snippet changes from one version to the next.
+# An earlier version of this, or somebody's own change, may have left more than one.
+kept, inside = [], False
+for line in text.split(b"\n"):
+    if line in (BEGIN, END):
+        inside = line == BEGIN
+    elif not inside:
+        kept.append(line)
+with open(snippet, "rb") as f:
+    text = b"\n".join(kept).rstrip(b"\n") + b"\n\n" + BEGIN + b"\n" + f.read() + END + b"\n"
 
-  {
-    printf '%s\n' "$stripped"
-    echo ""
-    echo "$marker_begin"
-    cat "$snippet_file"
-    echo "$marker_end"
-  } | sudo tee "$target_file" >/dev/null
+handle, new = tempfile.mkstemp(prefix=".configuration.yaml.", dir=os.path.dirname(target))
+try:
+    with os.fdopen(handle, "wb") as f:
+        f.write(text)
+        os.fchmod(handle, mode)
+        if not os.geteuid():
+            os.fchown(handle, *owner)
+    os.replace(new, target)
+except BaseException:
+    os.unlink(new)
+    raise
+PY
 }
 
 configure_home_assistant_dashboard() {
@@ -530,13 +551,22 @@ configure_home_assistant_dashboard() {
   fi
   echo "Installing Home Assistant dashboard assets..."
 
+  # As in merge_ha_configuration_snippet: a link the container left here could lead root anywhere.
+  local folder
+  for folder in snapshots themes triggers pyscript www www/panels; do
+    if [[ -L "/var/lib/hass/$folder" ]]; then
+      echo "WARNING: /var/lib/hass/$folder is a link, so the dashboard wasn't put in. It has to be an ordinary folder."
+      return 0
+    fi
+  done
+
   # The khione-system/-disks/-temps/ha-rss collector scripts (installed by
   # configure_host_collectors, run as root) write here; the HA container
   # only ever reads this directory.
   sudo install -d -m755 /var/lib/hass/snapshots
   sudo install -d -m755 /var/lib/hass/themes
   sudo install -d -m755 /var/lib/hass/triggers
-  [[ -f /var/lib/hass/snapshots/khione_actions.json ]] || echo '{"action": null}' | sudo tee /var/lib/hass/snapshots/khione_actions.json >/dev/null
+  [[ -f /var/lib/hass/snapshots/khione_actions.json ]] || echo '{"action": null}' | sudo install -m644 /dev/stdin /var/lib/hass/snapshots/khione_actions.json
 
   sudo install -Dm644 "$dashboard_dir/khione-theme.yaml" /var/lib/hass/themes/khione.yaml
 
@@ -588,8 +618,12 @@ configure_jellyfin() {
   sudo usermod -aG media jellyfin
   sudo usermod -aG media "$arch_user"
   # Exists before first boot, so AIDE's initial database and auditd's
-  # FIM_EXTRA_WATCH both cover a real directory from the start.
-  sudo install -d -m750 -o jellyfin -g jellyfin /var/lib/jellyfin/plugins
+  # FIM_EXTRA_WATCH both cover a real directory from the start. Made as jellyfin: all of
+  # /var/lib/jellyfin is Jellyfin's, and a link it left here could lead root anywhere.
+  if [[ ! -d /var/lib/jellyfin/plugins ]]; then
+    sudo setpriv --reuid=jellyfin --regid=jellyfin --clear-groups install -d -m750 /var/lib/jellyfin/plugins ||
+      echo "WARNING: Couldn't make /var/lib/jellyfin/plugins."
+  fi
 }
 
 # What the Server's setup tools (khione-arr-setup, khione-jellyfin-plugins,
@@ -998,11 +1032,14 @@ configure_arr() {
   # Gluetun's port-forwarding command needs qBittorrent to skip its login
   # for localhost from the very first start. qBittorrent keeps its own
   # defaults for everything else; Set Up Downloads sets the rest.
-  local qbt_conf=/var/lib/arr/qbittorrent/qBittorrent/qBittorrent.conf
-  if [[ ! -f "$qbt_conf" ]]; then
-    sudo install -d -m700 -o "$uid" -g "$gid" "$(dirname "$qbt_conf")"
+  # Made as qBittorrent, whose folder this is: a link it left here could
+  # lead root anywhere.
+  local qbt_dir=/var/lib/arr/qbittorrent
+  if [[ ! -f "$qbt_dir/qBittorrent/qBittorrent.conf" ]]; then
     printf '[Preferences]\nWebUI\\LocalHostAuth=false\nWebUI\\Port=8090\n' |
-      sudo install -m600 -o "$uid" -g "$gid" /dev/stdin "$qbt_conf"
+      sudo bash -c 'cd "$1" && exec setpriv --reuid="$2" --regid="$3" --clear-groups bash -c \
+        "umask 077; mkdir -p qBittorrent && cd qBittorrent && rm -f qBittorrent.conf && cat >qBittorrent.conf"' _ "$qbt_dir" "$uid" "$gid" ||
+      echo "WARNING: Couldn't put qBittorrent's first settings in $qbt_dir/qBittorrent."
   fi
 
   # Linux gives a UDP socket 208 KB for incoming packets, and qBittorrent overruns that at a few

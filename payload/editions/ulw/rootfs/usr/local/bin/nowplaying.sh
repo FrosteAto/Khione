@@ -44,6 +44,9 @@ max_age=900; [ "$mode" = text ] && max_age=3000
 status='' player='' artist='' title=''
 for line in "${lines[@]:1}"; do
   s=${line%%"$SEP"*} r=${line#*"$SEP"}; p=${r%%"$SEP"*} r=${r#*"$SEP"}; a=${r%%"$SEP"*} t=${r#*"$SEP"}
+  # A title can have a line break in it, and a web page chooses its own. What comes after the break
+  # mustn't pass for a player: the name goes into a command that the panel runs.
+  [[ $p =~ ^[A-Za-z0-9_.-]+$ ]] || continue
   if [ "$s" = Playing ]; then
     status=$s player=$p artist=$a title=$t; break
   elif [ "$s" = Paused ] && [ -z "$player" ]; then

@@ -323,6 +323,55 @@ class StepsThatFail(unittest.TestCase):
 
 
 @unittest.skipIf(CANT, f"this computer can't pretend: {CANT}")
+class LedElsewhere(unittest.TestCase):
+    """Some folders belong to a program that's on the network. One that was broken into could leave a link
+    there, and an install or update, which is root, mustn't be led anywhere else by it."""
+    HOME_ASSISTANT = "configure_home_assistant_dashboard /opt/khione/payload/editions/server/ha-dashboard"
+    STEPS = {
+        "/var/lib/hass/configuration.yaml": HOME_ASSISTANT, "/var/lib/hass/snapshots": HOME_ASSISTANT,
+        "/var/lib/hass/themes": HOME_ASSISTANT, "/var/lib/hass/www": HOME_ASSISTANT,
+        "/var/lib/hass/snapshots/khione_actions.json": HOME_ASSISTANT,
+        "/var/lib/jellyfin/plugins": f"configure_jellyfin {pretend.USER}",
+        "/var/lib/arr/qbittorrent/qBittorrent": f"configure_arr /opt/khione/payload/editions/server/arr {pretend.USER}",
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        cls.machine = pretend.Machine("server")
+        cls.addClassCleanup(cls.machine.remove)
+        cls.machine.install()
+
+    def outside(self, link, target, *command):
+        """What's in a folder of root's, and who can open it, after a command while there's a link to it."""
+        script = """set -euo pipefail
+                    link="$1" target="$2"; shift 2
+                    mkdir -m700 /outside
+                    mv "$link" /mine; ln -s "$target" "$link"
+                    "$@" >&2
+                    stat -c '%a %U' /outside; ls -A /outside
+                    rm -rf "$link" /outside; mv /mine "$link" """
+        return self.machine.run(["bash", "-c", script, "_", link, target, *command]).stdout.splitlines()
+
+    def test_no_step_is(self):
+        for link, step in self.STEPS.items():
+            with self.subTest(link):
+                target = "/outside/new" if "." in link else "/outside"
+                script = f"set -Eeuo pipefail; source /opt/khione/payload/common/lib/common.sh; {step}"
+                self.assertEqual(self.outside(link, target, "bash", "-c", script), ["700 root"])
+
+    def test_nor_is_putting_files_back(self):
+        script = f"""import sys; sys.path.insert(0, "/opt/khione/payload"); import update
+files, path = update.Files("{pretend.USER}"), "var/lib/hass/themes/khione.yaml"
+found = files.read("etc/hostname")
+open("/outside/khione.yaml", "w").close()
+assert files.read(path) is None
+files.write(path, found); files.tidy(path); files.remove(path)
+assert open("/outside/khione.yaml").read() == ""
+"""
+        self.assertEqual(self.outside("/var/lib/hass/themes", "/outside", "python3", "-I", "-c", script), ["700 root", "khione.yaml"])
+
+
+@unittest.skipIf(CANT, f"this computer can't pretend: {CANT}")
 class WrongStart(unittest.TestCase):
     """Told to do something it can't: it says so and leaves the computer alone."""
 
