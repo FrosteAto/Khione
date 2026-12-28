@@ -1343,6 +1343,7 @@ update_dotfiles() {
     [[ -d "$src/$part" ]] || continue
     while IFS= read -r -d '' file; do
       name=".$part/$file"
+      # shellcheck disable=SC2088  # that's how it's written in the lists
       if kept "~/$name"; then
         sudo install -Dm644 "$ready/$part/$file" "$KHIONE_UPDATE/new/~/$name"
       else

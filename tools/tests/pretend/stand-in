@@ -114,7 +114,7 @@ case "$name" in
     package="$(sed -n 's/^pkgname=//p' PKGBUILD)"
     version="$(sed -n 's/^pkgver=//p' PKGBUILD)"
     version="${version:-1.0}-$(sed -n 's/^pkgrel=//p' PKGBUILD)"
-    [[ "$version" != *- ]] || version+=1
+    [[ "$version" != *- ]] || version="${version}1"
     touch "$package-$version-x86_64.pkg.tar.zst" "$package-$version-x86_64.pkg.tar.zst.sig"
     ;;
 
