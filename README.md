@@ -61,7 +61,7 @@ Where it all began. After one too many rounds of distro-hopping and reinstalling
 - **Development:** Python, PHP, Node.js, Docker, Git and VS Code
 - **Creative:** Krita, Blender, Kdenlive, OBS Studio, Audacity and Darktable
 - **Media:** Feishin and Jellyfin Desktop, for what's on your Khione Server
-- **Music production:** Bitwig Studio, with [Windows plugins and Hatsune Miku](#windows-plugins-in-bitwig)
+- **Music production:** Bitwig Studio, with [Windows plugins and Hatsune Miku](#windows-plugins-in-bitwig), or [FL Studio](#fl-studio)
 - **Looks:** KDE Plasma with several themes. Steam, Discord, Feishin and Jellyfin match in Catppuccin Mocha
 - **Hardware:** printers, scanners and Wacom tablets work out of the box
 - **Backups:** your files go to your Khione Server every day, encrypted
@@ -397,6 +397,10 @@ Open **Install Miku for Bitwig** from KRunner and choose the zip you got from So
 - **Doesn't:** Miku V6 and VOCALOID6, because of Wine
 
 > **Note:** Start her part at bar 2 or later. Notes in the first two beats are silent.
+
+## FL Studio
+
+Download FL Studio's Windows installer from [image-line.com](https://www.image-line.com/fl-studio/download), then open **Install FL Studio** from KRunner and choose it. It runs on Arch's own Wine, so there's no version to pick or keep up to date.
 
 ---
 

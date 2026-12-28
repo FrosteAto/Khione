@@ -29,11 +29,6 @@ has_piapro() { in_bottle "Program Files" "Piapro Studio VSTi.dll"; }
 has_v4x() { in_bottle "Program Files (x86)/Common Files" "MIKU_V4X_*.ddb"; }
 has_english() { in_bottle "Program Files (x86)/Common Files" "MIKU_V4_English.ddb"; }
 
-winetricks_once() {
-  grep -Fxqs "$1" "$WINEPREFIX/winetricks.log" && return 0
-  WINEDEBUG=-all winetricks -q "$1"
-}
-
 reg_set() { WINEDEBUG=-all wine reg add "$1" /v "$2" /t REG_SZ /d "$3" /f >/dev/null || true; }
 
 # Crypton's installers and Piapro Studio show squares instead of text without this.

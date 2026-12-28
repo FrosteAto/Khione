@@ -1,5 +1,5 @@
 """Tests for the Windows plugin tools in payload/editions/desktop/audio: khione-vst,
-khione-vst-miku, khione-vst-wineloader and the Windows Plugins window.
+khione-vst-miku, khione-vst-wineloader, khione-fl-studio and the Windows Plugins window.
 
 Everything runs in a temporary HOME with made-up bottles and stand-ins for Bottles, Wine and
 yabridgectl, so no Windows program, download or window is involved.
@@ -52,9 +52,10 @@ fi
 WINE = r'''#!/bin/bash
 echo "wine ${WINEPREFIX##*/} $*" >>"$LOG"
 [[ "$1" == reg && "$5" == ACP ]] && echo '"ACP"="932"' >>"$WINEPREFIX/system.reg"
+[[ "$1" == regedit ]] && cat >"$WINEPREFIX/user.reg"
 for last; do :; done
 while IFS='|' read -r installer result; do
-  if [[ -n "$installer" && "$last" == *"$installer" ]]; then
+  if [[ -n "$installer" && "$*" == *"$installer"* ]]; then
     mkdir -p "$(dirname "$WINEPREFIX/drive_c/$result")"
     printf 'MZ' >"$WINEPREFIX/drive_c/$result"
   fi
@@ -435,6 +436,153 @@ class Miku(Bottles):
         self.assertEqual(list(self.bottles.iterdir()), [])
 
 
+class WithFLStudio(Bottles):
+    FOLDER = "Program Files/Image-Line/FL Studio 2026"
+    INSTALLS = f"flstudio_win64.exe|{FOLDER}/FL64.exe\nflstudio stays-open.exe|{FOLDER}/FL64.exe"
+
+    def setUp(self):
+        super().setUp()
+        self.fl = self.home / ".local/share/khione/fl-studio"
+        self.menu = self.home / ".local/share/applications/khione-fl-studio.desktop"
+        self.program(self.bin / "wine", WINE)
+        self.program(self.bin / "wineserver", '#!/bin/bash\necho "wineserver $*" >>"$LOG"\n')
+        self.program(self.bin / "wineboot", '#!/bin/bash\n[[ -z "${NO_WINE:-}" ]] || exit 1\n'
+                     'echo "wineboot $WINEPREFIX $WINEDLLOVERRIDES" >>"$LOG"\nmkdir -p "$WINEPREFIX/drive_c/windows/Fonts"\n')
+        self.program(self.bin / "fc-match", '#!/bin/bash\nprintf %s "$FONTS/$3"\n')
+        self.env["FONTS"] = str(self.tmp / "fonts")
+        for font in ("Arial", "Arial:bold", "Verdana", "Noto Sans CJK JP"):
+            self.file(self.tmp / "fonts" / font, font.encode())
+        # 7-Zip shows what a program says about itself. These installers are only that text.
+        real = shutil.which("7z") or "false"
+        self.program(self.bin / "7z", f'#!/bin/bash\n[[ "$1" == l && "$3" == *.exe ]] && exec cat "$3"\nexec {real} "$@"\n')
+
+    def installer(self, name="flstudio_win64.exe", version="26.2.3.0", product="FL Studio"):
+        about = f"FileVersion: 1\nProductVersion: {version}\nProductVersion: 7\nCompanyName: Image-Line\nProductName: {product}\n"
+        return self.file(self.downloads / name, about.encode())
+
+    def studio(self, *args, **options):
+        return self.run_tool("khione-fl-studio", *args, **{"INSTALLS": self.INSTALLS, **options})
+
+
+class FLStudio(WithFLStudio):
+    def test_it_installs_and_opens(self):
+        setup = self.installer()
+        out = self.studio(setup, "/S").stdout
+        self.assertEqual(self.logged("wine "), ["wine fl-studio regedit /S -", f"wine fl-studio {setup} /S"])
+        self.assertIn(":: Waiting for the installer flstudio_win64.exe.", out)
+        self.assertTrue(out.splitlines()[-1].startswith(":: FL Studio is ready. "))
+        self.log.write_text("")
+        self.studio()
+        self.assertEqual(self.logged("wine "), [f"wine fl-studio {self.fl}/drive_c/{self.FOLDER}/FL64.exe"])
+
+    def test_it_never_touches_the_plugins_wine_or_bottles(self):
+        self.studio(self.installer())
+        self.assertEqual(self.logged("flatpak") + self.logged("yabridgectl"), [])
+        self.assertEqual(list(self.bottles.iterdir()), [])
+        self.assertEqual(self.logged("wineboot"), [f"wineboot {self.fl} winemenubuilder.exe=d"])
+
+    def test_the_menu_gets_an_entry_that_works(self):
+        self.studio(self.installer(), INSTALLS=f"{self.INSTALLS}\nflstudio_win64.exe|{self.FOLDER}/Data/System/icon.ico")
+        entry = dict(line.split("=", 1) for line in self.menu.read_text().splitlines()[1:])
+        self.assertEqual((entry["Name"], entry["Exec"]), ("FL Studio", "/usr/local/bin/khione-fl-studio %u"))
+        self.assertEqual(Path(entry["Icon"]).name, "fl-studio.ico", "an icon theme can have another one of that name")
+        self.assertTrue(Path(entry["Icon"]).is_file())
+        if shutil.which("update-desktop-database"):
+            self.assertIn("x-scheme-handler/flstudio=khione-fl-studio.desktop;", self.menu.with_name("mimeinfo.cache").read_text())
+        self.studio("flstudio://unlock?x=1")
+        self.assertTrue(self.logged("wine ")[-1].endswith("/FL64.exe flstudio://unlock?x=1"))
+
+    def test_what_its_first_start_needs_is_there_before_the_installer(self):
+        done = self.studio(self.installer(version="27.0.1.0"), INSTALLS="", ok=False)  # it was closed halfway
+        self.assertIn("wasn't installed", done.stderr)
+        fonts = self.fl / "drive_c/windows/Fonts"
+        self.assertEqual({f.name: f.read_text() for f in fonts.iterdir()}, {
+            "arial.ttf": "Arial", "arialbd.ttf": "Arial:bold", "verdana.ttf": "Verdana", "msgothic.ttc": "Noto Sans CJK JP"})
+        settings = (self.fl / "user.reg").read_text()
+        self.assertTrue(settings.startswith("Windows Registry Editor Version 5.00\n\n"))
+        self.assertIn('[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\msedgewebview2.exe]\n"Version"="win8"\n', settings)
+        for port in ("PipeWire-System", "PipeWire-RT-Event"):
+            self.assertIn(f'[HKEY_CURRENT_USER\\Software\\Image-Line\\FL Studio 27\\Devices\\MIDI input\\{port} - input]\n'
+                          '"Enabled"="0"\n"ConnectionCounter"="1"\n"IDString"="-"\n"Port"="-1"\n"ScriptFolder"=""\n"Type"="0"\n', settings)
+        self.assertFalse(self.menu.exists())
+        self.assertIn("isn't installed yet", self.studio(ok=False).stderr)
+
+    def test_a_newer_one_takes_over(self):
+        self.studio(self.installer())
+        newer = self.FOLDER.replace("2026", "2027")
+        self.studio(self.installer(version="27.0.0.0"), INSTALLS=f"flstudio_win64.exe|{newer}/FL64.exe")
+        self.log.write_text("")
+        self.studio()
+        self.assertIn(newer, self.logged("wine ")[0])
+        self.assertEqual((self.fl / "winetricks.log").read_text(), "dxvk\n", "it was fetched twice")
+
+    def test_no_internet_for_dxvk_doesnt_stop_it(self):
+        self.program(self.bin / "winetricks", "#!/bin/bash\nexit 1\n")
+        done = self.studio(self.installer())
+        self.assertIn("WARNING: DXVK couldn't be downloaded", done.stderr)
+        self.assertTrue(self.menu.exists())
+
+    def test_a_wine_that_doesnt_start_is_said(self):
+        self.assertIn("Wine couldn't start", self.studio(self.installer(), ok=False, NO_WINE="1").stderr)
+        self.assertEqual(self.logged("wine "), [])
+
+    def test_the_wrong_file_is_refused_before_anything_starts(self):
+        for wrong in (self.installer("synth.exe", product="Some Synth"), self.installer("mobile.exe", product="FL Studio Mobile"),
+                      self.file(self.downloads / "odd.exe", b"ProductName: FL Studio"), self.zip("flstudio.zip", "Setup.exe"), self.downloads,
+                      self.downloads / "gone.exe"):
+            self.assertIn("isn't FL Studio's installer", self.studio(wrong, ok=False).stderr, wrong)
+        self.assertFalse(self.fl.exists())
+        self.assertEqual(self.log.read_text(), "")
+
+    def test_an_installer_that_leaves_something_open_can_be_skipped(self):
+        with subprocess.Popen([str(AUDIO / "khione-fl-studio"), str(self.installer("flstudio stays-open.exe"))],
+                              env={**self.env, "INSTALLS": self.INSTALLS}, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as tool:
+            line = ""
+            while not line.startswith(":: Waiting for "):
+                line = tool.stdout.readline()
+                self.assertTrue(line)
+            time.sleep(0.3)
+            tool.send_signal(signal.SIGUSR1)
+            started = time.monotonic()
+            self.assertEqual(tool.wait(timeout=15), 0)
+            self.assertLess(time.monotonic() - started, 10)
+        self.assertTrue(self.menu.exists())
+
+    def test_plugins_are_added_to_it_and_not_to_bitwig(self):
+        self.studio(self.installer())
+        self.log.write_text("")
+        setup = self.file(self.downloads / "Synth Setup.exe")
+        out = self.vst("install", "FL Studio", setup, self.file(self.downloads / "a.dll"), self.zip("b.zip", "Win64/b.vst3")).stdout
+        self.assertIn("press Find installed plugins", out.splitlines()[-1])
+        common = self.fl / "drive_c/Program Files/Common Files"
+        self.assertTrue((common / "VST2/a.dll").is_file(), "FL Studio doesn't look in the folder Bitwig's go to")
+        self.assertTrue((common / "VST3/b.vst3").is_file())
+        self.assertEqual(self.logged("wine "), [f"wine fl-studio {setup}"])
+        self.assertEqual(self.logged("yabridgectl") + self.logged("flatpak"), [])
+        self.assertEqual(self.listed(), ["fl-studio\t\t"])
+        self.assertIn("listed in FL Studio itself", self.vst("list").stdout)
+
+    def test_a_maker_of_that_name_is_a_bottle_until_its_installed(self):
+        self.vst("install", "FL Studio", self.file(self.downloads / "a.clap"))
+        self.assertEqual(self.listed(), ["vst-fl-studio\ta\tCLAP"])
+
+    def test_removing_it_leaves_songs_and_other_plugins(self):
+        self.bottle("vst-x", "VST2/a.dll")
+        self.vst("sync")
+        self.studio(self.installer())
+        song = self.file(self.home / "Documents/Image-Line/FL Studio/Projects/song.flp")
+        (self.fl / "drive_c/users/me").mkdir(parents=True)
+        (self.fl / "drive_c/users/me/Documents").symlink_to(self.home / "Documents")
+        self.vst("remove", "FL Studio", ok=False)  # nobody there to say yes
+        self.assertTrue(self.fl.exists())
+        self.assertIn("Your songs are still in Documents", self.vst("remove", "fl-studio", "--yes").stdout)
+        self.assertEqual(self.logged("wineserver"), ["wineserver -k"])
+        self.assertFalse(self.fl.exists() or self.menu.exists())
+        self.assertTrue(song.exists())
+        self.assertEqual(self.listed(), ["vst-x\ta\tVST2"])
+        self.vst("remove", "fl-studio", "--yes", ok=False)
+
+
 class InstalledWithKhione(unittest.TestCase):
     """The installer's part, with stand-ins for everything that changes the system."""
     PROGRAMS = {
@@ -501,7 +649,7 @@ except ImportError:
 
 
 @unittest.skipUnless(PySide6, "PySide6 isn't installed")
-class TheWindow(Bottles):
+class TheWindow(WithFLStudio):
     @classmethod
     def setUpClass(cls):
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -517,6 +665,7 @@ class TheWindow(Bottles):
     def setUp(self):
         super().setUp()
         self.plugins.ENGINE, self.plugins.MIKU = str(AUDIO / "khione-vst"), str(AUDIO / "khione-vst-miku")
+        self.plugins.FL_STUDIO = str(AUDIO / "khione-fl-studio")
         self.old_env = dict(os.environ)
         self.addCleanup(lambda: (os.environ.clear(), os.environ.update(self.old_env)))
         os.environ.update(self.env)
@@ -644,6 +793,47 @@ class TheWindow(Bottles):
         self.assertEqual(window.process.program(), self.plugins.MIKU)
         self.wait(lambda: window.process is None)
         self.assertEqual(window.step.text(), "That didn't work")
+
+    def test_fl_studio_from_choosing_the_file_to_removing_it(self):
+        from PySide6.QtWidgets import QMessageBox
+        os.environ["INSTALLS"] = self.INSTALLS
+        window = self.plugins.Window()
+        self.choosing()
+        window.choose_fl_studio()  # closed without choosing
+        self.assertIsNone(window.process)
+        self.choosing(self.installer())
+        window.choose_fl_studio()
+        self.wait(lambda: window.process is None)
+        self.assertEqual(window.step.text(), "FL Studio is ready")
+        self.assertTrue(window.hint.text().endswith("sign in to Image-Line."))
+        window.show_plugins()
+        self.assertEqual([window.tree.topLevelItem(0).text(n) for n in (0, 1)],
+                         ["FL Studio", "its plugins are listed in FL Studio itself"])
+        self.choosing(self.file(self.downloads / "Setup.exe"), maker=("FL Studio", True))
+        window.choose_files()
+        self.assertIn("choose FL Studio", self.asked.call_args[0][2])
+        self.assertIn("FL Studio", self.asked.call_args[0][3])
+        self.wait(lambda: window.process is None)
+        self.assertEqual(window.step.text(), "Added to FL Studio")
+        self.assertIn("press Find installed plugins", window.hint.text())
+        window.show_plugins()
+        window.tree.topLevelItem(0).setSelected(True)
+        with mock.patch.object(QMessageBox, "warning", return_value=QMessageBox.StandardButton.Yes) as asked:
+            window.remove_button.click()
+        self.assertIn("Your songs, in Documents, stay", asked.call_args[0][2])
+        self.wait(lambda: window.process is None)
+        self.assertEqual(window.step.text(), "Removed FL Studio")
+        window.show_plugins()
+        self.assertEqual(window.makers, {})
+
+    def test_its_installer_isnt_taken_for_a_plugin(self):
+        window = self.plugins.Window()
+        self.choosing(self.installer("FLStudio_win64_27.0.exe", product="Something Else"))
+        window.choose_files()
+        self.asked.assert_not_called()
+        self.assertEqual(window.process.program(), self.plugins.FL_STUDIO)
+        self.wait(lambda: window.process is None)
+        self.assertTrue(window.hint.text().startswith("That isn't FL Studio's installer"))
 
     def test_closing_halfway_asks_and_stops_it(self):
         from PySide6.QtWidgets import QMessageBox

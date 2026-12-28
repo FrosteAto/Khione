@@ -269,6 +269,18 @@ class Others(unittest.TestCase):
         for url, wanted in scripts:
             self.assertEqual(base64.b64encode(hashlib.sha384(ask(url)[2]).digest()).decode(), wanted, url)
 
+    @unittest.skipUnless(shutil.which("7z"), "needs 7z")
+    def test_fl_studios_installer_is_still_recognised(self):
+        """Its newest one, by what khione-fl-studio looks for. That's in the first part of the file."""
+        status, _, start = ask("https://support.image-line.com/redirect/flstudio_win_installer", {"Range": "bytes=0-399999"})
+        self.assertEqual((status, len(start)), (206, 400000))
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "flstudio.exe"
+            file.write_bytes(start)
+            about = subprocess.run(["7z", "l", file], capture_output=True, text=True, check=False).stdout.splitlines()
+        self.assertIn("ProductName: FL Studio", about)
+        self.assertRegex(next(line for line in about if line.startswith("ProductVersion: ")), r"^ProductVersion: \d\d\.")
+
     def test_jellyfins_plugins(self):
         path = REPO / "payload/editions/server/jellyfin-plugins/khione-jellyfin-plugins"
         loader = importlib.machinery.SourceFileLoader("khione_jellyfin_plugins", str(path))

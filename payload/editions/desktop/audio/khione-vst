@@ -18,6 +18,8 @@ khione-vst: Windows plugins for Bitwig, one bottle per plugin maker.
   khione-vst sync                        connect every bottle's plugins to Bitwig again
   khione-vst remove <maker>              delete a maker's bottle and its plugins
 
+Once FL Studio is installed, "FL Studio" as the maker adds a plugin to it, or removes it.
+
 The same with a window: open "Windows Plugins" from KRunner.
 USAGE
 }
@@ -41,6 +43,8 @@ is_windows_plugin() {
   fi
 }
 
+dll_folder="Program Files/Steinberg/VstPlugins"
+
 # Copy a bare plugin to where its kind belongs in the bottle.
 copy_plugin() {
   local file="$1" folder dest base
@@ -49,7 +53,7 @@ copy_plugin() {
   case "${file,,}" in
     *.vst3) folder="Program Files/Common Files/VST3" ;;
     *.clap) folder="Program Files/Common Files/CLAP" ;;
-    *) folder="Program Files/Steinberg/VstPlugins" ;;
+    *) folder="$dll_folder" ;;
   esac
   dest="$(find "$WINEPREFIX/drive_c" -maxdepth 4 -type d -ipath "$WINEPREFIX/drive_c/$folder" -print -quit)"
   dest="${dest:-$WINEPREFIX/drive_c/$folder}"
@@ -126,12 +130,21 @@ cmd_install() {
   shift
   for file in "$@"; do [[ -e "$file" ]] || die "no such file: $file"; done
 
-  prepare_bottle "$name" || die "the bottle $name isn't ready."
-  use_bottle_wine "$name" || die "the bottle $name isn't ready."
-  before="$(bridged_plugins)"
+  if is_fl_studio "$name"; then
+    use_fl_studio_wine
+    dll_folder="Program Files/Common Files/VST2"  # where FL Studio looks
+  else
+    prepare_bottle "$name" || die "the bottle $name isn't ready."
+    use_bottle_wine "$name" || die "the bottle $name isn't ready."
+    before="$(bridged_plugins)"
+  fi
 
   allow_stop_waiting
   for file in "$@"; do install_file "$(realpath -- "$file")"; done
+  if is_fl_studio "$name"; then
+    say "Added to FL Studio. In its Options menu, choose Manage plugins, then press Find installed plugins"
+    return 0
+  fi
   # Some installers hand over to a second one and close.
   wineserver -w &
   wait_for $!
@@ -171,17 +184,35 @@ cmd_list() {
       fi
     fi
   done < <(vst_bottles)
+  is_fl_studio vst-fl-studio || return 0
+  if [[ "${1:-}" == --plain ]]; then
+    printf 'fl-studio\t\t\n'
+  else
+    printf 'fl-studio\n  its plugins are listed in FL Studio itself\n'
+  fi
 }
 
 cmd_remove() {
-  local name answer
+  local name answer folder
   [[ $# -ge 1 ]] || { usage >&2; exit 2; }
-  name="$(bottle_name "$1")" && bottle_exists "$name" || die "there's no maker called \"$1\"."
+  name="$(bottle_name "$1")" || die "there's no maker called \"$1\"."
+  if is_fl_studio "$name"; then
+    folder="$FL_STUDIO"
+  else
+    bottle_exists "$name" || die "there's no maker called \"$1\"."
+    folder="$BOTTLES_DIR/$name"
+  fi
   if [[ "${2:-}" != --yes ]]; then
-    read -r -p "Delete $BOTTLES_DIR/$name and everything in it? [y/N] " answer
+    read -r -p "Delete $folder and everything in it? [y/N] " answer
     [[ "$answer" == [Yy]* ]] || die "nothing was deleted."
   fi
   say "Removing ${name#vst-}"
+  if is_fl_studio "$name"; then
+    (use_fl_studio_wine && wineserver -k) || true
+    rm -rf -- "${FL_STUDIO:?}" "$FL_STUDIO_MENU"
+    say "Removed FL Studio. Your songs are still in Documents"
+    return 0
+  fi
   if (use_bottle_wine "$name") 2>/dev/null; then
     (use_bottle_wine "$name" && wineserver -k) || true
   fi

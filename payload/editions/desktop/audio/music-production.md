@@ -1,6 +1,6 @@
 # Music production on Khione
 
-Khione comes with **Bitwig Studio**, which runs on Linux by itself. Many plugins (VSTs) are only made for Windows. The **Windows Plugins** window installs those and connects them to Bitwig.
+Khione comes with **Bitwig Studio**, which runs on Linux by itself. If you'd rather use **FL Studio**, there's [a button for that](#fl-studio). Many plugins (VSTs) are only made for Windows. The **Windows Plugins** window installs those and connects them to Bitwig.
 
 ## Add a Windows plugin
 
@@ -30,7 +30,23 @@ It needs about 17 GB of free space while it installs, and keeps 11 GB of it. Mik
 
 **Start her at bar 2 or later.** Piapro Studio needs a short run-up before it can sing, so anything in the first two beats is silent.
 
+## FL Studio
+
+1. Download the Windows installer from image-line.com/fl-studio/download. It's about 1 GB, and you don't need an account for it.
+2. Open **Install FL Studio** from Khione Hub or KRunner and choose the file.
+3. Go through FL Studio's own installer, and keep the folders it suggests. It takes about ten minutes, and 4 GB.
+
+After that, **FL Studio** is in the menu like any other program. It's a trial until you press **Unlock FL Studio** in it and sign in to your Image-Line account. In a trial you can save a song, but not open it again until you've unlocked it.
+
+- **Your songs** are in `Documents/Image-Line`.
+- **A newer version:** download its installer and do the same again. Your settings and songs stay.
+- **Wine looks after itself.** FL Studio runs on Arch's own Wine, which comes with Arch's updates. If FL Studio stops working right after one, **Undo Arch's Update** in Khione Hub puts the old one back.
+- **Adding a plugin to it:** add it in Windows Plugins and choose **FL Studio** as its maker. In FL Studio, open Options, then Manage plugins, and press **Find installed plugins**. A plugin you added for Bitwig isn't in FL Studio by itself.
+- **Removing it:** choose **FL Studio** in Windows Plugins and press **Remove…**. Your songs stay.
+
 ## How it fits together
+
+This is about the plugins for Bitwig. FL Studio has a Wine of its own.
 
 - **Each maker gets its own bottle**, a small separate Windows made by the Bottles app and named `vst-<maker>`. A broken installer or licence tool can only break its own maker's plugins.
 - **yabridge** makes a Linux copy of each plugin where Bitwig looks: `~/.vst/yabridge`, `~/.vst3/yabridge` and `~/.clap/yabridge`.
@@ -60,4 +76,5 @@ khione-vst list
 khione-vst sync                                           # the Reconnect button
 khione-vst remove surge
 khione-vst-miku ~/Downloads/miku.zip
+khione-fl-studio ~/Downloads/flstudio_win64.exe          # without a file, it opens FL Studio
 ```

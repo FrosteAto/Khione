@@ -1,8 +1,8 @@
 #!/usr/bin/python3 -I
 """Windows Plugins: add and remove Windows plugins for Bitwig, with a window.
 
-Opened from KRunner. Everything it does, it does by running khione-vst or
-khione-vst-miku and showing the lines they start with ":: ".
+Opened from KRunner. Everything it does, it does by running khione-vst, khione-vst-miku
+or khione-fl-studio and showing the lines they start with ":: ".
 """
 
 import os
@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 ENGINE = os.environ.get("KHIONE_VST", "/usr/local/bin/khione-vst")
 MIKU = os.environ.get("KHIONE_VST_MIKU", "/usr/local/bin/khione-vst-miku")
+FL_STUDIO = os.environ.get("KHIONE_FL_STUDIO", "/usr/local/bin/khione-fl-studio")
 TITLE = "Windows Plugins"
 IN_BITWIG = "Bitwig finds it by itself, even while it's open. If it doesn't, start Bitwig again."
 KINDS = ("exe", "msi", "zip", "7z", "rar", "vst3", "clap", "dll")
@@ -33,6 +34,8 @@ NOT_A_NAME = re.compile(
 
 
 def display_name(bottle):
+    if bottle == "fl-studio":
+        return "FL Studio"
     return bottle.removeprefix("vst-").replace("-", " ").title()
 
 
@@ -153,7 +156,9 @@ class Window(QWidget):
         self.makers = read_plugins(listed.stdout)
         self.tree.clear()
         for bottle, plugins in self.makers.items():
-            maker = QTreeWidgetItem(self.tree, [display_name(bottle), "" if plugins else "no plugins connected"])
+            maker = QTreeWidgetItem(self.tree, [
+                display_name(bottle), "" if plugins else
+                "its plugins are listed in FL Studio itself" if bottle == "fl-studio" else "no plugins connected"])
             maker.setData(0, Qt.ItemDataRole.UserRole, bottle)
             maker.setIcon(0, QIcon.fromTheme("folder-sound"))
             for plugin, kinds in plugins.items():
@@ -188,12 +193,16 @@ class Window(QWidget):
             self.add_files(files)
 
     def add_files(self, files):
+        if re.match(r"flstudio.*\.exe$", Path(files[0]).name, re.I):
+            self.run([FL_STUDIO, files[0]])
+            return
         makers = [display_name(b) for b in self.makers]
         suggestion = suggest_maker(files[0], makers)
         choices = [suggestion] + [m for m in makers if m != suggestion]
         maker, ok = QInputDialog.getItem(
             self, TITLE, f"Who makes {Path(files[0]).name}?\n\n"
-            "Each maker gets its own bottle, so they can't break each other's plugins.",
+            "Each maker gets its own bottle, so they can't break each other's plugins."
+            + ("\nTo use it in FL Studio and not in Bitwig, choose FL Studio." if "fl-studio" in self.makers else ""),
             choices, 0, True)
         if ok and maker.strip():
             self.run([ENGINE, "install", maker.strip(), *files])
@@ -204,14 +213,24 @@ class Window(QWidget):
         if file:
             self.run([MIKU, file])
 
+    def choose_fl_studio(self):
+        file, _ = QFileDialog.getOpenFileName(
+            self, "Choose the FL Studio installer from image-line.com", downloads(), "Installers (*.exe *.EXE)")
+        if file:
+            self.run([FL_STUDIO, file])
+
     def remove_selected(self):
         bottle = self._selected_bottle()
         name = display_name(bottle)
         plugins = "".join(f"\n  • {p}" for p in self.makers[bottle])
+        question = (f"Remove {name} and everything in its bottle?{plugins}\n\n"
+                    "This deletes the plugins, any presets saved in the bottle and any licence activated in it. "
+                    "It can't be undone.")
+        if bottle == "fl-studio":
+            question = ("Remove FL Studio?\n\nThis closes and deletes FL Studio, its settings and the plugins "
+                        "you added to it. Your songs, in Documents, stay.")
         answer = QMessageBox.warning(
-            self, TITLE, f"Remove {name} and everything in its bottle?{plugins}\n\n"
-            "This deletes the plugins, any presets saved in the bottle and any licence activated in it. "
-            "It can't be undone.",
+            self, TITLE, question,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel)
         if answer == QMessageBox.StandardButton.Yes:
@@ -269,11 +288,11 @@ class Window(QWidget):
         self.done_button.show()
         self.done_button.setFocus()
         if code == 0:
-            if self.last_step.startswith("Added"):
+            if self.last_step.startswith("Added: "):
                 self.hint.setText(IN_BITWIG)
             return
         self.step.setText("That didn't work")
-        reason = re.sub(r"^khione-vst(-miku)?: ", "", self.last_line)
+        reason = re.sub(r"^khione-[a-z-]+: ", "", self.last_line)
         self.hint.setText(reason[:1].upper() + reason[1:])
         self.details.setChecked(True)
 
@@ -315,6 +334,8 @@ def main():
     window.show()
     if sys.argv[1:] == ["--miku"]:
         window.choose_miku()
+    elif sys.argv[1:] == ["--fl-studio"]:
+        window.choose_fl_studio()
     elif sys.argv[1:]:
         window.add_files([os.path.abspath(f) for f in sys.argv[1:]])
     return app.exec()

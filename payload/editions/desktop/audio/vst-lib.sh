@@ -1,5 +1,6 @@
 # shellcheck shell=bash
-# vst-lib.sh: shared by khione-vst, khione-vst-miku and khione-vst-wineloader.
+# vst-lib.sh: shared by khione-vst, khione-vst-miku, khione-vst-wineloader and
+# khione-fl-studio.
 # Installed to /usr/local/lib/khione/vst-lib.sh.
 #
 # Windows plugins live in Bottles, one bottle per plugin maker, named
@@ -18,6 +19,20 @@ VST_RUNNER="kron4ek-wine-9.21-staging-amd64"
 VST_RUNNER_URL="https://github.com/Kron4ek/Wine-Builds/releases/download/9.21/wine-9.21-staging-amd64.tar.xz"
 VST_RUNNER_SHA256="bf94c1f3271e6e8d7faf259ecaf3043ba01986191473350b4e4d3c3e344809ce"
 VST_RUNNER_TOPDIR="wine-9.21-staging-amd64"
+
+# FL Studio isn't a bottle: it needs a newer Wine than the plugins can have. The
+# other tools call it fl-studio.
+FL_STUDIO="${XDG_DATA_HOME:-$HOME/.local/share}/khione/fl-studio"
+# shellcheck disable=SC2034  # the other two write and remove it
+FL_STUDIO_MENU="${XDG_DATA_HOME:-$HOME/.local/share}/applications/khione-fl-studio.desktop"
+
+is_fl_studio() { [[ "$1" == vst-fl-studio && -d "$FL_STUDIO" ]]; }
+
+# From here on, wine, wineserver and winetricks work on FL Studio, with Arch's
+# Wine. Installers don't get to add to the menu or take over kinds of files.
+use_fl_studio_wine() {
+  export WINEPREFIX="$FL_STUDIO" WINEDEBUG=-all WINEDLLOVERRIDES=winemenubuilder.exe=d
+}
 
 # A step the person should see. The window shows these lines and keeps the
 # rest under "Details".
@@ -68,6 +83,11 @@ use_bottle_wine() {
   export WINEPREFIX="$BOTTLES_DIR/$1"
   export PATH="${wine%/*}:$PATH"
   export WINE="$wine" WINELOADER="$wine" WINESERVER="${wine%/*}/wineserver"
+}
+
+winetricks_once() {
+  grep -Fxqs "$1" "$WINEPREFIX/winetricks.log" && return 0
+  WINEDEBUG=-all winetricks -q "$1"
 }
 
 bottles_cli() { flatpak run --command=bottles-cli "$BOTTLES_APP" "$@"; }
@@ -225,16 +245,16 @@ connect_plugins() {
   yabridgectl sync --no-verify
 }
 
-# Run a Windows program in the bottle that use_bottle_wine chose. An installer
-# can leave something running for ever, so SIGUSR1 (the window's "I've finished"
+# Run a Windows program in the bottle that use_bottle_wine chose, with any options
+# it should get. An installer can leave something running for ever, so SIGUSR1 (the window's "I've finished"
 # button) or Ctrl+C stops the waiting, without closing the program.
 stop_waiting=""
 allow_stop_waiting() { trap 'stop_waiting=1' USR1 INT; }
 wait_for() { if [[ -z "$stop_waiting" ]]; then wait "$1" || true; fi; }
 
 run_installer() {
-  local -a cmd=(wine "$1")
-  if [[ "${1,,}" == *.msi ]]; then cmd=(wine msiexec /i "$1"); fi
+  local -a cmd=(wine "$@")
+  if [[ "${1,,}" == *.msi ]]; then cmd=(wine msiexec /i "$@"); fi
   # The window offers its "I've finished" button while the step starts with "Waiting for".
   say "Waiting for the installer $(basename "$1"). Go through its windows and keep the folders it suggests"
   WINEDEBUG=-all "${cmd[@]}" &

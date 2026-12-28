@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install FL Studio
+Comment=Install or update FL Studio with the installer from image-line.com
+Exec=/usr/local/bin/khione-plugins --fl-studio
+Icon=audio-x-generic
+Categories=AudioVideo;Audio;
+Keywords=fl;flstudio;fruity;loops;image-line;daw;

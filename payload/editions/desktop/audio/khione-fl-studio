@@ -1,0 +1,99 @@
+#!/bin/bash
+# khione-fl-studio: FL Studio, on Arch's own Wine. Arch's updates keep that new,
+# so no version of Wine or FL Studio is written down here.
+#
+#   khione-fl-studio              open it
+#   khione-fl-studio <installer>  install or update it, with the installer from
+#                                 image-line.com. Anything after that goes to the
+#                                 installer: /S installs without its windows
+#
+# The window does the same: open "Install FL Studio" from KRunner. khione-vst
+# adds plugins to it, and removes it.
+set -euo pipefail
+# shellcheck source=vst-lib.sh
+source "${KHIONE_VST_LIB:-/usr/local/lib/khione/vst-lib.sh}"
+
+die() { echo "khione-fl-studio: $*" >&2; exit 1; }
+
+# The newest one that's installed, or nothing.
+program() {
+  find "$FL_STUDIO/drive_c/Program Files/Image-Line" -mindepth 2 -maxdepth 2 -name FL64.exe 2>/dev/null |
+    sort -V | tail -n 1 || true
+}
+
+use_fl_studio_wine
+
+# Its website can answer with a flstudio:// link, for signing in.
+if [[ $# -eq 0 || "$1" == flstudio:* ]]; then
+  found="$(program)"
+  [[ -n "$found" ]] || die "FL Studio isn't installed yet. Open Install FL Studio from KRunner."
+  exec wine "$found" "$@"
+fi
+
+about="$(7z l -- "$1" 2>/dev/null || true)"
+version="$(sed -nE '/^ProductVersion: [0-9]/{s/^[^0-9]*([0-9]+).*/\1/p;q}' <<<"$about")"
+if [[ -z "$version" ]] || ! grep -Fxq "ProductName: FL Studio" <<<"$about"; then
+  die "that isn't FL Studio's installer. Get the one for Windows from image-line.com."
+fi
+installer="$(realpath -- "$1")"
+shift
+
+# All of this comes before the installer, because FL Studio's first start already needs it.
+say "Getting Wine ready for FL Studio (a minute)"
+mkdir -p "$FL_STUDIO"
+wineboot -u || die "Wine couldn't start. Update this PC, then try again."
+winetricks_once dxvk ||
+  echo "WARNING: DXVK couldn't be downloaded, so some plugins' windows may look frozen. Install FL Studio once more to try again." >&2
+
+# FLEX and others don't open without these.
+for font in arial.ttf=Arial arialbd.ttf=Arial:bold verdana.ttf=Verdana "msgothic.ttc=Noto Sans CJK JP"; do
+  cp -- "$(fc-match -f '%{file}' "${font#*=}")" "$FL_STUDIO/drive_c/windows/Fonts/${font%%=*}"
+done
+
+# Its online library stays black unless its browser takes the way of drawing meant for Windows 8.
+# And two of PipeWire's MIDI ports aren't instruments: FL Studio tries them on its first start,
+# and its complaints get stuck behind another window. It only believes a port with all six values.
+midi='"Enabled"="0"
+"ConnectionCounter"="1"
+"IDString"="-"
+"Port"="-1"
+"ScriptFolder"=""
+"Type"="0"'
+devices="HKEY_CURRENT_USER\\Software\\Image-Line\\FL Studio $version\\Devices\\MIDI input"
+wine regedit /S - <<REG || die "Wine couldn't be set up for FL Studio."
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\msedgewebview2.exe]
+"Version"="win8"
+
+[$devices\\PipeWire-System - input]
+$midi
+
+[$devices\\PipeWire-RT-Event - input]
+$midi
+REG
+
+allow_stop_waiting
+run_installer "$installer" "$@"
+trap - INT  # but not USR1: the window's button can still be on its way
+
+found="$(program)"
+[[ -n "$found" ]] || die "FL Studio wasn't installed. Try again, and go through its installer to the end."
+
+# A name of its own: Plasma would rather use an icon theme's "icon" than this file.
+cp -- "${found%/*}/Data/System/icon.ico" "$FL_STUDIO/fl-studio.ico" || true
+mkdir -p "${FL_STUDIO_MENU%/*}"
+cat >"$FL_STUDIO_MENU" <<MENU
+[Desktop Entry]
+Type=Application
+Name=FL Studio
+Comment=Make music
+Exec=/usr/local/bin/khione-fl-studio %u
+MimeType=x-scheme-handler/flstudio;
+Icon=$FL_STUDIO/fl-studio.ico
+Categories=AudioVideo;Audio;
+Keywords=fl;fruity;loops;daw;music;
+StartupWMClass=fl64.exe
+MENU
+update-desktop-database "${FL_STUDIO_MENU%/*}" || true  # so that browsers know about the links
+say "FL Studio is ready. Open it from KRunner or the menu, like any other program. It's a trial until you press Unlock FL Studio in it and sign in to Image-Line"

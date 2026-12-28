@@ -4,6 +4,7 @@
     "tools": [
       "khione-plugins",
       "khione-plugins-miku",
+      "khione-plugins-fl-studio",
       {
         "label": "Music Production Guide",
         "text": "Adding plugins, and what to do when one misbehaves.",

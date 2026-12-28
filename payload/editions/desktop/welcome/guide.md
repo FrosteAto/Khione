@@ -9,6 +9,8 @@ Bitwig finds the plugin by itself, even while it's open.
 
 For **Hatsune Miku V4X** and Piapro Studio, open **Install Miku for Bitwig** instead and choose the zip you got from SonicWire.
 
+For **FL Studio**, download its Windows installer from image-line.com, then open **Install FL Studio** and choose it.
+
 The full guide is at `/usr/local/share/doc/khione/music-production.md`.
 
 ## Your Khione Server

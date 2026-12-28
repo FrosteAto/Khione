@@ -2024,12 +2024,13 @@ install_audio_base() {
   # Owned by root on purpose: Windows plugins run as the user, and mustn't be able
   # to rewrite what starts them.
   sudo install -Dm644 "$audio_dir/vst-lib.sh" /usr/local/lib/khione/vst-lib.sh
-  for f in khione-vst khione-vst-miku khione-vst-wineloader khione-plugins bitwig-studio; do
+  for f in khione-vst khione-vst-miku khione-vst-wineloader khione-fl-studio khione-plugins bitwig-studio; do
     sudo install -Dm755 "$audio_dir/$f" "/usr/local/bin/$f"
   done
   sudo install -Dm644 "$audio_dir/music-production.md" /usr/local/share/doc/khione/music-production.md
   sudo install -Dm644 -t /usr/share/applications \
-    "$audio_dir/khione-plugins.desktop" "$audio_dir/khione-plugins-miku.desktop"
+    "$audio_dir/khione-plugins.desktop" "$audio_dir/khione-plugins-miku.desktop" \
+    "$audio_dir/khione-plugins-fl-studio.desktop"
   sed "s/@@ARCH_USER@@/$arch_user/g" "$audio_dir/yabridge-sync.hook" \
     | sudo install -Dm644 /dev/stdin /etc/pacman.d/hooks/khione-yabridge-sync.hook
 

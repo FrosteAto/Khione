@@ -1,5 +1,6 @@
 """Using the features that aren't only the Server's."""
 import json
+import re
 import time
 
 from .. import PASSWORD, USER
@@ -124,6 +125,43 @@ def every_app(m):
     if problems:
         raise Wrong(" | ".join(problems))
     return f"{len(entries)} apps" + (f", but only at the second try: {', '.join(slow)}" if slow else "")
+
+
+@check("FL Studio's newest version installs, opens and can be removed", "features", only=("desktop",))
+def fl_studio(m):
+    """With today's Wine, too: nothing in Khione says which version of either it should be."""
+    file, song = f"{HOME}/Downloads/flstudio.exe", f"{HOME}/Documents/Image-Line/song.flp"
+    code, said = m.as_user(f"curl -fsSLo {file} https://support.image-line.com/redirect/flstudio_win_installer", 1800)
+    if code:
+        raise Wrong(f"Its installer couldn't be downloaded: {said[-200:]}")
+    code, said = in_desktop(m, f"khione-fl-studio {file} /S 2>&1", 1800)
+    if code or "WARNING" in said:
+        raise Wrong(said[-300:])
+
+    def shown():
+        """Also the windows that aren't in the taskbar, such as its complaints."""
+        return [title for title in in_desktop(m, """
+          for id in $(xprop -root _NET_CLIENT_LIST | sed 's/.*# //; s/,//g'); do
+            xprop -id "$id" -notype WM_CLASS | grep -qi fl64.exe && xprop -id "$id" -notype _NET_WM_NAME | cut -sd'"' -f2
+          done""")[1].splitlines() if title]
+    scopes, until = start(m, "gtk-launch khione-fl-studio"), time.monotonic() + 120
+    while not any(title.startswith("Welcome to FL Studio") for title in shown()) and time.monotonic() < until:
+        time.sleep(2)
+    time.sleep(10)
+    titles = shown()
+    m.screenshot("fl-studio.png")
+    close(m, scopes)
+    if not any(title.startswith("Welcome to FL Studio") for title in titles):
+        raise Wrong(f"It didn't get as far as its welcome window. Its windows: {', '.join(titles) or 'none'}. See fl-studio.png")
+    wrong_if([title for title in titles if not re.match(r"(Welcome to )?FL Studio", title)], "It opened with more than its own two windows")
+    m.as_user(f"touch {song}")
+    code, said = in_desktop(m, "khione-vst remove 'FL Studio' --yes")
+    left = m.lines(f"ls -d {HOME}/.local/share/khione/fl-studio {HOME}/.local/share/applications/khione-fl-studio.desktop 2>/dev/null; pgrep -af '[.]exe'")
+    if code or left:
+        raise Wrong(f"It wasn't removed: {said[-200:]} {', '.join(left)}")
+    if m.run(f"test -e {song}")[0]:
+        raise Wrong("Removing it took the songs too")
+    m.as_user(f"rm -rf {file} {HOME}/Documents/Image-Line")
 
 
 @check("Krita has its own brushes, and Khione's", "features", only=("desktop",))
