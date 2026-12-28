@@ -26,7 +26,7 @@ EDITIONS = ("desktop", "server", "node", "ulw")
 
 # What a system has before Khione's own packages: Arch's base, base-devel and git.
 BASIC = """
-[ awk base64 basename bash cat chgrp chmod chown cmp cp cut date diff dirname du env expr find gawk getent grep groupadd
+[ awk base64 basename bash cat chgrp chmod chown cmp cp cut date diff dirname du env expr find flock gawk getent grep groupadd
 gzip head id install ln ls mkdir mkfifo mktemp mv nl nproc openssl paste pwd python python3 readlink realpath rm rmdir sed
 seq setpriv setsid sh sha256sum sort stat stdbuf systemd-sysusers tac tail tar tee test timeout touch tr true uname uniq unlink
 useradd usermod vercmp visudo wc which whoami xargs xz

@@ -4,9 +4,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SECURITY = Path(__file__).resolve().parents[2] / "payload/common/lib/security.sh"
+LIB = Path(__file__).resolve().parents[2] / "payload/common/lib"
 INSTALL = """
-source <(sed "s#/usr/local/bin#$ROOT#g; s#/etc/systemd/system#$ROOT#g" "$SECURITY")
+source <(sed "s#/usr/local/bin#$ROOT#g; s#/etc/systemd/system#$ROOT#g" "$LIB/common.sh" "$LIB/security.sh")
 sudo() { "$@"; }
 systemctl() { :; }
 systemctl_live() { :; }
@@ -28,7 +28,7 @@ class Dns(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        self.env = {"PATH": f"{self.root}:/usr/bin", "ROOT": str(self.root), "SECURITY": str(SECURITY)}
+        self.env = {"PATH": f"{self.root}:/usr/bin", "ROOT": str(self.root), "LIB": str(LIB)}
         self.run_it(["bash", "-c", INSTALL])
         (self.root / "nmcli").write_text(NMCLI)
         (self.root / "nmcli").chmod(0o755)

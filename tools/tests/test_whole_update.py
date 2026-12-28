@@ -142,6 +142,10 @@ class Updated:
         expected = ("authorized_keys is empty",)
         self.assertEqual([note for note in self.status["notes"] if not any(each in note for each in expected)], [])
 
+    def test_what_finishes_an_update_that_stops_goes_in_first(self):
+        first = next(call for call in self.calls if re.search(r"^sudo install .*/usr/local/bin/\S", call))
+        self.assertIn("/khione-update ", first)
+
     def test_it_leaves_alone_what_only_a_first_install_does(self):
         for never in ("reboot", "ufw default", "ufw --force", "informant read", "aide --init", "pacman -Rns", "pipx ",
                       "systemctl restart greetd", "systemctl try-restart greetd", "systemctl --user restart plasma"):

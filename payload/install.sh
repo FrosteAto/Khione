@@ -248,6 +248,10 @@ if ! updating || ((${#FLATPAK_PACKAGES[@]})); then
     echo "WARNING: couldn't add Flathub, where Flatpak apps come from. Add it with: flatpak remote-add flathub https://flathub.org/repo/flathub.flatpakrepo"
 fi
 
+# Before anything that takes long: if an update stops, this is what somebody finishes it with.
+install_window_library "$REPO_ROOT/common/ui"
+configure_updates "$REPO_ROOT/common/updates"
+
 section "Installing AUR packages"
 configure_package_builds
 if ! updating || ((${#AUR_PACKAGES[@]})); then
@@ -258,7 +262,6 @@ fi
 section "Installing Flatpak packages"
 install_flatpak_packages FLATPAK_PACKAGES
 
-install_window_library "$REPO_ROOT/common/ui"
 configure_package_tidying "$REPO_ROOT/common/packages"
 
 section "Configuring services and firewall"
@@ -363,8 +366,6 @@ fi
 # Every edition has its own steps and tools in editions/<mode>/welcome.
 install_welcome_and_hub "$ARCH_USER" "$REPO_ROOT/common" "$REPO_ROOT/editions/$MODE_NAME/welcome"
 configure_dashboard_launcher "$ARCH_USER" "${DASHBOARD_LAUNCHER_DIR_REL:+$REPO_ROOT/$DASHBOARD_LAUNCHER_DIR_REL}"
-
-configure_updates "$REPO_ROOT/common/updates"
 
 if updating; then
   log "Installed."
