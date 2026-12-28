@@ -123,7 +123,7 @@ class Packages(unittest.TestCase):
         drivers = re.search(r"^gpu_driver_packages\(\) \{\n(.*?)^\}", COMMON, re.M | re.S)[1]
         asked |= {word for words in re.findall(r"pkgs\+=\(([^)]*)\)", drivers) for word in words.split()}
         self.assertIn("vulkan-radeon", asked)
-        self.assertIn("python-pipx", asked)
+        self.assertIn("extra-cmake-modules", asked)
         self.assertEqual({name for name in asked - {"true", "yabridge"} if name not in self.gives}, set())
 
     def test_the_aurs(self):
