@@ -20,9 +20,11 @@ configure_ssh_hardening() {
   local authorized_keys="/home/$user/.ssh/authorized_keys"
   local disable_passwords="no"
   local config=/etc/ssh/sshd_config.d/99-khione-hardening.conf
+  local before
+  before="$(sudo cat "$config" 2>/dev/null || true)"
   if updating; then
     # As it was. Somebody may have added a key since, and still sign in with a password elsewhere.
-    if grep -qs "^PasswordAuthentication no" "$config"; then disable_passwords="yes"; fi
+    if grep -q "^PasswordAuthentication no" <<<"$before"; then disable_passwords="yes"; fi
   elif [[ -s "$authorized_keys" ]]; then
     disable_passwords="yes"
   else
@@ -48,8 +50,14 @@ configure_ssh_hardening() {
   if sudo sshd -t; then
     sudo systemctl reload sshd 2>/dev/null || systemctl_live restart sshd
   else
-    echo "WARNING: sshd -t rejected the new config -- reverting, nothing changed."
-    sudo rm -f "$config"
+    # The mistake may be in somebody's own settings, so the ones from before stay: without
+    # them anybody could try passwords again.
+    echo "WARNING: SSH won't take its settings, so Khione's for it are as they were. To see why: sudo sshd -t"
+    if [[ -n "$before" ]]; then
+      echo "$before" | sudo tee "$config" >/dev/null
+    else
+      sudo rm -f "$config"
+    fi
   fi
 }
 
