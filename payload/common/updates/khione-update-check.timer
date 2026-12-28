@@ -7,7 +7,7 @@ OnCalendar=daily
 # An update may have been cut off by whatever made somebody sign in again.
 OnStartupSec=1min
 Persistent=true
-RandomizedDelaySec=20min
+RandomizedDelaySec=2min
 
 [Install]
 WantedBy=timers.target

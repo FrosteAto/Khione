@@ -47,6 +47,10 @@ def in_terminal(m, line, wanted):
     return round(time.monotonic() - began)
 
 
+def from_release_page(m):
+    return f'KHIONE_SITE={m.site.address} bash -c "$(curl -fsSL {m.site.address}/latest/download/get-khione-updates.sh)"'
+
+
 def update(m):
     """The way that's right for the version it has: the line on the release page, or its own."""
     if version(m) and not m.run("test -x /usr/local/bin/khione-update")[0]:
@@ -54,7 +58,7 @@ def update(m):
         m.write(SETTINGS, f"address={m.site.address}/now/{{version}}\n")
         took = in_terminal(m, "sudo khione-update apply", "done")
     else:
-        took = in_terminal(m, f'sudo KHIONE_SITE={m.site.address} bash -c "$(curl -fsSL {m.site.address}/latest/download/get-khione-updates.sh)"', "done")
+        took = in_terminal(m, f"sudo {from_release_page(m)}", "done")
         m.write(SETTINGS, f"address={m.site.address}/now/{{version}}\n")
     m.new = version(m)
     return took
@@ -147,3 +151,29 @@ def undone(m):
     before, took = version(m), update(m)
     still_theirs(m)
     return f"back to {before}, and to {m.new} in {took // 60} min {took % 60} s"
+
+
+@check("A power cut halfway loses nothing, and it can be finished after that", "update")
+def power_cut(m):
+    """What isn't on the disk yet is lost, which only really pulling the plug shows."""
+    in_terminal(m, "sudo khione-update undo", "undone")
+    line = from_release_page(m) if m.run("test -x /usr/local/bin/khione-update")[0] else "khione-update apply"
+    m.ok(f"systemd-run --quiet --collect bash -c {quoted(line)}")
+    until = time.monotonic() + 600
+    while (now := status(m)).get("part", 0) < 0.6 or now["state"] != "running":
+        if time.monotonic() > until or now["state"] in ("done", "failed"):
+            raise Wrong(f"It never got halfway: {now.get('why') or now['state']}")
+        time.sleep(0.2)
+    m.unplug()
+    m.start()
+    m.settle()
+    m.sign_in()
+    said = m.as_user("khione-update status")[1]
+    if "stopped halfway" not in said:
+        raise Wrong(f"It says: {said}")
+    wrong_if(m.lines("find /usr/local/bin /usr/local/lib/khione /var/lib/khione/before/files -type f -empty"), "Nothing is left in")
+    opens(m, "systemd-run --user --quiet --collect /usr/local/bin/khione-updates")
+    m.run(f"pkill -u {USER} -f bin/khione-updates")
+    took = update(m)
+    still_theirs(m)
+    return f"off at “{now['now']}”, and finished in {took // 60} min {took % 60} s"

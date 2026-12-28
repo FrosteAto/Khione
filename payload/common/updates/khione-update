@@ -157,6 +157,8 @@ def start(asked):
     go to sleep or shut down in the middle, unless it's told to anyway."""
     if ku.locked():
         raise ku.Refused("Khione is already being updated.")
+    if asked.more != "undo":
+        ku.not_halfway_back()
     before = told()
     command = ["/usr/local/bin/khione-update", asked.more or "apply", *["--news-read"] * asked.news_read]
     done = subprocess.run(["systemd-run", "--quiet", "--collect", f"--unit={UNIT}", "--description=Khione's update", "systemd-inhibit",
