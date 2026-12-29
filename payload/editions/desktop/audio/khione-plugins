@@ -85,6 +85,13 @@ class Window(QWidget):
 
     # ---- the two pages ----
 
+    def only(self, title):
+        """For a button that installs one thing: never the list of plugins, before or after it."""
+        self.setWindowTitle(title)
+        self.setAcceptDrops(False)
+        self.done_button.clicked.disconnect()
+        self.done_button.clicked.connect(self.close)
+
     def _plugins_page(self):
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -312,7 +319,7 @@ class Window(QWidget):
         if self.process is None:
             return
         answer = QMessageBox.question(
-            self, TITLE, "This isn't finished yet. Stop it and close the window?",
+            self, self.windowTitle(), "This isn't finished yet. Stop it and close the window?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
             event.ignore()
@@ -326,18 +333,28 @@ def downloads():
     return QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
 
 
+# The buttons that install one thing: their .desktop file, its name, and what asks for the file.
+ONLY = {
+    "--miku": ("khione-plugins-miku", "Install Miku for Bitwig", Window.choose_miku),
+    "--fl-studio": ("khione-plugins-fl-studio", "Install FL Studio", Window.choose_fl_studio),
+}
+
+
 def main():
+    files = sys.argv[1:]
+    launcher, title, choose = ONLY.get(" ".join(files), ("khione-plugins", TITLE, None))
     app = QApplication(sys.argv[:1])
-    app.setApplicationDisplayName(TITLE)
-    app.setDesktopFileName("khione-plugins")
+    app.setApplicationDisplayName(title)
+    app.setDesktopFileName(launcher)
     window = Window()
+    if choose:
+        window.only(title)
+        choose(window)
+        if window.pages.currentIndex() == 0:
+            return 0  # closed without choosing a file
     window.show()
-    if sys.argv[1:] == ["--miku"]:
-        window.choose_miku()
-    elif sys.argv[1:] == ["--fl-studio"]:
-        window.choose_fl_studio()
-    elif sys.argv[1:]:
-        window.add_files([os.path.abspath(f) for f in sys.argv[1:]])
+    if files and not choose:
+        window.add_files([os.path.abspath(f) for f in files])
     return app.exec()
 
 

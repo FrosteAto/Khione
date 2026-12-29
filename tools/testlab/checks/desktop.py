@@ -1,6 +1,7 @@
 """Signed in: the desktop is complete and every Khione window opens."""
 import json
 import time
+from collections import Counter
 
 from ..machine import AS_USER, quoted
 from . import Wrong, check, wrong_if
@@ -51,15 +52,20 @@ def close(m, scopes):
     m.as_user(f"systemctl --user kill -s KILL {own} khione-opened.scope")
 
 
-def opens(m, command, seconds=25):
-    """Starts something, waits for its window, closes it again. Returns the window's title."""
+def opens(m, command, seconds=25, alone=False):
+    """Starts something, waits for its window, closes it again. Returns the window's title.
+    alone: a second window beside it is wrong. Some apps have a splash screen, Khione's own don't."""
+    def added():
+        return list((Counter(windows(m)) - Counter(before)).elements())
+
     before, scopes = windows(m), start(m, command)
     until, new = time.monotonic() + seconds, []
     while not new and time.monotonic() < until:
         time.sleep(1)
-        now = windows(m)
-        new = [title for title in now if now.count(title) > before.count(title)]
-    time.sleep(1)
+        new = added()
+    time.sleep(4 if alone else 1)
+    if alone:
+        new = added() or new
     said = m.text("cat /tmp/khione-opened")
     close(m, scopes)
     if "Traceback" in said:
@@ -69,6 +75,8 @@ def opens(m, command, seconds=25):
     until = time.monotonic() + 10
     while set(new) & set(windows(m)) - set(before) and time.monotonic() < until:
         time.sleep(0.5)
+    if alone and len(new) > 1:
+        raise Wrong(f"{len(new)} windows came up: {', '.join(new)}")
     return new[0]
 
 
@@ -137,12 +145,15 @@ def hub(m):
 
 @check("Every tool in Khione Hub opens", "desktop")
 def hub_tools(m):
-    problems, opened = [], 0
+    problems, opened, titles = [], 0, {}
     for tool in m.tools:
         name = tool if isinstance(tool, str) else tool["label"]
         try:
             if isinstance(tool, str):
-                opens(m, f"gtk-launch {tool}")
+                title = opens(m, f"gtk-launch {tool}", alone=True)
+                if title in titles:
+                    raise Wrong(f"It opens the same window as {titles[title]}: {title}")
+                titles[title] = tool
             elif "open" in tool:
                 target = tool["open"]
                 if m.run(f"curl -fsS -m 10 -o /dev/null {target}" if "://" in target else f"test -s {target}")[0]:

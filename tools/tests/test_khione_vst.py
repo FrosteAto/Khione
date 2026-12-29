@@ -10,6 +10,7 @@ import importlib.machinery
 import importlib.util
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -782,6 +783,48 @@ class TheWindow(WithFLStudio):
         self.wait(lambda: window.process is None)
         window.show_plugins()
         self.assertEqual(window.makers, {})
+
+    def press(self, launcher, file, use=None):
+        """What a button in Khione Hub starts, all of it. Returns the windows that were in sight when it asked for the file."""
+        from PySide6.QtWidgets import QFileDialog
+        entry = dict(line.split("=", 1) for line in (AUDIO / f"{launcher}.desktop").read_text().splitlines()[1:])
+        sights = []
+
+        def ask(*_):
+            sights.extend(self.in_sight())
+            return str(file or ""), ""
+
+        app = mock.Mock(exec=lambda: use(entry["Name"]))
+        with mock.patch.object(self.plugins, "QApplication", return_value=app), \
+                mock.patch.object(sys, "argv", shlex.split(entry["Exec"])), \
+                mock.patch.object(QFileDialog, "getOpenFileName", side_effect=ask) as asked:
+            self.plugins.main()
+        asked.assert_called_once()
+        app.setDesktopFileName.assert_called_once_with(launcher)
+        return sights
+
+    def in_sight(self):
+        return [window for window in self.app.topLevelWidgets() if window.isVisible()]
+
+    def test_the_buttons_for_miku_and_fl_studio_open_only_their_own_window(self):
+        for launcher, program in ("khione-plugins-miku", self.plugins.MIKU), ("khione-plugins-fl-studio", self.plugins.FL_STUDIO):
+            def use(name, program=program):
+                window, = self.in_sight()
+                self.assertEqual(window.windowTitle(), name)
+                self.assertEqual(window.process.program(), program)
+                self.assertFalse(window.acceptDrops())
+                self.wait(lambda: window.process is None)
+                self.assertFalse(window.tree.isVisible() or window.empty.isVisible())
+                window.done_button.click()
+                self.assertEqual(self.in_sight(), [], "Done went on to the list of plugins")
+                used.append(name)
+
+            used = []
+            with self.subTest(launcher):
+                self.assertEqual(self.press(launcher, None, use), [], "there was a window behind the question")
+                self.assertEqual((self.in_sight(), used), ([], []), "it was closed without choosing a file")
+                self.assertEqual(self.press(launcher, self.file(self.downloads / "wrong.exe"), use), [])
+                self.assertEqual(len(used), 1)
 
     def test_miku_goes_to_her_own_program(self):
         window = self.plugins.Window()

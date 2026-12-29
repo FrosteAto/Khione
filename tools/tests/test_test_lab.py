@@ -20,7 +20,7 @@ os.environ["KHIONE_TEST_LAB"] = SCRATCH.name  # never the real machines
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(REPO / "tools"))
 from testlab import DATA, EDITIONS, PASSWORD, Failed, checks, commands, installs, jobs, machine, updates, window
-from testlab.checks import common, server
+from testlab.checks import common, desktop, server
 from testlab.checks import updates as update_checks
 
 checks.load()
@@ -28,6 +28,31 @@ checks.load()
 
 def tearDownModule():
     SCRATCH.cleanup()
+
+
+class ToolsInTheHub(unittest.TestCase):
+    """The lab's look at what each button in Khione Hub opens, on a desktop that's made up."""
+
+    def look(self, **opened):
+        """opened: the windows each tool opens. Welcome is open already, as after the first sign-in."""
+        shown = ["Welcome"]
+        m = mock.Mock(tools=list(opened), text=lambda _: "")
+        with mock.patch.object(desktop, "windows", lambda _: list(shown)), \
+                mock.patch.object(desktop, "start", lambda _, command: shown.extend(opened[command.split()[-1]])), \
+                mock.patch.object(desktop, "close", lambda *_: shown.__delitem__(slice(1, None))), \
+                mock.patch.object(desktop.time, "sleep"):
+            return desktop.hub_tools(m)
+
+    def test_one_window_each(self):
+        self.assertEqual(self.look(plugins=["Plugins"], welcome=["Welcome"]), "2 tools")
+
+    def test_a_window_too_many(self):
+        with self.assertRaisesRegex(checks.Wrong, "studio: 2 windows came up: Plugins, Choose a file"):
+            self.look(studio=["Plugins", "Choose a file"])
+
+    def test_another_tools_window(self):
+        with self.assertRaisesRegex(checks.Wrong, "studio: It opens the same window as plugins: Plugins"):
+            self.look(plugins=["Plugins"], studio=["Plugins"])
 
 
 class AgentTalks(unittest.TestCase):
