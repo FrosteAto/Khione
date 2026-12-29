@@ -1,4 +1,5 @@
 """Using the features that aren't only the Server's."""
+import hashlib
 import json
 import re
 import time
@@ -185,6 +186,44 @@ def krita(m):
     there = m.lines(f"cd {HOME}/.local/share/krita && ls; ls paintoppresets")
     wrong_if([name for name in ("KRITA_RESOURCE_VERSION", "Krita_4_Default_Resources.bundle",
                                 "b)_Basic-2_Opacity_Copy.kpp") if name not in there], "Not there after opening it")
+
+
+# What a double click on a file should open, by what's in the window's title.
+OPENS_IN = {"desktop": {"txt": "Visual Studio Code", "md": "Visual Studio Code", "json": "Visual Studio Code",
+                        "pdf": "Okular", "png": "Gwenview", "mp4": "mpv"},
+            "ulw": {"txt": "Geany", "png": "Image Viewer"}}
+
+
+@check("Files open in the right app, and Dolphin shows what's in them", "features", only=("desktop", "ulw"))
+def files(m):
+    folder, plasma = f"{HOME}/Documents/khione-test", m.edition in PLASMA
+    # ULW has nothing to make a picture with, so it's an icon.
+    code, said = m.as_user(f"""set -e; mkdir -p {folder}; cd {folder}
+      echo '# Khione' | tee page.txt page.md >/dev/null; echo '{{}}' >page.json
+      cp "$(find /usr/share/icons /usr/share/pixmaps -type f -name '*.png' -size +2k | head -1)" page.png
+      {"ffmpeg -loglevel error -y -f lavfi -i testsrc=duration=5:size=640x360 page.mp4" if plasma else ":"}
+      {"echo '%!PS /Helvetica findfont 72 scalefont setfont 72 400 moveto (Khione) show showpage' | ps2pdf - page.pdf" if plasma else ":"}""")
+    if code:
+        raise Wrong(f"The files for it couldn't be made: {said[-300:]}")
+    problems = []
+    for kind, app in OPENS_IN[m.edition].items():
+        try:
+            title = opens(m, f"{'kde-open' if plasma else 'exo-open'} {folder}/page.{kind}", 60)
+            if app not in title:
+                problems.append(f"{kind}: {title}")
+        except Wrong as found:
+            problems.append(f"{kind}: {found}")
+    if plasma:
+        scopes = start(m, f"dolphin {folder}")
+        for kind in "mp4", "pdf":
+            picture = hashlib.md5(f"file://{folder}/page.{kind}".encode()).hexdigest()
+            if m.run(f"timeout 30 bash -c 'until ls {HOME}/.cache/thumbnails/*/{picture}.png; do sleep 1; done'", 60)[0]:
+                problems.append(f"Dolphin shows no picture of the {kind}")
+        close(m, scopes)
+    m.as_user(f"rm -r {folder}")
+    if problems:
+        raise Wrong(" | ".join(problems))
+    return f"{len(OPENS_IN[m.edition])} kinds"
 
 
 @check("Something can be printed", "features", only=("desktop", "ulw"))

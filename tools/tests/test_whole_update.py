@@ -339,6 +339,19 @@ class OneOffs(unittest.TestCase):
         machine.run(script)
         self.assertIn("geo.mirror.pkgbuild.com", machine.text(f"/{servers}").split("mirror.example.org")[0])
 
+    def test_dolphins_list_of_previews_goes_unless_its_somebodys(self):
+        machine = installed("desktop", OLD[-1])
+        self.addCleanup(machine.remove)
+        script = (packed() / "payload/one-off/0005-dolphin-previews.sh").read_text()
+        ours = re.search(r"\^(Plugins=.*)\$/d", script)[1]
+        for line, stays in ((ours, False), (ours + ",textthumbnail", True)):
+            machine.path("pretend/one").write_text(f"[General]\nVersion=202\n\n[PreviewSettings]\n{line}\n")
+            settings = f"/home/{pretend.USER}/.config/dolphinrc"
+            machine.run(["bash", "-c", f"install -Dm600 -o {pretend.USER} -g {pretend.USER} /pretend/one {settings}; ARCH_USER={pretend.USER} "
+                                       f"USER_HOME=/home/{pretend.USER} bash /opt/khione/payload/one-off/0005-dolphin-previews.sh"])
+            self.assertEqual("Plugins=" in machine.text(settings), stays)
+            self.assertIn("Version=202", machine.text(settings))
+
     def test_aide_goes_or_says_why_not(self):
         def aides():
             return {path for path in machine.files() if "aide" in path and "cache/" not in path and not path.startswith("var/log/")}

@@ -8,6 +8,8 @@ OFFICIAL_PACKAGES=(
   curl unzip
   ufw nano btop fastfetch flatpak kitty dolphin
   firefox steam krita godot obs-studio audacity elisa blender kdenlive libreoffice gwenview mpv easyeffects calf darktable anki
+  okular kcalc
+  ffmpegthumbs kdegraphics-thumbnailers  # Dolphin shows what's in videos, PDFs and raw photos
   feishin             # music from the Khione Server's Jellyfin (replaced Spotify)
   python python-pip python-pipx python-virtualenv php composer nodejs npm docker docker-compose make cmake git archiso partitionmanager
   cups cups-pdf print-manager sane skanlite hplip avahi nss-mdns
@@ -69,6 +71,7 @@ SETUP_TOOLS_DIR_REL="editions/server/lib"
 PC_BACKUP_DIR_REL="editions/desktop/backup"
 SETUP_THEMING_GUARDS=true
 ICON_THEME_REL="YAMIS.tar.gz"
+ROOTFS_OVERLAY_REL="editions/desktop/rootfs"
 
 # No fail2ban/CrowdSec/apparmor here -- no sshd on this edition to
 # protect, and AppArmor's documented systemd-boot+UKI+Secure-Boot boot

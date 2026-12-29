@@ -1,0 +1,9 @@
+# What opens a file, until somebody chooses something else. KDE's own list gives these to Kate, which
+# isn't here, so LibreOffice got them.
+[Default Applications]
+text/plain=com.microsoft.VSCode.desktop
+text/markdown=com.microsoft.VSCode.desktop
+text/x-cmake=com.microsoft.VSCode.desktop
+application/json=com.microsoft.VSCode.desktop
+application/x-docbook+xml=com.microsoft.VSCode.desktop
+application/x-yaml=com.microsoft.VSCode.desktop
