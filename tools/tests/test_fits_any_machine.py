@@ -62,6 +62,12 @@ class ShippedFiles(unittest.TestCase):
                 text = z.read("save/configs/plasma-org.kde.plasma.desktop-appletsrc").decode()
             self.assertRegex(text, r"\[Wallpaper\]\[org\.kde\.image\]\[General\]\nImage=")
 
+    def test_dolphin_knows_when_its_new(self):
+        """With a version in it, the first start opens every panel: also the terminal's, which wants Konsole."""
+        for path in KNSV:
+            with zipfile.ZipFile(path) as z:
+                self.assertNotIn("\nVersion=", z.read("save/configs/dolphinrc").decode(), path.name)
+
     def test_steam_theme_has_no_update_source(self):
         # Millennium would offer whatever that GitHub account publishes as an update.
         skin = json.loads((DESKTOP / "local/share/Steam/millennium/themes/khione-mocha/skin.json").read_text())
