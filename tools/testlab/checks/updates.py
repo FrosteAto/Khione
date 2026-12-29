@@ -122,7 +122,9 @@ def tells(m):
     m.write(SETTINGS, f"address={m.site.address}/later/{{version}}\n")
     told = f"{HOME}/.local/state/khione/updates.json"
     try:
-        m.as_user("systemctl --user reset-failed khione-update-check.service; systemctl --user start --no-block khione-update-check.service")
+        # Its timer may have looked since the sign-in, and once a day is enough for it.
+        m.as_user(f"""systemctl --user stop khione-update-check.service; systemctl --user reset-failed khione-update-check.service
+          sed -i 's/"noticed": [0-9]*/"noticed": 0/' {told}; systemctl --user start --no-block khione-update-check.service""")
         until = time.monotonic() + 30
         while f'"told": "{LATER}"' not in m.text(f"cat {told}"):
             if time.monotonic() > until:
@@ -160,7 +162,8 @@ def power_cut(m):
     line = from_release_page(m) if m.run("test -x /usr/local/bin/khione-update")[0] else "khione-update apply"
     m.ok(f"systemd-run --quiet --collect bash -c {quoted(line)}")
     until = time.monotonic() + 600
-    while (now := status(m)).get("part", 0) < 0.6 or now["state"] != "running":
+    # Step 3 is where it installs: fetching the update counts up to 1 as well.
+    while (now := status(m)).get("step", 0) < 3 or now["part"] < 0.6 or now["state"] != "running":
         if time.monotonic() > until or now["state"] in ("done", "failed"):
             raise Wrong(f"It never got halfway: {now.get('why') or now['state']}")
         time.sleep(0.2)

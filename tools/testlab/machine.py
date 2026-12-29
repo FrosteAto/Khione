@@ -278,6 +278,8 @@ class Machine:
 
     def run(self, command, timeout=60):
         """Runs a command as root. Returns its exit code and output."""
+        if not self.agent:
+            raise Failed("the system inside doesn't answer")
         code, output = self.agent.run(command, timeout)
         return code, output.decode(errors="replace").strip()
 
