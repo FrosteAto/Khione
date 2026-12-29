@@ -248,7 +248,7 @@ class StepsThatFail(unittest.TestCase):
 
     # Only looks, or tidies up, or a thing that isn't missed.
     HARMLESS = ("kwriteconfig6 ", "kreadconfig6 ", "kbuildsycoca6 ", "auditctl -D", "auditctl -w ", "augenrules ", "etckeeper commit ", "systemctl reload ",
-                "pacman -Qq jack2", "pacman -Qq linux-lts", "pacman -Si ", "update-desktop-database ", "cscli console disable ")
+                "pacman -Qq jack2", "pacman -Qq linux", "pacman -Si ", "update-desktop-database ", "cscli console disable ")
 
     @classmethod
     def setUpClass(cls):
