@@ -55,7 +55,7 @@ user@1000.service: Failed with result 'timeout'. getty@tty1.service, wg-quick@wg
 kernel: pci 0000:00:10.0: error -32, spi-nor id bytes: f7 c0 30 09 03 00
 listening on 127.0.0.1:8096 and 0.0.0.0, [::1]
 /usr/lib/systemd/system-generators/systemd-gpt-auto-generator failed, ~/.local/share/khione/x.log
-khione-update: Khione 4.1.1, Arch Linux, root, archlinux.org
+khione-update: Khione 4.2.0, Arch Linux, root, archlinux.org
 """
 
 
