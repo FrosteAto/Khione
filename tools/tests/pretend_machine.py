@@ -318,7 +318,7 @@ class Machine:
         """What a computer that goes off loses: files written since the last sync are there, with nothing in them.
         Those that khione_update.write makes are safe, as it waits for the disk. /tmp is only ever in memory."""
         script = """set -e; cd "$1"; find tmp -mindepth 1 -delete; safe=(); while read -r number; do safe+=(! -inum "$number"); done <pretend/on-disk
-                    find etc usr/local usr/share var/lib home root -type f -newercm pretend/synced -size +0 "${safe[@]}" \\
+                    find boot etc usr/local usr/share var/lib home root -type f -newercm pretend/synced -size +0 "${safe[@]}" \\
                       ! -path 'var/lib/khione/before*/plan.json' ! -regex 'var/lib/khione/[^/]*' ! -path etc/khione/release \\
                       -print -exec truncate -s 0 {} +"""
         (self.root / "pretend/on-disk").touch()

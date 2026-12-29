@@ -164,7 +164,15 @@ configure_spare_kernel() {
   grep -q "^GRUB_TOP_LEVEL=" "$settings" ||
     printf '\n# khione: the kernel to start with. The other is under Advanced options.\nGRUB_TOP_LEVEL=/boot/vmlinuz-linux\n' |
     sudo tee -a "$settings" >/dev/null
-  sudo grub-mkconfig -o "$menu" || echo "WARNING: the start menu couldn't be made again. Try: sudo grub-mkconfig -o $menu"
+  # Beside the old one first: grub-mkconfig empties the one it's given before it fills it in, and if
+  # the power goes before that's on the disk, the computer doesn't start any more.
+  if sudo grub-mkconfig -o "$menu.khione-new"; then
+    sudo sync "$menu.khione-new"
+    sudo mv -fT "$menu.khione-new" "$menu"
+    sudo sync -f "$menu"
+  else
+    echo "WARNING: the start menu couldn't be made again. Try: sudo grub-mkconfig -o $menu"
+  fi
 }
 
 # Settings for everything built from the AUR; makepkg reads this for every build, yay's included.

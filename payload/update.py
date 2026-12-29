@@ -286,7 +286,7 @@ class Update:
         ku.write(path, text, mode)
 
     def wait_for_disk(self):
-        subprocess.run(["sync", "-f", "/", "/var", self.files.user.pw_dir], check=True)
+        subprocess.run(["sync", "-f", "/", "/boot", "/var", self.files.user.pw_dir], check=True)
 
     def step(self, number):
         self.log(f"\n==== {self.steps[number]} ====")

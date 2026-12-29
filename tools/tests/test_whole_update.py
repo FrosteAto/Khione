@@ -375,11 +375,12 @@ class CutOff(unittest.TestCase):
         last = len(calls)
         if EVERY_STEP:
             return range(first, last + 1)
-        # Spread out, one with a program half in place, the one before somebody's own settings are put back,
-        # and the last few: that's where it's written down that it's done.
+        # Spread out, one with a program half in place, those where the start menu is made, the one before
+        # somebody's own settings are put back, and the last few: that's where it's written down that it's done.
+        menu = [number + more for number, what in enumerate(calls, 1) if what.startswith("grub-mkconfig") for more in (1, 2, 3)]
         halfway = next(number for number, what in enumerate(calls, 1) if what.startswith("sudo sync"))
         installed_it = max(number for number, what in enumerate(calls, 1) if what.startswith("sudo "))
-        return [*(first + (last - first) * part // 7 for part in range(1, 7)), halfway, halfway + 1, installed_it + 1,
+        return [*(first + (last - first) * part // 7 for part in range(1, 7)), *menu, halfway, halfway + 1, installed_it + 1,
                 last - 3, last - 2, last - 1, last]
 
     def stopped_everywhere(self, edition, how):
@@ -405,6 +406,7 @@ class CutOff(unittest.TestCase):
                 for path in WAY_OUT:
                     self.assertIn(have.get(path), (before_it.get(path), after_it[path]), f"{path} is needed to go on. {what}")
                 self.assertEqual([path for path in lost if path.startswith("var/lib/khione/before/files/")], [], what)
+                self.assertNotIn("boot/grub/grub.cfg", lost, f"the computer wouldn't start. {what}")
                 if halfway and how == "break":
                     # It may be a while before somebody tries again.
                     self.assertEqual(differences(before_it, have, SOMEBODYS), {}, what)

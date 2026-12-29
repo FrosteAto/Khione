@@ -335,7 +335,7 @@ class SpareKernel(Steps):
         if menu:
             (self.folder / "grub.cfg").touch()
         self.calls.write_text("")
-        said = self.bash(f"""sudo() {{ "$@"; }}; grub-mkconfig() {{ echo "$*" >>"$CALLS"; }}; pacman() {{ [[ " {have} " == *" $2 "* ]]; }}
+        said = self.bash(f"""sudo() {{ "$@"; }}; grub-mkconfig() {{ echo "$*" >>"$CALLS"; echo new >"$2"; }}; pacman() {{ [[ " {have} " == *" $2 "* ]]; }}
             GOT=({packages}); configure_spare_kernel GOT""", KHIONE_GRUB_SETTINGS=f"{self.folder}/grub", KHIONE_GRUB_MENU=f"{self.folder}/grub.cfg")
         return said, (self.folder / "grub").read_text(), self.calls.read_text()
 
@@ -343,7 +343,8 @@ class SpareKernel(Steps):
         _, settings, calls = self.in_the_menu()
         self.assertTrue(settings.startswith("GRUB_DEFAULT=0\n"))
         self.assertTrue(settings.endswith("\nGRUB_TOP_LEVEL=/boot/vmlinuz-linux\n"))
-        self.assertEqual(calls, f"-o {self.folder}/grub.cfg\n")
+        self.assertEqual(calls, f"-o {self.folder}/grub.cfg.khione-new\n", "never the one it starts with")
+        self.assertEqual(((self.folder / "grub.cfg").read_text(), (self.folder / "grub.cfg.khione-new").exists()), ("new\n", False))
         self.assertEqual(self.in_the_menu(settings=settings)[1], settings, "once is enough")
         own = "GRUB_TOP_LEVEL=/boot/vmlinuz-linux-zen\n"
         self.assertEqual(self.in_the_menu(settings=own)[1], own)
