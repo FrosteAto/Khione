@@ -1,0 +1,5 @@
+---
+type: job
+name: khione
+interface: python
+script: main.py

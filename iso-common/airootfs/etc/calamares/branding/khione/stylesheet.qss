@@ -1,0 +1,50 @@
+/* Catppuccin Mocha. The sidebar's colours are in branding.desc. */
+* { font-family: "JetBrains Mono"; color: #cdd6f4; }
+QWidget { background-color: #1e1e2e; }
+#sidebarApp, #sidebarApp * { background-color: #181825; }
+#sidebarApp QListView { background-color: #181825; border: none; padding: 0; }
+#aboutButton { background-color: #181825; border: none; color: #6c7086; }
+QToolTip { background-color: #313244; border: 1px solid #45475a; padding: 4px; }
+
+QPushButton, QToolButton {
+  background-color: #313244; border: 1px solid #45475a; border-radius: 8px; padding: 8px 16px;
+}
+QPushButton:hover, QToolButton:hover { background-color: #45475a; }
+QPushButton:focus, QToolButton:focus { border-color: #cba6f7; }
+QPushButton:disabled, QToolButton:disabled { color: #6c7086; background-color: #1e1e2e; }
+#view-button-next:enabled { background-color: #cba6f7; border-color: #cba6f7; color: #11111b; font-weight: bold; }
+#view-button-next:enabled:hover { background-color: #b4befe; }
+#view-button-back, #view-button-next, #view-button-cancel { min-width: 90px; }
+
+QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextEdit, QTextBrowser, QListView, QListWidget, QTreeView, QTableView {
+  background-color: #11111b; border: 1px solid #45475a; border-radius: 8px; padding: 6px;
+  selection-background-color: #cba6f7; selection-color: #11111b;
+}
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QListView:focus, QTreeView:focus { border-color: #cba6f7; }
+QComboBox QAbstractItemView { background-color: #181825; border: 1px solid #45475a; }
+QListView::item:selected { background-color: #cba6f7; color: #11111b; }
+QComboBox::drop-down { border: none; width: 26px; }
+QSpinBox::up-button, QSpinBox::down-button { border: none; width: 20px; }
+QComboBox::down-arrow, QSpinBox::down-arrow { image: url(/etc/calamares/branding/khione/down.svg); width: 12px; height: 12px; }
+QSpinBox::up-arrow { image: url(/etc/calamares/branding/khione/up.svg); width: 12px; height: 12px; }
+QHeaderView::section { background-color: #313244; border: none; padding: 5px; }
+
+QCheckBox::indicator, QRadioButton::indicator { width: 16px; height: 16px; border: 2px solid #a6adc8; background-color: #11111b; }
+QCheckBox::indicator { border-radius: 4px; }
+QRadioButton::indicator { border-radius: 10px; }
+QCheckBox::indicator:checked, QRadioButton::indicator:checked { background-color: #cba6f7; border-color: #cba6f7; }
+QCheckBox::indicator:checked { image: url(/etc/calamares/branding/khione/tick.svg); }
+QCheckBox:focus, QRadioButton:focus { color: #cba6f7; }
+
+QProgressBar { background-color: #313244; border: none; border-radius: 6px; min-height: 12px; max-height: 12px; qproperty-textVisible: false; }
+QProgressBar::chunk { background-color: #cba6f7; border-radius: 6px; }
+QScrollBar:vertical { background: transparent; width: 12px; }
+QScrollBar:horizontal { background: transparent; height: 12px; }
+QScrollBar::handle { background-color: #45475a; border-radius: 5px; min-height: 30px; min-width: 30px; margin: 1px; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+
+/* khione-start's own. */
+#choice { background-color: #181825; border-radius: 10px; }
+#choice QLabel { background-color: transparent; }
+#quiet { color: #a6adc8; }
+#networks::item { padding: 6px; }

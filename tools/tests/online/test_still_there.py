@@ -35,6 +35,7 @@ MIRROR = "https://geo.mirror.pkgbuild.com/{0}/os/x86_64/{0}.{1}"
 REPOS = ("core", "extra", "multilib")
 COMMON = (REPO / "payload/common/lib/common.sh").read_text()
 INSTALL = (REPO / "payload/install.sh").read_text()
+CALAMARES = REPO / "iso-common/calamares/PKGBUILD"
 
 
 class Unreachable(unittest.SkipTest):
@@ -113,7 +114,17 @@ class Packages(unittest.TestCase):
 
     def test_the_isos_own(self):
         names = [line for line in (REPO / "iso-common/packages.x86_64").read_text().splitlines() if line and not line.startswith("#")]
-        self.resolve(names)
+        self.resolve([name for name in names if name != "calamares"])  # built from its recipe, by build-iso.sh
+        needs = subprocess.run(["bash", "-euc", 'source "$1"; printf "%s\n" "${depends[@]}" "${makedepends[@]}"', "_", CALAMARES],
+                               capture_output=True, text=True, check=True).stdout.split()
+        self.resolve(["base-devel", *needs])
+
+    def test_what_the_isos_installer_starts_with(self):
+        """Before common.sh is there: everything khione-install can hand to pacstrap."""
+        loader = importlib.machinery.SourceFileLoader("khione_install", str(REPO / "iso-common/airootfs/usr/local/bin/khione-install"))
+        program = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(program)
+        self.resolve([*program.PACKAGES, *(each[2] for each in program.EDITIONS.values()), *program.MICROCODE.values(), *program.FOR_FILESYSTEM.values(), "cryptsetup"])
 
     def test_what_the_installer_adds(self):
         """The packages common.sh asks for by name, on the way."""
@@ -255,6 +266,8 @@ class Others(unittest.TestCase):
     def test_sources_that_are_built_here(self):
         address, ref = (re.search(rf"{name}:-([^}}]+)", INSTALL)[1] for name in ("KARA_GIT_URL", "KARA_GIT_REF"))
         self.assertEqual(ask(f"{address.removesuffix('.git')}/archive/{ref}.tar.gz", method="HEAD")[0], 200)
+        calamares = subprocess.run(["bash", "-euc", 'source "$1"; echo "$source"', "_", CALAMARES], capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(ask(calamares, method="HEAD")[0], 200, calamares)
         self.assertEqual(ask("https://aur.archlinux.org/yay.git/info/refs?service=git-upload-pack")[0], 200)
 
     def test_konsave(self):

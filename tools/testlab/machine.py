@@ -112,6 +112,8 @@ class Machine:
         self.base = self.folder / "base.qcow2"
         self.disk = self.base if copy == "base" else self.folder / f"{copy}.qcow2"
         self.agent = None
+        self.bios = False  # a computer from before UEFI
+        self.lock = ""     # the password of its disk, by the keys' places on an American keyboard
 
     def path(self, name):
         return self.folder / f"{self.copy}.{name}"
@@ -139,7 +141,7 @@ class Machine:
 
     # ---- on and off ----
 
-    def command(self, iso=None, gl=True, memory=None):
+    def command(self, iso=None, gl=True, memory=None, iso_first=False):
         def credential(name, text):
             value = base64.b64encode(text.encode()).decode()
             return ["-smbios", f"type=11,value=io.systemd.credential.binary:{name}={value}"]
@@ -148,10 +150,8 @@ class Machine:
             "qemu-system-x86_64", "-name", f"Khione {EDITIONS[self.edition]} ({self.copy})",
             "-machine", "q35,accel=kvm", "-cpu", "host",
             "-smp", str(max(2, (os.cpu_count() or 4) - 2)), "-m", f"{memory or MEMORY[self.edition]}G",
-            "-drive", f"if=pflash,format=raw,readonly=on,file={OVMF}/OVMF_CODE.4m.fd",
-            "-drive", f"if=pflash,format=raw,file={self.path('firmware')}",
             "-drive", f"if=none,id=disk,file={self.disk},discard=unmap,detect-zeroes=unmap",
-            "-device", "virtio-blk-pci,drive=disk,bootindex=1",
+            "-device", "virtio-blk-pci,drive=disk,bootindex=2",
             "-nic", "user,model=virtio-net-pci",
             "-device", "virtio-rng-pci", "-device", "qemu-xhci", "-device", "usb-tablet",
             "-device", "virtio-serial-pci",
@@ -166,6 +166,9 @@ class Machine:
             *credential("systemd.extra-unit.khione-test-agent.service", AGENT_UNIT),
             *credential("systemd.unit-dropin.multi-user.target~khione-test", AGENT_WANTED),
         ]
+        if not self.bios:
+            command += ["-drive", f"if=pflash,format=raw,readonly=on,file={OVMF}/OVMF_CODE.4m.fd",
+                        "-drive", f"if=pflash,format=raw,file={self.path('firmware')}"]
         if gl:  # draws with this PC's own graphics
             command += ["-device", "virtio-vga-gl,xres=1600,yres=900",
                         "-display", f"egl-headless,rendernode={RENDER}"]
@@ -173,7 +176,7 @@ class Machine:
             command += ["-device", "virtio-vga,xres=1600,yres=900", "-display", "none"]
         if iso:
             command += ["-drive", f"if=none,id=iso,format=raw,readonly=on,file={iso}",
-                        "-device", "ide-cd,drive=iso,bootindex=2"]
+                        "-device", f"ide-cd,drive=iso,bootindex={1 if iso_first else 3}"]
         return command
 
     def running(self):
@@ -183,15 +186,16 @@ class Machine:
         except OSError:
             return False
 
-    def start(self, iso=None, memory=None):
-        """Starts it and comes back. It keeps running when this program ends."""
+    def start(self, iso=None, memory=None, iso_first=False):
+        """Starts it and comes back. It keeps running when this program ends. With an ISO it starts from
+        the disk if there's something on it, or from the ISO first."""
         if self.running():
             return
         self.agent = None
         log = self.path("qemu.log")
         for gl in (RENDER.exists(), False):  # some graphics drivers can't do it
             with open(log, "wb") as output:
-                process = subprocess.Popen(self.command(iso, gl, memory), stdin=subprocess.DEVNULL, stdout=output,
+                process = subprocess.Popen(self.command(iso, gl, memory, iso_first), stdin=subprocess.DEVNULL, stdout=output,
                                            stderr=output, start_new_session=True)
             until = time.monotonic() + 3
             while process.poll() is None:
@@ -219,7 +223,8 @@ class Machine:
                 self.agent.run("true", timeout=10)
                 return
             except (TimeoutError, ConnectionError):
-                pass
+                if self.lock:  # it's asking for that, or not yet
+                    self.type(self.lock)
             except OSError:
                 if not self.running():
                     raise Failed("the virtual machine closed") from None
@@ -334,11 +339,27 @@ class Machine:
         except (Failed, OSError):
             pass  # nothing to see any more
 
-    def type(self, text):
-        """Presses keys. Lower-case letters and digits, then Enter."""
-        for key in [*text, "ret"]:
-            self.control(("send-key", {"keys": [{"type": "qcode", "data": key}]}))
-            time.sleep(0.1)
+    def keys(self, *together):
+        """Presses these at the same time, by their place on an American keyboard."""
+        self.control(("send-key", {"keys": [{"type": "qcode", "data": key} for key in together]}))
+        time.sleep(0.1)
+
+    def type(self, text, end="ret"):
+        """Letters, digits and slashes, then Enter."""
+        for letter in text:
+            self.keys(*(["shift"] if letter.isupper() else []), {"/": "slash", " ": "spc"}.get(letter, letter.lower()))
+        if end:
+            self.keys(end)
+
+    def click(self, x, y):
+        width, height, _ = self.picture()
+        places = [{"type": "abs", "data": {"axis": axis, "value": round((place + 0.5) * 0x7fff / size)}}
+                  for axis, place, size in (("x", x, width), ("y", y, height))]
+        self.control(("input-send-event", {"events": places}))
+        for down in (True, False):
+            time.sleep(0.15)
+            self.control(("input-send-event", {"events": [{"type": "btn", "data": {"button": "left", "down": down}}]}))
+        time.sleep(0.5)
 
     def sign_in(self):
         """Signs in at the text screen, and waits for the desktop. Returns how long that took."""

@@ -1,0 +1,56 @@
+# Calamares, the installer's windows. Arch doesn't have it, so build-iso.sh builds this one: a fixed
+# release, checked against the checksum below, with only the parts the ISO uses.
+#
+# To move to a newer release: change pkgver, run updpkgsums, build an ISO, and run Test Lab.
+pkgname=calamares
+pkgver=3.4.2
+pkgrel=1
+pkgdesc="Distribution-independent installer framework"
+url="https://codeberg.org/Calamares/calamares"
+license=(GPL-3.0-or-later)
+arch=(x86_64)
+depends=(boost-libs kcoreaddons kpmcore libpwquality python qt6-declarative qt6-svg yaml-cpp)
+makedepends=(boost cmake extra-cmake-modules libglvnd ninja qt6-tools qt6-translations)
+options=(!debug)
+source=("$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
+sha256sums=('733bbbb00dc9f84874bd5c22960952f317ea2537565431179fa2152b2fbfdccc')
+
+# The ones in airootfs/etc/calamares/settings*.conf that aren't Khione's own.
+_modules=(finished fstab hwclock keyboard locale localecfg mount notesqml packagechooserq
+  partition summary umount users welcome)
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  # The disk page keeps the choices Khione is tested with: the whole disk, or by hand.
+  local page=src/modules/partition/gui/ChoicePage.cpp button
+  for button in m_replaceButton m_alongsideButton; do
+    grep -q "$button->show();" "$page"  # stops here if a new release does it another way
+    sed -i "/$button->show();/d" "$page"
+  done
+  # KPMcore calls it Btrfs nowadays, and then only the root subvolume got into fstab.
+  grep -q 'partition\["fs"\] == "btrfs"' src/modules/fstab/main.py
+  sed -i 's/partition\["fs"\] == "btrfs"/partition["fs"].lower() == "btrfs"/' src/modules/fstab/main.py
+  # Text that can be read on a dark window.
+  sed -i 's/Qt::black/Qt::white/' src/modules/partition/gui/PartitionLabelsView.cpp
+  # The picture of the keyboard stays empty without ckbcomp, which Arch doesn't have.
+  sed -i 's/setMinimumSize( 700, 191 );/setMaximumHeight( 0 );/' src/modules/keyboard/keyboardwidget/keyboardpreview.cpp
+}
+
+build() {
+  local module skip=() python
+  python="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+  for module in "$pkgname-$pkgver"/src/modules/*/; do
+    module="$(basename "$module")"
+    [[ " ${_modules[*]} " == *" $module "* ]] || skip+=("$module")
+  done
+  # With Boost, because its other way to run Python steps never shows what they're doing.
+  cmake -S "$pkgname-$pkgver" -B build -G Ninja -Wno-dev \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
+    -DWITH_QT6=ON -DWITH_PYBIND11=OFF -DBOOSTPYTHON_COMPONENT="python${python//./}" \
+    -DBUILD_TESTING=OFF -DBUILD_CRASH_REPORTING=OFF -DSKIP_MODULES="${skip[*]}"
+  cmake --build build
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+}

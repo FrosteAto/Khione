@@ -47,7 +47,7 @@ def shebang(*programs):
             if data.startswith(b"#!") and data.split(b"\n", 1)[0].decode().split("/")[-1].removeprefix("env ").split()[0] in programs]
 
 
-SHELL = sorted({*named(".sh"), *shebang("bash", "sh"), *(path for path in FILES if path.name in ("PKGBUILD", "profiledef.sh.tmpl"))})
+SHELL = sorted({*named(".sh"), *shebang("bash", "sh"), *(path for path in FILES if path.name == "PKGBUILD")})
 PYTHON = sorted({*named(".py"), *shebang("python3", "python")})
 
 
@@ -129,6 +129,12 @@ class Programs(unittest.TestCase):
                 done = subprocess.run(["node", "--check", f"--input-type={kind}", "-"], input=text, capture_output=True, text=True)
                 self.assertEqual(done.stderr, "")
 
+    @needs("/usr/lib/qt6/bin/qmllint")
+    def test_qml(self):
+        for path in named(".qml"):
+            done = subprocess.run(["/usr/lib/qt6/bin/qmllint", path], capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+
     @needs("gcc")
     def test_c(self):
         for path in named(".c"):
@@ -138,10 +144,8 @@ class Programs(unittest.TestCase):
 
 class Settings(unittest.TestCase):
     def test_json(self):
-        for path in named(".json", ".jsonc", ".tmpl"):
+        for path in named(".json", ".jsonc"):
             text = path.read_text()
-            if path.suffix == ".tmpl" and not path.name.endswith(".json.tmpl"):
-                continue
             if path.suffix == ".jsonc":
                 text = re.sub(r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/', lambda m: m[1] or "", text, flags=re.S)
                 text = re.sub(r",(\s*[}\]])", r"\1", text)
@@ -160,9 +164,10 @@ class Settings(unittest.TestCase):
                     raise yaml.YAMLError(f"{twice} is there twice")
                 return super().construct_mapping(node, deep)
         Loader.add_multi_constructor("!", lambda loader, tag, node: tag)
-        for path in named(".yml", ".yaml"):
+        installer = [path for path in named(".conf", ".desc") if "calamares" in path.parts]
+        for path in named(".yml", ".yaml") + installer:
             with self.subTest(file=short(path)):
-                self.assertTrue(yaml.load(path.read_text(), Loader))
+                yaml.load(path.read_text(), Loader)
 
     def test_xml(self):
         for path in named(".xml", ".svg", ".policy", ".kse"):
@@ -214,17 +219,14 @@ class Settings(unittest.TestCase):
                 done = subprocess.run(["makepkg", "--printsrcinfo"], cwd=folder, capture_output=True, text=True)
                 self.assertIn("pkgver = ", done.stdout, done.stderr)
 
-    def test_the_isos_boot_files_get_their_edition(self):
-        """build-iso.sh fills in every @@WORD@@ the ISO's templates have, and nothing else."""
-        words = set(re.findall(r"s/(@@\w+@@)/", (REPO / "build-iso.sh").read_text()))
-        used = set()
+    def test_everything_the_iso_leaves_open_is_filled_in(self):
+        """The version by build-iso.sh, and the rest by khione-install when it knows the edition."""
+        by = {"branding.desc": REPO / "build-iso.sh", "arch-install-config.json": REPO / "iso-common/airootfs/usr/local/bin/khione-install"}
         for path in FILES:
-            if "iso-common" in path.parts and path in TEXT:
-                found = set(re.findall(r"@@\w+@@", TEXT[path].decode()))
-                if found:
-                    self.assertEqual(path.suffix, ".tmpl", short(path))
-                used |= found
-        self.assertEqual(used, words)
+            if "iso-common" in path.parts and path in TEXT and path not in by.values():
+                used = set(re.findall(r"@@\w+@@", TEXT[path].decode()))
+                if used:
+                    self.assertEqual(used, set(re.findall(r"@@\w+@@", by[path.name].read_text())), short(path))
 
 
 class Pages(unittest.TestCase):

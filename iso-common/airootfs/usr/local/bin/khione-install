@@ -1,0 +1,676 @@
+#!/usr/bin/python3 -I
+"""Puts Khione on a disk: what the installer does once it has its answers.
+
+The windows (Calamares, /etc/calamares) make and mount the partitions and add the user. In between
+they run these. The text installer has archinstall do all of that, with the answers from here.
+
+    khione-install base <folder> <edition>     Arch Linux
+    khione-install boot <folder>               what starts it: the start-up image and GRUB
+    khione-install system <folder> <edition>   Khione, with its own install.sh
+    khione-install find                        every Khione on this computer's disks
+    khione-install unlock <device>             opens an encrypted partition, to look for one there
+    khione-install keep <device> <subvolume>   a new one in place of that one, with everybody's files
+    khione-install answers <edition>           the answers for archinstall
+
+Lines that start with %% are for the progress bar: a percentage, and what's being done.
+"""
+import contextlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+INSTALLER = Path("/root/installer-src")
+WORK = Path("/run/khione-install")
+ANSWERS = Path("/root/arch-install-config.json")
+NETWORKS = Path("/etc/NetworkManager/system-connections")
+
+# What it's called, its name on the network, and the kernel it starts with.
+EDITIONS = {
+    "desktop": ("Desktop", "Khione-PC", "linux"),
+    "server": ("Server", "Khione-SVR", "linux-lts"),
+    "node": ("Node", "Khione-NODE", "linux-lts"),
+    "ulw": ("ULW", "Khione-ULW", "linux"),
+}
+# The same as archinstall's "Minimal". install.sh does the rest.
+PACKAGES = ["base", "sudo", "linux-firmware", "mkinitcpio", "grub", "efibootmgr", "networkmanager", "wpa_supplicant",
+            "zram-generator", "git"]
+SERVICES = ["NetworkManager.service", "systemd-timesyncd.service", "fstrim.timer"]
+UEFI = Path("/sys/firmware/efi")
+EFI = ("/boot", "/efi", "/boot/efi")
+MICROCODE = {"GenuineIntel": "intel-ucode", "AuthenticAMD": "amd-ucode"}
+AT_ONCE = ["stdbuf", "-oL", "-eL"]  # else what a program says only comes out by the page
+FOR_FILESYSTEM = {"btrfs": "btrfs-progs", "xfs": "xfsprogs", "f2fs": "f2fs-tools", "jfs": "jfsutils", "vfat": "dosfstools"}
+HOOKS = "base systemd autodetect microcode modconf kms keyboard sd-vconsole block{} filesystems fsck"
+
+# Where the bar is when a part of install.sh begins. A Desktop's AUR packages take the longest.
+PARTS = {"System setup": 0, "Installing official packages": 3, "Installing AUR packages": 40, "Installing Flatpak packages": 82,
+         "Configuring services and firewall": 86, "Applying dotfiles": 89, "Installing Kara pager": 91, "Applying default theme": 94,
+         "Cleaning up": 96, "Taking the first picture of the system's files": 97, "": 100}
+
+
+class Stop(Exception):
+    """It can't go on. The text says why, for whoever is installing."""
+
+
+def progress(percent, text):
+    print(f"%% {round(percent)} {text}", flush=True)
+
+
+def run(*command, **options):
+    print("+", *command, flush=True)
+    return subprocess.run([str(part) for part in command], check=True, **options)
+
+
+def said(*command):
+    return subprocess.run([str(part) for part in command], check=True, capture_output=True, text=True).stdout
+
+
+def follow(command, each):
+    """Runs a command, shows what it says, and hands every line to each()."""
+    print("+", *command, flush=True)
+    trouble = ""
+    with subprocess.Popen([str(part) for part in command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                          text=True, errors="replace") as process:
+        for line in process.stdout:
+            print(line, end="", flush=True)
+            line = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", line).strip()
+            if re.match(r"(==> )?error:", line, re.IGNORECASE):
+                trouble = line.split(":", 1)[1].strip()
+            each(line)
+    if process.returncode:
+        raise Stop(trouble or f"{Path(command[0]).name} stopped with an error")
+
+
+class Packages:
+    """How far pacman is, from what it says when it isn't on a terminal."""
+
+    def __init__(self):
+        self.all = self.fetched = self.installed = 0
+
+    def line(self, line):
+        """What it's doing, if this line says so."""
+        if found := re.match(r"Packages? \((\d+)\)", line):
+            self.all, self.fetched, self.installed = int(found[1]), 0, 0
+        elif found := re.match(r"(\S+)-[^-\s]+-[^-\s]+-(?:any|x86_64)(?:\.pkg\S*)? downloading\.\.\.", line):
+            self.fetched += 1
+            return f"Downloading {found[1]}"
+        elif found := re.match(r"(?:re)?installing (\S+?)\.\.\.", line):
+            self.installed += 1
+            return f"Installing {found[1]}"
+        return ""
+
+    def share(self):
+        return min(1, (self.fetched + self.installed) / (2 * self.all)) if self.all else 0
+
+
+def mounted_in(folder):
+    """Everything mounted there or inside it. os.path.ismount doesn't see a folder shown in a second place."""
+    places = [line.split()[4] for line in Path("/proc/self/mountinfo").read_text().splitlines()]
+    return [place for place in places if f"{place}/".startswith(f"{folder}/")]
+
+
+def is_mounted(folder):
+    return str(folder) in mounted_in(folder)
+
+
+# ---- a new system ----
+
+def ready():
+    """Downloads are only trusted with the right time and Arch's newest keys, which an older ISO doesn't have."""
+    progress(0, "Getting ready")
+    run("systemctl", "start", "pacman-init.service")
+    for _ in range(30):
+        if said("timedatectl", "show", "-P", "NTPSynchronized").strip() == "yes":
+            break
+        time.sleep(1)
+    follow(["pacman", "-Sy", "--needed", "--noconfirm", "archlinux-keyring"], lambda line: None)
+
+
+def base(root, edition):
+    locked, _, for_locked = started_from(root)
+    if root.name != NEW:
+        if locked and not is_mounted(root / "boot"):
+            raise Stop("GRUB can't open this kind of encrypted disk, so /boot needs a partition of its own that isn't encrypted. "
+                       "Nothing was installed. Start again, and add one of 1 GB or more")
+        if UEFI.exists():
+            efi_folder(root)
+    ready()
+    processor = Path("/proc/cpuinfo").read_text()
+    mounted = said("findmnt", "-nRo", "FSTYPE", root).split()
+    packages = [*PACKAGES, EDITIONS[edition][2], *(name for maker, name in MICROCODE.items() if maker in processor),
+                *sorted({FOR_FILESYSTEM[each] for each in mounted if each in FOR_FILESYSTEM}), *for_locked]
+    counted = Packages()
+
+    def each(line):
+        if doing := counted.line(line):
+            progress(5 + 90 * counted.share(), doing)
+
+    follow([*AT_ONCE, "pacstrap", "-K", root, *packages], each)
+    # No swap partition: what doesn't fit in memory is squeezed smaller there instead.
+    (root / "etc/systemd/zram-generator.conf").write_text("[zram0]\ncompression-algorithm = zstd\n")
+    run("systemctl", "--root", root, "enable", *SERVICES)
+
+
+def system(root, edition, **env):
+    khione = root / "opt/khione"
+    shutil.rmtree(khione, ignore_errors=True)
+    shutil.copytree(INSTALLER, khione, symlinks=True)
+    run("chmod", "-R", "a+rX", khione)
+    for script in khione.rglob("*.sh"):
+        script.chmod(0o755)
+    counted, part, built = Packages(), "System setup", 0
+    edges = list(PARTS.values())
+
+    def each(line):
+        nonlocal part, built
+        if line.startswith("== ") and line[3:] in PARTS:
+            part, counted.all = line[3:], 0
+            progress(PARTS[part], part)
+            return
+        doing = counted.line(line)
+        if found := re.match(r"==> Making package: (\S+)", line):
+            doing, built = f"Building {found[1]}", built + 1
+        if doing:
+            # How many there are to build is only known at the end, so each gets some of what's left.
+            share = 1 - 0.9 ** built if part == "Installing AUR packages" else counted.share()
+            after = edges[edges.index(PARTS[part]) + 1]
+            progress(PARTS[part] + (after - PARTS[part]) * share, doing)
+
+    # -S as archinstall does: whatever is left running inside ends with it.
+    follow(["arch-chroot", "-S", root, "env", f"MODE={edition}", *(f"{name}={value}" for name, value in env.items()),
+            *AT_ONCE, "bash", "/opt/khione/install.sh"], each)
+
+
+def started_from(root):
+    """What has to be opened before the root folder is there: names of encrypted disks by their UUID,
+    what the start-up image needs for it, and the packages those are in."""
+    source = said("findmnt", "-nvo", "SOURCE", root).strip()
+    chain = said("lsblk", "-nspPo", "NAME,TYPE,UUID", source).splitlines()
+    layers = [dict(re.findall(r'(\w+)="([^"]*)"', line)) for line in chain]
+    locked = {below["UUID"]: Path(layer["NAME"]).name for layer, below in zip(layers, layers[1:]) if layer["TYPE"] == "crypt"}
+    kinds = {layer["TYPE"] for layer in layers}
+    hooks = [hook for hook, wanted in (("mdadm_udev", any(kind.startswith("raid") for kind in kinds)), ("sd-encrypt", locked),
+                                       ("lvm2", "lvm" in kinds)) if wanted]
+    package = {"mdadm_udev": "mdadm", "sd-encrypt": "cryptsetup", "lvm2": "lvm2"}
+    return locked, hooks, [package[hook] for hook in hooks]
+
+
+def boot(root):
+    bring_networks(root)
+    start_up_image(root)
+    start_menu(root)
+
+
+def bring_networks(root):
+    """The Wi-Fi somebody signed in to here. The new system can have another name for its card."""
+    for network in NETWORKS.glob("*.nmconnection"):
+        there = root / "etc/NetworkManager/system-connections" / network.name
+        there.touch(0o600)
+        there.write_text(re.sub("^interface-name=.*\n", "", network.read_text(), flags=re.MULTILINE))
+
+
+def start_up_image(root):
+    progress(0, "Making the start-up image")
+    locked, hooks, _ = started_from(root)
+    change(root / "etc/mkinitcpio.conf", r"^HOOKS=.*", "HOOKS=(" + HOOKS.format("".join(f" {hook}" for hook in hooks)) + ")")
+    vconsole = root / "etc/vconsole.conf"
+    if not vconsole.exists():  # the start-up image wants one
+        vconsole.write_text("KEYMAP=us\n")
+    run("arch-chroot", root, "mkinitcpio", "-P")
+    # zswap would squeeze it a second time on its way to zram.
+    options = " ".join(["zswap.enabled=0", *(f"rd.luks.name={uuid}={name}" for uuid, name in locked.items())])
+    change(root / "etc/default/grub", r"^GRUB_CMDLINE_LINUX=.*", f'GRUB_CMDLINE_LINUX="{options}"')
+
+
+def start_menu(root):
+    progress(60, "Installing the start menu")
+    if UEFI.exists():
+        grub = ["arch-chroot", root, "grub-install", "--target=x86_64-efi", f"--efi-directory={efi_folder(root)}"]
+        # Where every computer looks by itself, as well as under its name in the computer's own list.
+        run(*grub, "--removable")
+        if subprocess.run([str(part) for part in [*grub, "--bootloader-id=Khione"]]).returncode:
+            print("This computer's own list of systems can't be changed. It starts without that.")
+    else:
+        source = said("findmnt", "-nvo", "SOURCE", root / "boot" if is_mounted(root / "boot") else root).strip()
+        for disk in disks_under(source):
+            run("arch-chroot", root, "grub-install", "--target=i386-pc", "--recheck", disk)
+    write_menu(root)
+
+
+def write_menu(root):
+    (root / "boot/grub").mkdir(exist_ok=True)
+    run("arch-chroot", root, "grub-mkconfig", "-o", "/boot/grub/grub.cfg")
+
+
+def efi_folder(root):
+    """Where the partition is that a computer with UEFI starts from."""
+    for place in EFI:
+        folder = root / place.lstrip("/")
+        if is_mounted(folder) and said("findmnt", "-nvo", "FSTYPE", folder).strip() == "vfat":
+            return place
+    raise Stop("This computer starts from an EFI partition, and there isn't one. Nothing was installed. Start again, "
+               "and add one of 1 GB with FAT32, /boot as its mount point and the boot flag")
+
+
+def disks_under(source):
+    lines = said("lsblk", "-nspro", "NAME,TYPE", source).splitlines()
+    return [name for name, kind in (line.split() for line in lines) if kind == "disk"]
+
+
+def change(path, old, new):
+    """Changes the one line that starts like that."""
+    text, times = re.subn(old, lambda _: new, path.read_text(), count=1, flags=re.MULTILINE)
+    if not times:
+        raise Stop(f"{path.name} isn't what it was: there's no {old.strip('^.*')} in it")
+    path.write_text(text)
+
+
+def answers(edition):
+    """archinstall's answers, for one edition."""
+    _, hostname, kernel = EDITIONS[edition]
+    return ANSWERS.read_text().replace("@@EDITION@@", edition).replace("@@HOSTNAME@@", hostname).replace("@@KERNEL@@", kernel)
+
+
+# ---- a new system in place of an old one ----
+#
+# The new one is made in a folder on the old one's disk, with the old one still whole beside it. When it's
+# finished they change places, which takes less than a second. Until then, stopping or failing changes
+# nothing about the old one.
+
+NEW, OLD = ".khione-new", ".khione-old"
+KEPT = "var/lib/khione/before-reinstall"
+# What's replaced. Anything else on the disk isn't touched: /home, /srv, and folders somebody made.
+REPLACED = ("usr", "bin", "sbin", "lib", "lib64", "etc", "var", "opt", "root")
+# Nothing of anybody's is in these, and they're most of what an old system takes up.
+THROWN_AWAY = ("var/cache", "var/tmp", "var/lib/pacman", "var/lib/flatpak")
+# Which computer this is. What the packages bring for these is replaced.
+SAME = ("fstab", "crypttab", "cryptsetup-keys.d", "hostname", "machine-id", "locale.conf", "locale.gen", "vconsole.conf", "localtime",
+        "adjtime", "X11/xorg.conf.d/00-keyboard.conf", "NetworkManager/system-connections")
+# Settings and data of what Khione runs. install.sh leaves what it finds of these as it is.
+SETTINGS = ("ssh/ssh_host_*", "cups/printers.conf", "cups/ppd", "arr", "immich", "jellyfin", "samba", "wireguard", "khione-backup",
+            "khione-pc-backup")
+DATA = ("arr", "bluetooth", "hass", "immich", "jellyfin", "khione-backup", "khione-immich-theme", "khione-netnoise", "samba")
+LINUX = ("ext4", "ext3", "ext2", "btrfs", "xfs", "f2fs", "jfs")
+# GB the new system takes up beside the old one, with what it's built from.
+ROOM = {"desktop": 45, "server": 25, "node": 15, "ulw": 15}
+
+
+def blocks():
+    listed = json.loads(said("lsblk", "-Jpbo", "NAME,TYPE,FSTYPE,UUID,SIZE,MODEL"))["blockdevices"]
+    found = []
+
+    def add(block, disk):
+        found.append(block | {"disk": disk})
+        for child in block.get("children", []):
+            add(child, disk)
+
+    for block in listed:
+        add(block, (block.get("model") or block["name"]).strip())
+    return found
+
+
+def find():
+    """Every Khione there is, and the encrypted partitions one could be in."""
+    subprocess.run(["vgchange", "-ay"], capture_output=True)
+    here, locked, seen = [], [], blocks()
+    looking = WORK / "look"
+    looking.mkdir(parents=True, exist_ok=True)
+    for block in {block["name"]: block for block in seen}.values():
+        kind = block["fstype"]
+        if kind == "crypto_LUKS" and not block.get("children"):
+            locked.append({"device": block["name"], "uuid": block["uuid"], "disk": block["disk"], "size": block["size"]})
+        if kind not in LINUX:
+            continue
+        # As it is, without the repairs that mounting does otherwise.
+        careful = {"ext4": ",noload", "ext3": ",noload", "xfs": ",norecovery", "btrfs": ",subvolid=5"}.get(kind, "")
+        if subprocess.run(["mount", "-o", f"ro{careful}", block["name"], looking], capture_output=True).returncode:
+            continue
+        try:
+            for release in sorted([*looking.glob("etc/khione/release"), *(looking.glob("*/etc/khione/release") if kind == "btrfs" else ())]):
+                about = dict(line.split("=", 1) for line in release.read_text().splitlines() if "=" in line)
+                top = release.parents[2]
+                if about.get("EDITION") not in EDITIONS or not about.get("KHIONE_USER"):
+                    continue
+                space = shutil.disk_usage(looking)
+                here.append({"device": block["name"], "subvolume": str(top.relative_to(looking)).removeprefix("."), "disk": block["disk"],
+                             "size": block["size"], "free": space.free, "edition": about["EDITION"], "version": about.get("VERSION", ""),
+                             "user": about["KHIONE_USER"], "name": first_line(top / "etc/hostname"),
+                             "why_not": why_not(top, about["EDITION"], space.free)})
+        finally:
+            subprocess.run(["umount", str(looking)], check=True)
+    return {"found": here, "locked": locked}
+
+
+def first_line(path):
+    try:
+        return path.read_text().strip().splitlines()[0]
+    except (OSError, IndexError):
+        return ""
+
+
+def why_not(root, edition, free):
+    """Why this one can't be replaced with its files kept, if it can't."""
+    places = {entry[1] for entry in table(root / "etc/fstab")}
+    apart = sorted(place for place in places if place.strip("/") in (*REPLACED, "var/lib"))
+    if apart:
+        return f"It has {' and '.join(apart)} on a partition of its own, and the installer can't work with that."
+    if free < ROOM[edition] * 1e9:
+        return (f"The new one is made next to it, which needs {ROOM[edition]} GB of room on the disk. There's {free / 1e9:.0f} GB. "
+                "Start the old one, delete something big, and try again.")
+    return ""
+
+
+def table(path, between=None):
+    """The lines of a file like fstab or passwd, as lists."""
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return []
+    return [[part.replace("\\040", " ") for part in line.split(between)] for line in lines if line.strip() and not line.lstrip().startswith("#")]
+
+
+def unlock(device):
+    """Opens an encrypted partition with the password on standard input, under the name Calamares would give it."""
+    uuid = said("blkid", "-s", "UUID", "-o", "value", device).strip()
+    subprocess.run(["cryptsetup", "open", "--key-file", "-", device, f"luks-{uuid}"], check=True)
+
+
+def delete(folder):
+    """Never with something mounted in it: that can be somebody's home folder."""
+    if mounted := mounted_in(folder):
+        raise Stop(f"{mounted[-1]} is still in use, so {folder} wasn't cleared away. Restart this computer and try again")
+    run("rm", "-rf", folder)  # not --one-file-system, which trips over Btrfs subvolumes
+
+
+class Keep:
+    def __init__(self, device, subvolume):
+        self.device, self.subvolume, self.disk = device, subvolume, WORK / "disk"
+        self.new, self.old = self.disk / NEW, self.disk / OLD
+        self.copy, self.saved, self.owners = None, [], {}
+
+    def everything(self):
+        try:
+            self.open()
+            try:
+                self.make()
+            except BaseException:
+                self.put_back()
+                self.close()
+                delete(self.new)
+                raise
+            self.close()
+            self.change_places()
+            self.start_up()
+        finally:
+            subprocess.run(["umount", "-R", str(self.disk)])
+
+    def open(self):
+        subprocess.run(["umount", "-R", str(self.disk)], capture_output=True)  # left by one that stopped
+        self.disk.mkdir(parents=True, exist_ok=True)
+        subvolume = ["-o", f"subvol=/{self.subvolume}"] if self.subvolume else []
+        run("mount", *subvolume, self.device, self.disk)
+        about = dict(table_line.split("=", 1) for table_line in (self.disk / "etc/khione/release").read_text().split())
+        self.edition, self.user = about["EDITION"], about["KHIONE_USER"]
+        self.places = {entry[1]: entry for entry in table(self.disk / "etc/fstab") if entry[1].startswith("/") and entry[1] != "/"}
+        if UEFI.exists() and not any(place in self.places for place in EFI):
+            raise Stop("It has no EFI partition, which this computer needs to start from. Nothing was changed")
+        if reason := why_not(self.disk, self.edition, shutil.disk_usage(self.disk).free):
+            raise Stop(reason)
+        delete(self.new)  # from one that stopped halfway
+        self.new.mkdir()
+        run("mount", "--bind", self.new, self.new)
+
+    def make(self):
+        with within(0, 12):
+            base(self.new, self.edition)
+        progress(12, "Bringing over the settings")
+        self.bring_settings()
+        bring_networks(self.new)
+        self.bring_people()
+        self.bring_data()
+        with within(12, 15):
+            start_up_image(self.new)
+            write_menu(self.new)  # install.sh changes it, so there has to be one
+        with within(15, 92):
+            system(self.new, self.edition, ARCH_USER=self.user)
+        self.bring_groups()
+        self.list_programs()
+
+    def bring_settings(self):
+        for pattern in (*SAME, *SETTINGS):
+            for path in (self.disk / "etc").glob(pattern):
+                to = self.new / "etc" / path.relative_to(self.disk / "etc")
+                to.parent.mkdir(parents=True, exist_ok=True)
+                # Folders are filled up, single files replaced.
+                run("cp", "-a", "--remove-destination", "-T", path, to)
+        for place in self.places:
+            (self.new / place.lstrip("/")).mkdir(parents=True, exist_ok=True)
+        run("arch-chroot", self.new, "locale-gen")
+
+    def bring_people(self):
+        """The same people, passwords and numbers, so their files are still theirs."""
+        def lines(name):
+            return [line.split(":") for line in (self.disk / "etc" / name).read_text().splitlines() if line.count(":") >= 2]
+
+        def person(number):
+            return number.isdigit() and 1000 <= int(number) < 60000
+
+        users = [each for each in lines("passwd") if person(each[2])]
+        names = {each[0] for each in users}
+        groups = [each for each in lines("group") if person(each[2]) or each[2] in {user[3] for user in users}]
+        there = {name: {line.split(":")[0] for line in (self.new / "etc" / name).read_text().splitlines()} for name in ("passwd", "group")}
+        members = {each[0]: [name for name in each[3].split(",") if name in names] for each in groups}
+
+        def add(name, those, known):
+            path = self.new / "etc" / name
+            added = [":".join(each) for each in those if each[0] not in known]
+            path.write_text("\n".join([path.read_text().rstrip("\n"), *added]).strip("\n") + "\n")
+
+        add("passwd", users, there["passwd"])
+        add("shadow", [each for each in lines("shadow") if each[0] in names], there["passwd"])
+        add("group", [[*each[:3], ",".join(members[each[0]])] for each in groups], there["group"])
+        add("gshadow", [[each[0], "!", "", ",".join(members[each[0]])] for each in groups], there["group"])
+        for name in ("subuid", "subgid"):
+            with contextlib.suppress(FileNotFoundError):
+                add(name, [each for each in lines(name) if each[0] in names], ())
+        [root] = [":".join(each) for each in lines("shadow") if each[0] == "root"]
+        change(self.new / "etc/shadow", r"^root:.*", root)
+        rule = self.new / "etc/sudoers.d/10-installer"
+        rule.write_text("%wheel ALL=(ALL:ALL) ALL\n")
+        rule.chmod(0o440)
+        run("arch-chroot", self.new, "gpasswd", "-a", self.user, "wheel")
+
+    def data(self):
+        return [path for name in DATA if (path := self.disk / "var/lib" / name).is_dir()]
+
+    def bring_data(self):
+        """Home folders and the services' data stay where they are, and are only shown in the new one for now."""
+        home = self.new / "home"
+        home.mkdir(exist_ok=True)
+        if "/home" in self.places:
+            source, _, kind, options, *_ = self.places["/home"]
+            self.unlock_others(source)
+            run("mount", "-t", kind, "-o", options, source, home)
+        else:
+            run("mount", "--bind", self.disk / "home", home)
+        for path in self.data():
+            self.owners[path.name] = path.stat()  # installing it again can already change it
+            to = self.new / "var/lib" / path.name
+            to.mkdir(parents=True, exist_ok=True)
+            run("mount", "--bind", path, to)
+        self.save_dotfiles()
+
+    def unlock_others(self, source):
+        """/home can be encrypted by itself. Its key is on the other one then."""
+        if Path(source).exists() or subprocess.run(["findfs", source], capture_output=True).returncode == 0:
+            return
+        for name, device, *key in table(self.disk / "etc/crypttab"):
+            if key and key[0].startswith("/"):
+                run("cryptsetup", "open", "--key-file", self.disk / key[0].lstrip("/"), said("findfs", device).strip()
+                    if "=" in device else device, name)
+        run("udevadm", "settle")
+
+    def save_dotfiles(self):
+        """install.sh puts Khione's own settings in the home folder, over what somebody made of them."""
+        home = self.new / "home" / self.user
+        ours = INSTALLER / "payload/editions" / self.edition / "dotfiles/config"
+        copy = home / f".local/share/khione/before-reinstall-{time.strftime('%Y-%m-%d-%H%M%S')}"
+        run("arch-chroot", "-u", self.user, self.new, "mkdir", "-p", f"/{copy.relative_to(self.new)}")
+        self.config, self.copy = home / ".config", copy
+        if self.config.is_dir():
+            names = [path.name for path in self.config.iterdir() if path.is_file() or (ours / path.name).exists()]
+            if names:
+                run("cp", "-a", "-t", copy, "--", *(self.config / name for name in names))
+            self.saved = names
+
+    def put_back(self):
+        """What installing changed of theirs, after one that failed."""
+        if self.copy:
+            back = [subprocess.run(["cp", "-a", "--remove-destination", "-T", self.copy / name, self.config / name]) for name in self.saved]
+            if not any(each.returncode for each in back):
+                shutil.rmtree(self.copy)
+        for name, before in self.owners.items():
+            with contextlib.suppress(subprocess.CalledProcessError):
+                self.same_owner(before, self.disk / "var/lib" / name, self.disk, self.new, back=True)
+
+    def list_programs(self):
+        """What somebody installed that isn't in the new one, next to their old settings."""
+        def programs(root, what):  # nothing if an old one is too broken to tell
+            return set(subprocess.run(["pacman", "--root", root, "--dbpath", root / "var/lib/pacman", what],
+                                      capture_output=True, text=True).stdout.split())
+
+        if gone := sorted(programs(self.disk, "-Qqe") - programs(self.new, "-Qq")):
+            listed = self.copy / "programs.txt"
+            listed.write_text("\n".join(gone) + "\n")
+            os.chown(listed, self.copy.stat().st_uid, self.copy.stat().st_gid)
+
+    def bring_groups(self):
+        """What people were in, of what there is now. And a shell that's there."""
+        def lines(root, name):
+            return [line.split(":") for line in (root / "etc" / name).read_text().splitlines()]
+
+        people = {each[0]: each[6] for each in lines(self.new, "passwd") if each[2].isdigit() and 1000 <= int(each[2]) < 60000}
+        there = {each[0] for each in lines(self.new, "group")}
+        for group, _, _, members in lines(self.disk, "group"):
+            for name in members.split(","):
+                if name in people and group in there:
+                    run("arch-chroot", self.new, "gpasswd", "-a", name, group)
+        for name, shell in people.items():
+            if not (self.new / shell.lstrip("/")).exists():
+                run("arch-chroot", self.new, "usermod", "-s", "/bin/bash", name)
+
+    def same_owner(self, before, path, old, new, back=False):
+        """Services are numbered in the order they're installed, so theirs can be another number in the new one."""
+        for name, number, colon in (("passwd", before.st_uid, ""), ("group", before.st_gid, ":")):
+            there, here = ({each[0]: each[2] for each in table(root / "etc" / name, ":")} for root in (old, new))
+            called = next((who for who, each in there.items() if each == str(number)), "")
+            if number < 1000 and here.get(called, str(number)) != str(number):
+                now, then = (here[called], number) if back else (number, here[called])
+                run("chown", "-Rh", f"--from={colon}{now}", f"{colon}{then}", path)
+
+    def close(self):
+        """Nothing of the old one is shown in the new one any more."""
+        if mounted_in(self.new) and subprocess.run(["umount", "-R", str(self.new)]).returncode:
+            subprocess.run(["fuser", "-km", str(self.new)])  # a program that was left running
+            time.sleep(1)
+            run("umount", "-R", self.new)
+
+    def change_places(self):
+        # shortcut: a power cut within these renames leaves something that doesn't start, with everything
+        # still on the disk. Finish them at the next start of the ISO if that ever happens to anyone.
+        progress(92, "Changing places with the old system")
+        if self.old.exists():  # one that stopped after this: it goes along with the rest of the old one
+            aside = self.disk / f"{KEPT}-unfinished-{time.time_ns()}"
+            aside.parent.mkdir(parents=True, exist_ok=True)
+            self.old.rename(aside)
+        self.old.mkdir()
+        replaced = [*REPLACED, *([] if "/boot" in self.places else ["boot"])]
+        for name in replaced:
+            if os.path.lexists(self.disk / name):
+                (self.disk / name).rename(self.old / name)
+        for path in list(self.new.iterdir()):
+            if path.name in replaced or not os.path.lexists(self.disk / path.name) and path.name != "boot":
+                path.rename(self.disk / path.name)
+        for name in DATA:  # these were only shown there: what's in the new one is an empty folder
+            if (self.old / "var/lib" / name).is_dir():
+                shutil.rmtree(self.disk / "var/lib" / name, ignore_errors=True)
+                (self.old / "var/lib" / name).rename(self.disk / "var/lib" / name)
+                self.same_owner(self.owners[name], self.disk / "var/lib" / name, self.old, self.disk)
+        for pattern in SETTINGS:
+            for path in (self.old / "etc").glob(pattern):
+                self.same_owner(path.stat(), self.disk / "etc" / path.relative_to(self.old / "etc"), self.old, self.disk)
+        run("sync", "-f", self.disk)
+
+    def start_up(self):
+        made = self.new / "boot"
+        for place in EFI:
+            if place in self.places:
+                (self.disk / place.lstrip("/")).mkdir(exist_ok=True)
+                run("mount", "-o", self.places[place][3], self.places[place][0], self.disk / place.lstrip("/"))
+        if made.is_dir():  # /boot is a partition: the old kernels make way for the new ones
+            there = self.disk / "boot"
+            for pattern in ("vmlinuz-*", "initramfs-*", "*-ucode.img"):
+                for path in there.glob(pattern):
+                    path.unlink()
+            for path in made.glob("*"):
+                if path.is_file():
+                    shutil.copyfile(path, there / path.name)
+        with within(90, 95):
+            start_menu(self.disk)
+        progress(95, "Clearing up")
+        for name in THROWN_AWAY:
+            delete(self.old / name)
+        for path in (self.old / "usr").iterdir():
+            if path.name != "local":
+                delete(path)
+        kept = self.disk / f"{KEPT}-{time.strftime('%Y-%m-%d-%H%M%S')}"
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        self.old.chmod(0o700)  # everybody's old password is in there
+        self.old.rename(kept)
+        delete(self.new)
+        progress(97, "Taking a picture of the system's files")  # the one from before the move is out of date
+        run("arch-chroot", self.disk, "bash", "-ec",
+            'for part in common security; do source "/opt/khione/payload/common/lib/$part.sh"; done; take_file_integrity_baseline')
+
+
+@contextlib.contextmanager
+def within(low, high):
+    """What's inside has the bar to itself, but it's only this piece of it."""
+    global progress
+    whole = progress
+    progress = lambda percent, text: whole(low + (high - low) * percent / 100, text)  # noqa: E731
+    try:
+        yield
+    finally:
+        progress = whole
+
+
+def main(what, *rest):
+    if what == "answers":
+        print(answers(*rest))
+    elif what == "find":
+        print(json.dumps(find()))
+    elif what == "keep":
+        Keep(*rest).everything()
+    elif what == "unlock":
+        unlock(*rest)
+    elif what in ("base", "system", "boot"):
+        {"base": base, "system": system, "boot": boot}[what](Path(rest[0]), *rest[1:])
+    else:
+        raise SystemExit(__doc__)
+    if what not in ("answers", "find", "unlock"):
+        progress(100, "Done")
+
+
+if __name__ == "__main__":
+    try:
+        main(*(sys.argv[1:] or ["help"]))
+    except (Stop, OSError, subprocess.CalledProcessError) as why:
+        if isinstance(why, subprocess.CalledProcessError):
+            why = f"{Path(str(why.cmd[0])).name} stopped with an error" if why.cmd[0] != "arch-chroot" else f"{why.cmd[2]} stopped with an error"
+        sys.exit(f"%% error {why}")

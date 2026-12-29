@@ -131,3 +131,15 @@ git
 networkmanager
 curl
 wget
+calamares
+noto-fonts
+openbox
+psmisc
+pyside6
+ttf-jetbrains-mono
+wqy-microhei
+xorg-server
+xorg-setxkbmap
+xorg-xinit
+xorg-xrandr
+xorg-xsetroot

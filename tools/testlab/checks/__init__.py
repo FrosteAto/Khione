@@ -78,12 +78,14 @@ def load():
         importlib.import_module(f".{name}", __name__)
 
 
-def run(edition, job, keep=False, wanted="", site=None):
+def run(edition, job, keep=False, wanted="", site=None, machine=None, stages=tuple(STAGES), new=True):
     """Runs the checks on a fresh copy. With a site to get an update from (updates.py), it's updated first.
+    Or on a machine that's something else than a fresh copy (disks.py), which says nothing about the edition.
+    new: whether it's a new install, so nobody has signed in to it before.
     Returns [{text, stage, ok, detail}]."""
     load()
-    machine = Machine(edition, "test")
-    machine.site, machine.commit = site, latest() if site else installed(edition)
+    special, machine = machine, machine or Machine(edition, "test")
+    machine.site, machine.commit = site, latest() if site or special else installed(edition)
     machine.settings, machine.tools = settings(edition, machine.commit), hub_tools(edition, machine.commit)
     machine.unplug()  # left behind by tests that were stopped
     results, began, usual = [], time.time(), read(edition, "usual")
@@ -91,20 +93,21 @@ def run(edition, job, keep=False, wanted="", site=None):
         old.unlink()
 
     def note(done):
-        if not wanted and not site:  # some of the tests say nothing about the edition
+        if not wanted and not site and not special:  # some of the tests say nothing about the edition
             write(edition, "tests", {"results": results, "done": done, "when": round(time.time()), "commit": machine.commit})
 
     try:
-        machine.fresh()
+        if not special:
+            machine.fresh()
         with room(MEMORY[edition], job):
             job.stage_is("Testing", usual.get("test") or 300)
             note(False)
             machine.start()
         for stage, title in STAGES.items():
-            if stage == "update" and not site:
+            if stage not in stages or stage == "update" and not site:
                 continue
             # Without the update there's nothing to look at afterwards, so all of its checks run.
-            checks = [check for check in CHECKS if stage in check.stages and not (site and check.new)
+            checks = [check for check in CHECKS if stage in check.stages and (new and not site or not check.new)
                       and (not check.editions or edition in check.editions)
                       and (stage == "update" or wanted.lower() in check.text.lower())]
             job.says(title)
@@ -138,8 +141,9 @@ def run(edition, job, keep=False, wanted="", site=None):
     finally:
         if not keep:
             machine.stop()
-            machine.disk.unlink(missing_ok=True)
-    if not wanted and not site:
+            if not special:
+                machine.disk.unlink(missing_ok=True)
+    if not wanted and not site and not special:
         write(edition, "usual", usual | {"test": round(time.time() - began)})
     note(True)
     return results

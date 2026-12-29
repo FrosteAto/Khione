@@ -30,6 +30,12 @@ def main(arguments, usage):
             return globals()[action](editions[0], " ".join(rest[1:]))
         if action == "build" and editions == rest[:1] and len(rest) <= 2:
             return build_one(*rest)
+        if action == "disks":
+            from .disks import WAYS
+            if all(name in WAYS for name in rest):
+                return disks(rest or list(WAYS))
+        if action == "keep" and len(rest) == 1 and editions:
+            return keep(editions[0])
         if action == "run" and editions == rest[:1] and rest[1:]:
             return run(editions[0], " ".join(rest[1:]))
         if action in ("open", "fresh", "installer") and len(rest) == 1 and editions:
@@ -93,6 +99,28 @@ def update(edition, wanted=""):
             raise Failed(f"this is the last commit already. For an older one: tools/test-lab.py build {edition} <version>")
         with updates.site(job) as site:
             results = checks.run(edition, job, wanted=wanted, site=site)
+    return report(edition, results)
+
+
+def disks(ways):
+    """Every way to put Khione on a disk, and a new one in its place."""
+    from . import disks
+    ready()
+    awake()
+    with jobs.Job(disks.EDITION) as job:
+        results = disks.try_all(ways, job, build(disks.EDITION, job))
+    return report(disks.EDITION, results)
+
+
+def keep(edition):
+    """Reinstalls a copy of the install there is, with the files in it kept."""
+    from . import disks
+    ready()
+    awake()
+    with jobs.Job(edition) as job:
+        if not Machine(edition).base.exists():
+            raise Failed(f"{EDITIONS[edition]} isn't installed yet")
+        results = disks.keep(edition, job, build(edition, job))
     return report(edition, results)
 
 
@@ -171,11 +199,11 @@ def installer_one(edition):
     ready()
     awake()
     with jobs.Job(edition) as job:
-        build(edition, job)
+        commit = build(edition, job)
     machine = Machine(edition, "installer")
     machine.unplug()
     machine.empty()
-    machine.start(iso(edition), INSTALL_MEMORY[edition])
+    machine.start(iso(edition, commit), INSTALL_MEMORY[edition])
     view(machine)
 
 
@@ -192,7 +220,7 @@ def run(edition, command):
 def remove():
     for edition in EDITIONS:
         jobs.cancel(edition)
-        for copy in ("base", "play", "test", "installer"):
+        for copy in ("base", "play", "test", "installer", "disks"):
             Machine(edition, copy).unplug()
     MENU.unlink(missing_ok=True)
     shutil.rmtree(DATA, ignore_errors=True)

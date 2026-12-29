@@ -1,0 +1,53 @@
+#!/bin/bash
+# Stands in for the programs of the ISO that khione-install uses on real disks. $DISK is a folder that
+# stands in for the disk with the old Khione, $ESP for its /boot, and $NEW has what pacstrap installs.
+name="${0##*/}"
+echo "$name $*" >>"$CALLS"
+# shellcheck disable=SC2053  # it's a pattern
+[[ "$name $*" != ${BREAK:-nothing} ]] || { echo "error: it broke" >&2; exit 1; }
+
+case "$name" in
+  mount)
+    source="${*: -2:1}" target="${*: -1}"
+    case "$source" in
+      /dev/pretend1) from="$DISK" ;;
+      UUID=esp) from="$ESP" ;;
+      /dev/*) echo "mount: $target: can't read superblock on $source." >&2; exit 32 ;;
+      *) exec /usr/bin/mount "$@" ;;
+    esac
+    [[ "$*" != *subvol=/@* ]] || from+=/@
+    exec /usr/bin/mount --bind "$from" "$target"
+    ;;
+  umount) exec /usr/bin/umount "$@" ;;
+  findmnt)
+    case "$*" in
+      *FSTYPE*/boot) echo vfat ;;
+      *FSTYPE*) echo ext4 ;;
+      *) echo /dev/pretend1 ;;
+    esac
+    ;;
+  lsblk)
+    case "$*" in
+      -J*) cat "$BLOCKS" ;;
+      *UUID*) printf 'NAME="/dev/pretend1" TYPE="part" UUID="root"\nNAME="/dev/pretend" TYPE="disk" UUID=""\n' ;;
+      *) printf '/dev/pretend1 part\n/dev/pretend disk\n' ;;
+    esac
+    ;;
+  timedatectl) echo yes ;;
+  pacman) [[ "$1" != --root ]] || ls "$2/pretend/installed" ;;
+  pacstrap)
+    printf 'Packages (2) base-3-2  linux-1-1\n base-3-2-any downloading...\ninstalling base...\n'
+    cp -a "$NEW/." "$2/"
+    ;;
+  arch-chroot)
+    [[ "$1" != -S ]] || shift
+    who=()
+    [[ "$1" != -u ]] || { who=(sudo -u "$2"); shift 2; }
+    root="$1"; shift
+    mkdir -p "$root/opt/khione"
+    PATH=/usr/bin exec unshare --mount bash -c "$ENTER" enter "$root" "$root/opt/khione" "${who[@]}" "$@"
+    ;;
+  systemctl) [[ "$1" != --root ]] || exec /usr/bin/systemctl "$@" ;;
+  fuser | sleep | sync | vgchange) ;;
+  *) echo "$name: the tests have no stand-in for this" >&2; exit 1 ;;
+esac

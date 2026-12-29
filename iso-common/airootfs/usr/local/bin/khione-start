@@ -1,0 +1,296 @@
+#!/usr/bin/python3 -I
+"""What comes before the installer's own pages: getting online, and a look for a Khione that's on this
+computer already, to put a new one in its place with everybody's files.
+
+Then it starts Calamares, and is there again when that was closed.
+"""
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "/root/installer-src/payload/common/ui")
+from khione_ui import application, banner, card, column, heading, holding, paragraph, row, scrolling
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtWidgets import QComboBox, QDialog, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QSizePolicy, QStackedLayout
+
+LOOK = Path("/etc/calamares/branding/khione")
+SETTINGS = Path("/etc/calamares")
+CHOSEN = Path("/run/khione-install/keep.json")
+KEYBOARDS = Path("/usr/share/X11/xkb/rules/base.lst")
+OTHER = "Another one, that hides its name"
+
+
+def said(*command, given=None):
+    done = subprocess.run(command, capture_output=True, text=True, input=given)
+    return done.returncode, done.stdout, done.stderr
+
+
+def online():
+    return said("nmcli", "networking", "connectivity", "check")[1].strip() == "full"
+
+
+def wifi(listed):
+    """The networks nmcli lists, strongest first: name, how strong, and whether it needs a password."""
+    networks = {}
+    for line in listed.splitlines():
+        name, signal, security = (re.sub(r"\\(.)", r"\1", part) for part in re.split(r"(?<!\\):", line))
+        if name and int(signal) > networks.get(name, (0,))[0]:
+            networks[name] = int(signal), security not in ("", "--")
+    return sorted(((name, *about) for name, about in networks.items()), key=lambda each: -each[1])
+
+
+def keyboards(listed):
+    """Every keyboard language, from X's own list: what it's called and its code."""
+    lines = listed.partition("! layout\n")[2].partition("\n\n")[0].splitlines()
+    return sorted(tuple(reversed(line.split(None, 1))) for line in lines)
+
+
+def named(name, widget):
+    """What stylesheet.qss calls it."""
+    widget.setObjectName(name)
+    return widget
+
+
+def size(number):
+    return f"{number / 1e12:.1f} TB" if number >= 1e12 else f"{number / 1e9:.0f} GB"
+
+
+def there_already():
+    return json.loads(said("khione-install", "find")[1] or '{"found": [], "locked": []}')
+
+
+class Work(QThread):
+    """Something that takes a while, without the window standing still."""
+    done = Signal(object)
+
+    def __init__(self, parent, what, then):
+        super().__init__(parent)
+        self.what = what
+        self.done.connect(then)
+        self.finished.connect(self.deleteLater)
+        self.start()
+
+    def run(self):
+        self.done.emit(self.what())
+
+
+class Start(QDialog):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Khione")
+        self.setMinimumSize(780, 620)
+        self.keyboard = "gb"
+        said("setxkbmap", self.keyboard)
+        self.pages = QStackedLayout()
+        self.setLayout(column(banner(str(LOOK / "logo.png"), "Khione", 110), self.pages, spacing=18))
+        self.layout().setContentsMargins(32, 24, 32, 24)
+        self.again = QTimer(self, interval=4000)  # a cable may be plugged in meanwhile
+        self.again.timeout.connect(self.check)
+        self.begin()
+
+    def show_page(self, *items):
+        page = holding(column(*items))
+        self.pages.addWidget(page)
+        self.pages.setCurrentWidget(page)
+        while self.pages.count() > 1:
+            old = self.pages.widget(0)
+            self.pages.removeWidget(old)
+            old.deleteLater()
+
+    def keyboard_choice(self):
+        """For pages where a password is typed. Calamares asks it again, for the new system."""
+        choice = QComboBox()
+        for name, code in keyboards(KEYBOARDS.read_text()):
+            choice.addItem(name, code)
+        choice.setCurrentIndex(choice.findData(self.keyboard))
+
+        def chosen():
+            self.keyboard = choice.currentData()
+            said("setxkbmap", self.keyboard)
+
+        choice.currentIndexChanged.connect(chosen)
+        label = named("quiet", paragraph("Your keyboard"))
+        label.setBuddy(choice)  # which is what a screen reader calls it
+        return row(label, choice)
+
+    # ---- the internet ----
+
+    def begin(self):
+        self.show_page(None, centred("Looking for the internet..."), None)
+        # A cable needs a moment to get going.
+        Work(self, lambda: said("nm-online", "-q", "-t", "15") and online(), lambda there: self.look() if there else self.ask_wifi())
+
+    def ask_wifi(self, problem=""):
+        self.networks, self.password, self.name = named("networks", QListWidget()), QLineEdit(), QLineEdit()
+        self.networks.setAccessibleName("Wi-Fi networks")
+        self.password.setAccessibleName("Password")
+        self.password.setPlaceholderText("Password")
+        self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.name.setAccessibleName("Name of the network")
+        self.name.setPlaceholderText("Name of the network")
+        self.name.hide()
+        self.connect_to = named("view-button-next", QPushButton("Connect"))
+        self.connect_to.setDefault(True)
+        self.connect_to.setEnabled(False)
+        self.trouble = paragraph(problem)
+        looking = QListWidgetItem("Looking for networks...")
+        looking.setFlags(Qt.ItemFlag.NoItemFlags)
+        self.networks.addItem(looking)
+        self.networks.currentItemChanged.connect(self.picked)
+        self.connect_to.clicked.connect(self.join)
+        search = QPushButton("Search again")
+        search.clicked.connect(lambda: self.ask_wifi())
+        self.show_page(heading("Connect to the internet"),
+                       paragraph("Khione is downloaded while it installs. Plug in a network cable, or pick your Wi-Fi."),
+                       self.networks, self.keyboard_choice(), self.name, self.password, self.trouble, row(None, search, self.connect_to))
+        Work(self, lambda: wifi(said("nmcli", "-t", "-f", "SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "yes")[1]), self.fill)
+        self.again.start()
+
+    def fill(self, networks):
+        self.networks.clear()
+        for name, strength, locked in networks:
+            item = QListWidgetItem(f"{name}   {strength}%{'' if locked else '   no password'}")
+            item.setData(Qt.ItemDataRole.UserRole, (name, locked))
+            self.networks.addItem(item)
+        if networks or said("nmcli", "-t", "-f", "TYPE", "device")[1].count("wifi\n"):
+            item = QListWidgetItem(OTHER)
+            item.setData(Qt.ItemDataRole.UserRole, ("", True))
+            self.networks.addItem(item)
+        else:
+            self.trouble.setText("This computer has no Wi-Fi that works here, so it needs a cable.")
+
+    def picked(self, item):
+        self.connect_to.setEnabled(bool(item))
+        if not item:  # the list was made again
+            return
+        name, locked = item.data(Qt.ItemDataRole.UserRole)
+        self.name.setVisible(not name)
+        self.password.setVisible(locked)
+        (self.password if name else self.name).setFocus()
+
+    def join(self):
+        name, _ = self.networks.currentItem().data(Qt.ItemDataRole.UserRole)
+        hidden = [] if name else ["hidden", "yes"]
+        name, password = name or self.name.text(), self.password.text()
+        self.again.stop()
+        self.show_page(None, centred(f"Connecting to {name}..."), None)
+
+        def connect():
+            said("nmcli", "connection", "delete", "id", name)  # with the password from before, when that was wrong
+            return said("nmcli", "--wait", "40", "device", "wifi", "connect", name, *(["password", password] if password else []), *hidden)
+
+        def then(answer):
+            code, _, why = answer
+            if code:
+                wrong = "Secrets were required" in why or "property is invalid" in why
+                self.ask_wifi(f"{name} didn't let this computer in. Is the password right?" if wrong
+                              else f"That didn't work: {why.strip().removeprefix('Error: ')}")
+            elif online():
+                self.look()
+            else:
+                self.ask_wifi(f"{name} is connected, but there's no internet behind it.")
+
+        Work(self, connect, then)
+
+    def check(self):
+        if online():
+            self.again.stop()
+            self.look()
+
+    # ---- a Khione that's there already ----
+
+    def look(self):
+        self.show_page(None, centred("Looking at this computer's disks..."), None)
+        Work(self, there_already, self.choose)
+
+    def choose(self, there, problem=""):
+        if not there["found"] and not there["locked"]:
+            self.install("new")
+            return
+        choices = []
+        for each in there["found"]:
+            button = named("view-button-next", QPushButton("Reinstall and keep my files"))
+            button.setEnabled(not each["why_not"])
+            button.clicked.connect(lambda _, one=each: self.keep(one))
+            about = f"Khione {each['edition'].upper() if each['edition'] == 'ulw' else each['edition'].title()} {each['version']}"
+            choices.append(named("choice", card(column(
+                heading(f"{about}, on {each['name'] or 'this computer'}", 1.1),
+                named("quiet", paragraph(f"{each['user']}'s, on {each['disk']} ({size(each['size'])})")),
+                paragraph(each["why_not"] or "A new Khione takes its place. The home folders, passwords and Wi-Fi stay."),
+                row(None, button), spacing=6))))
+        for each in there["locked"]:
+            password, open_it = QLineEdit(), QPushButton("Unlock")
+            password.setEchoMode(QLineEdit.EchoMode.Password)
+            password.setPlaceholderText("The disk's password")
+            password.setAccessibleName("The disk's password")
+            password.returnPressed.connect(open_it.click)
+            open_it.clicked.connect(lambda _, one=each, typed=password: self.unlock(one, typed.text()))
+            choices.append(named("choice", card(column(
+                heading("A disk with a password", 1.1),
+                named("quiet", paragraph(f"{each['disk']} ({size(each['size'])})")),
+                paragraph("If there's a Khione on it, unlock it to reinstall that and keep your files."),
+                row(password, open_it), spacing=6))))
+        new = QPushButton("Install from the start")
+        if not there["found"]:
+            named("view-button-next", new)
+        new.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        new.clicked.connect(lambda: self.install("new"))
+        self.show_page(heading("There's something here already" if there["found"] else "Is there a Khione here already?"),
+                       *([paragraph(problem)] if problem else []), *([self.keyboard_choice()] if there["locked"] else []),
+                       scrolling(holding(column(*choices, None))),
+                       row(named("quiet", paragraph("From the start, you choose the edition and the disk, and what's on that disk is deleted.")), new))
+
+    def unlock(self, disk, password):
+        self.show_page(None, centred("Unlocking..."), None)
+
+        def then(answer):
+            if answer[0]:
+                Work(self, there_already,
+                     lambda there: self.choose(there, "That password doesn't open the disk. Capital letters count, and so does the "
+                                                      "language of the keyboard."))
+            else:
+                self.look()
+
+        Work(self, lambda: said("khione-install", "unlock", disk["device"], given=password), then)
+
+    def keep(self, one):
+        CHOSEN.parent.mkdir(parents=True, exist_ok=True)
+        CHOSEN.write_text(json.dumps([one["device"], one["subvolume"]]))
+        self.install("keep")
+
+    # ---- the installer ----
+
+    def install(self, how):
+        shutil.copyfile(SETTINGS / f"settings-{how}.conf", SETTINGS / "settings.conf")
+        self.hide()
+        Work(self, lambda: subprocess.run(["calamares"]).returncode, self.closed)
+
+    def closed(self, _):
+        again, off = named("view-button-next", QPushButton("Start again")), QPushButton("Turn off this computer")
+        again.clicked.connect(self.begin)
+        off.clicked.connect(lambda: subprocess.run(["systemctl", "poweroff"]))
+        self.show_page(None, centred("The installer was closed"),
+                       paragraph("To start this computer's own system, turn it off and take the Khione stick or disc out."),
+                       None, row(None, off, again))
+        self.show()
+
+    def reject(self):
+        """Escape doesn't close it: there'd be nothing left on the screen."""
+
+
+def centred(text):
+    label = heading(text, 1.2)
+    label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+    return label
+
+
+if __name__ == "__main__":
+    app = application(sys.argv, "Khione", "khione-start")
+    app.setStyleSheet((LOOK / "stylesheet.qss").read_text())
+    app.setQuitOnLastWindowClosed(False)
+    start = Start()
+    start.show()
+    sys.exit(app.exec())

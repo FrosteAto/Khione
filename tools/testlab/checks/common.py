@@ -137,7 +137,7 @@ def updates(m):
 
 @check("Nothing is left over from the installer", "start")
 def leftovers(m):
-    found = [f"/etc/sudoers.d/{name}" for name in m.lines("ls /etc/sudoers.d") if "installer" in name]
+    found = [f"/etc/sudoers.d/{name}" for name in m.lines("ls /etc/sudoers.d") if "nopasswd" in name]
     found += m.lines("grep -rl NOPASSWD /etc/sudoers /etc/sudoers.d | xargs -r grep -l '^[^#]*NOPASSWD'")
     found += m.lines("ls -d /opt/khione/.git /tmp/yay 2>/dev/null")
     if not m.site:  # an update fetches some too, and those are tidied up once a week

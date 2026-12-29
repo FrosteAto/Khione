@@ -328,8 +328,7 @@ Xfce instead of KDE Plasma, a file manager, a browser, and otherwise pretty much
 
 <h2 align="center">Roadmap</h2>
 
-1. A graphical installer
-2. Move the VPN address off DuckDNS and onto my own domain (e.g. with deSEC)
+1. Move the VPN address off DuckDNS and onto my own domain (e.g. with deSEC)
 
 ---
 
@@ -337,12 +336,12 @@ Xfce instead of KDE Plasma, a file manager, a browser, and otherwise pretty much
 
 You need a USB stick and a working internet connection.
 
-1. **Download** your edition's ISO from the [Releases page](https://github.com/FrosteAto/Khione/releases).
+1. **Download** `Khione.iso` from the [Releases page](https://github.com/FrosteAto/Khione/releases). It has every edition.
 2. **Write it to the USB** with USBImager, Balena Etcher or Rufus.
-3. **Boot from the USB** and choose the Khione install option.
-4. **Answer Archinstall's questions:** mirror region, disk layout, user and password, timezone and locale.
-5. **Wait** while Khione installs the rest by itself.
-6. **Reboot** and take out the USB.
+3. **Start the computer from the USB.** The installer opens by itself.
+4. **Answer its questions:** your edition, where you are, your keyboard, which disk, your name and a password.
+5. **Wait** while Khione is downloaded and installed.
+6. **Restart** and take out the USB.
 
 **Khione Welcome** opens the first time you sign in and shows you what to set up. After that, press Alt + Space and open **Khione Hub** for every tool Khione adds.
 
@@ -361,17 +360,15 @@ Write the USB from a Linux terminal, which erases what's on it:
 sudo dd if=<your-iso-file>.iso of=/dev/<usb-device> bs=4M status=progress oflag=sync
 ```
 
-Start the installer, if it doesn't start by itself:
+**There's a Khione on the computer already, and it's broken.** Choose **Reinstall and keep my files**. The home folders, passwords and Wi-Fi stay, and the programs you added yourself are listed in `~/.local/share/khione`.
+
+**The installer's windows don't come up.** Choose **Install Khione (text mode)** in the USB's start menu.
+
+**It stopped with an error.** Press Ctrl + Alt + F2 on the USB and sign in as `root`, without a password. The installed Khione has logs of its own.
 
 ```bash
-/root/start-install.sh
-```
-
-Find the logs:
-
-```bash
-cat /var/log/archinstall/install.log
-ls -1 /var/log/khione/
+less /root/.cache/calamares/session.log   # on the USB
+ls -1 /var/log/khione/                    # on the installed Khione
 ```
 
 </details>
@@ -484,6 +481,12 @@ python3 -m unittest discover -s tools/tests
 Obviously, this is built on top of Arch Linux. Thank you for every maintainer for their hard work!
 
 `https://archlinux.org/`
+
+## Calamares
+
+The installer's windows are theirs. Thank you!
+
+`https://calamares.codeberg.page/`
 
 ## Archinstall
 

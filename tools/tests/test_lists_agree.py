@@ -182,13 +182,15 @@ class Containers(unittest.TestCase):
 class Editions(unittest.TestCase):
     def test_each_is_everywhere(self):
         self.assertEqual({path.name for path in (REPO / "payload/editions").iterdir()}, set(EDITIONS))
-        build = (REPO / "build-iso.sh").read_text()
+        chosen = {"khione-install": "iso-common/airootfs/usr/local/bin/khione-install",
+                  "the edition page": "iso-common/airootfs/etc/calamares/branding/khione/edition.qml",
+                  "the text installer": "iso-common/airootfs/root/start-install.sh"}
         sys.path.insert(0, str(REPO / "tools"))
         import testlab
         self.assertEqual(set(testlab.EDITIONS), set(EDITIONS))
         for edition in EDITIONS:
-            self.assertRegex(build, rf"(?m)^\s*{edition}\)", edition)
-            self.assertTrue((REPO / f"iso-common/splash-variants/splash-{edition}.png").exists(), edition)
+            for name, path in chosen.items():
+                self.assertRegex((REPO / path).read_text(), rf"\b{edition}\b", f"{name} doesn't have it")
             self.assertIn(f'MODE_NAME="{edition}"', (REPO / f"payload/editions/{edition}/mode.sh").read_text())
             self.assertTrue((REPO / f"payload/editions/{edition}/welcome/hub.json").exists(), edition)
 

@@ -369,10 +369,20 @@ def aur_button(m):
     return "one that needs a build tool, one that doesn't, and one that's no longer Arch's"
 
 
+JELLYFIN = "http://localhost:8096"
+
+
+def signed_in_to_jellyfin(m):
+    """What curl needs to be somebody there."""
+    identity = 'MediaBrowser Client="Khione", Device="test", DeviceId="test", Version="1.0"'
+    token = web(m, f"{JELLYFIN}/Users/AuthenticateByName", f"-H {quoted('Authorization: ' + identity)}",
+                body={"Username": USER, "Pw": PASSWORD})["AccessToken"]
+    return f"-H {quoted(f'Authorization: {identity}, Token={chr(34)}{token}{chr(34)}')}"
+
+
 @check("Jellyfin has Khione's look, and plays a film it has to convert", "features", only=ONLY)
 def jellyfin(m):
-    base = "http://localhost:8096"
-    identity = 'MediaBrowser Client="Khione", Device="test", DeviceId="test", Version="1.0"'
+    base = JELLYFIN
     if "khione-theme" not in str(web(m, f"{base}/Branding/Css")):
         raise Wrong("It has its own look")
     # Without a font cache, as after a fonts update, drawing the library's picture used to crash it.
@@ -388,9 +398,7 @@ def jellyfin(m):
     web(m, f"{base}/Startup/User")
     web(m, f"{base}/Startup/User", body={"Name": USER, "Password": PASSWORD})
     web(m, f"{base}/Startup/Complete", method="POST")
-    token = web(m, f"{base}/Users/AuthenticateByName", f"-H {quoted('Authorization: ' + identity)}",
-                body={"Username": USER, "Pw": PASSWORD})["AccessToken"]
-    signed_in = f"-H {quoted(f'Authorization: {identity}, Token={chr(34)}{token}{chr(34)}')}"
+    signed_in = signed_in_to_jellyfin(m)
     web(m, f"{base}/Library/VirtualFolders?name=Films&collectionType=movies&refreshLibrary=false&paths=%2Fsrv%2Ffilms",
         signed_in, body={"LibraryOptions": {}})
     films = []
@@ -515,6 +523,33 @@ sqlite3 /var/lib/hass/home-assistant_v2.db 'select min(run_id) from recorder_run
 sha256sum /etc/arr/.env /etc/jellyfin/system.xml
 find /var/lib/immich/library/upload /srv/khione-backup-test -type f | sort
 """
+
+
+def in_use(m):
+    """A Server with somebody's photos, films, home and shared files, for a reinstall that keeps them."""
+    for part in containers, answers, jellyfin, immich, home_assistant:
+        part(m)
+    m.ok(f"""
+      install -d -o {USER} /srv/khione-backup-test
+      echo mine >/srv/khione-backup-test/file
+      printf '{PASSWORD}\\n{PASSWORD}\\n' | smbpasswd -sa {USER}
+      net conf addshare Mine /srv/khione-backup-test writeable=y guest_ok=n""")
+
+
+def still_in_use(m):
+    """The same people can sign in to everything, and find what they had."""
+    containers(m)
+    answers(m)
+    person = {"email": "tester@example.com", "password": PASSWORD}
+    token = web(m, "http://localhost:2283/api/auth/login", body=person)["accessToken"]
+    if web(m, "http://localhost:2283/api/assets/statistics", f"-H 'Authorization: Bearer {token}'")["images"] != 1:
+        raise Wrong("The photo isn't in Immich")
+    signed_in = signed_in_to_jellyfin(m)
+    if len(web(m, f"{JELLYFIN}/Items?Recursive=true&IncludeItemTypes=Movie", signed_in)["Items"]) != 1:
+        raise Wrong("The film isn't in Jellyfin")
+    hass_token(m)
+
+
 # As if it was installed again, or worse.
 BROKEN = """
 set -e

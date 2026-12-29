@@ -19,7 +19,7 @@ SCRATCH = tempfile.TemporaryDirectory()
 os.environ["KHIONE_TEST_LAB"] = SCRATCH.name  # never the real machines
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(REPO / "tools"))
-from testlab import DATA, EDITIONS, PASSWORD, Failed, checks, commands, installs, jobs, machine, updates, window
+from testlab import DATA, EDITIONS, PASSWORD, Failed, checks, commands, disks, installs, jobs, machine, pages, updates, window
 from testlab.checks import common, desktop, server
 from testlab.checks import updates as update_checks
 
@@ -129,14 +129,20 @@ class Machines(unittest.TestCase):
         for way in ("-spice unix=on", "-vnc unix:", "-qmp unix:"):
             self.assertIn(way, words)
 
+    def test_the_disk_starts_first_unless_a_reinstall_is_tried(self):
+        def order(**how):
+            words = " ".join(map(str, machine.Machine("node").command("it.iso", **how)))
+            return [int(part.partition("bootindex=")[2].split(",")[0].split()[0]) for part in words.split("-device ") if "bootindex=" in part]
+        self.assertNotEqual(order(), order(iso_first=True))
+
     def test_each_copy_has_its_own_disk(self):
-        disks = {machine.Machine("node", copy).disk.name for copy in ("base", "play", "test", "installer")}
-        self.assertEqual(len(disks), 4)
+        images = {machine.Machine("node", copy).disk.name for copy in ("base", "play", "test", "installer", "disks")}
+        self.assertEqual(len(images), 5)
 
 
 class Answers(unittest.TestCase):
     def setUp(self):
-        self.shipped = json.loads((REPO / "iso-common/airootfs/root/arch-install-config.json.tmpl").read_text())
+        self.shipped = json.loads((REPO / "iso-common/airootfs/root/arch-install-config.json").read_text())
         self.config = installs.answers(self.shipped)
 
     def test_only_the_disk_is_added_to_the_shipped_config(self):
@@ -158,7 +164,8 @@ class Answers(unittest.TestCase):
 
     def test_the_installer_still_starts_archinstall_the_way_the_wrapper_expects(self):
         script = (REPO / "iso-common/airootfs/root/start-install.sh").read_text()
-        self.assertIn('\narchinstall --config "$SCRIPT_DIR/arch-install-config.json"', script)
+        self.assertIn("\narchinstall --config /run/khione-answers.json\n", script)
+        self.assertIn("archinstall --config", installs.START_INSTALL)
 
     def test_scripts_parse(self):
         for script in (machine.AGENT, installs.WRAPPER, installs.START_INSTALL, installs.PROGRESS, server.NETWORKS):
@@ -166,9 +173,14 @@ class Answers(unittest.TestCase):
 
     def test_every_edition_is_covered(self):
         self.assertEqual(set(EDITIONS), {folder.name for folder in (REPO / "payload/editions").iterdir()})
-        build = (REPO / "build-iso.sh").read_text()
-        for edition, name in EDITIONS.items():
-            self.assertIn(f'[{edition}]="Khione_{name}.iso"', build)
+
+    def test_the_iso_is_the_one_from_its_time(self):
+        """One for every edition, or one for each before there were windows."""
+        for windows, server_iso, desktop_iso in ((True, "Khione.iso", "Khione.iso"),
+                                                 (False, "Khione_Server.iso", "Khione_Desktop.iso")):
+            with mock.patch.object(installs, "has_windows", return_value=windows):
+                self.assertEqual([installs.iso(edition, "it").name for edition in ("server", "desktop")], [server_iso, desktop_iso])
+        self.assertIn("Khione.iso", (REPO / "build-iso.sh").read_text())
 
 
 class Jobs(unittest.TestCase):
@@ -278,6 +290,129 @@ class Inside:
 
     def running(self):
         return True
+
+
+class Shown:
+    """The installer's screen, made up: what there is on it, and what comes up after a click."""
+
+    def __init__(self, *screens):
+        self.screens, self.clicked, self.typed, self.folder = list(screens), [], [], Path("/made-up")
+        self.saved, self.screenshots = [], []
+
+    def lines(self, command, timeout=60):
+        assert "khione-reader.py" in command
+        return [json.dumps(part) for part in self.screens[0]] + ["(process:1): a warning"]
+
+    def click(self, x, y):
+        self.clicked.append(next(part[1] for part in self.screens[0] if part[2:4] == [x, y]))
+        if len(self.screens) > 1:
+            self.screens.pop(0)
+
+    def type(self, text, end="ret"):
+        self.typed.append((text, end))
+
+    def keys(self, *together):
+        self.typed.append(together)
+
+    def text(self, command, timeout=60):
+        return "Firewall"
+
+    def save(self, command, name):
+        self.saved.append(name)
+
+    def screenshot(self, name):
+        self.screenshots.append(name)
+
+
+def part(kind, name, x=0, y=0, *like):
+    return [kind, name, x, y, list(like or ("ENABLED",))]
+
+
+class InstallerPages(unittest.TestCase):
+    """How the lab goes through the installer's windows."""
+
+    def setUp(self):
+        clock = iter(range(10 ** 6))
+        for patch in (mock.patch.object(pages.time, "sleep"), mock.patch.object(pages.time, "monotonic", lambda: next(clock))):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_a_button_is_pressed_once_it_can_be(self):
+        screen = Shown([part("label", "Next to it", 1, 1), part("button", "Next", 5, 6, "SHOWING")])
+        with self.assertRaisesRegex(Failed, 'didn\'t show "Next"'):
+            pages.Pages(screen).press("Next", "button", timeout=20)
+        self.assertEqual((screen.clicked, screen.screenshots), ([], ["stuck.png"]))
+        screen.screens = [[part("label", "Next to it", 1, 1), part("button", "Next", 5, 6)], [part("label", "Region:")]]
+        pages.Pages(screen).next("Region:")
+        self.assertEqual((screen.clicked, screen.screenshots[1:]), (["Next"], ["installer-region.png"]))
+
+    def test_fields_are_emptied_first(self):
+        screen = Shown([])
+        pages.Pages(screen).fill_in("one", "two")
+        self.assertEqual(screen.typed, [("home",), ("shift", "end"), ("one", "tab"), ("home",), ("shift", "end"), ("two", "tab")])
+
+    def test_how_it_ended(self):
+        job = mock.Mock()
+        pages.Pages(Shown([part("label", "<h1>All done.</h1>")])).follow(job)
+        broken = Shown([part("label", "Installation Failed. The error message was: no internet")])
+        with self.assertRaisesRegex(Failed, "the install stopped: no internet. See /made-up/install.log"):
+            pages.Pages(broken).follow(job)
+        self.assertEqual((broken.saved, broken.screenshots), (["install.log"], ["installer-last.png"]))
+        with mock.patch.object(pages, "LIMIT", 60), self.assertRaisesRegex(Failed, "it took over"):
+            pages.Pages(Shown([part("label", "Installing")])).follow(job)
+        job.says.assert_called_once_with("Firewall")  # and not again each time it looks
+
+
+class DiskWays(unittest.TestCase):
+    """Every way to install, and somebody's files afterwards."""
+
+    def test_one_that_fails_doesnt_stop_the_others(self):
+        job, made = mock.Mock(stage="Installing"), []
+
+        def new(machine, job, way, commit):
+            made.append(way)
+            for picture in ("installer-disk.png", "stuck.png", "last.png"):
+                (machine.folder / picture).write_text(way.text)
+            if way.bios:
+                raise Failed(f"the disk is full. See {machine.folder}/stuck.png")
+        good = {"text": "It starts", "stage": "x", "ok": True, "detail": ""}
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(disks, "new", new), \
+                mock.patch.object(disks, "Machine", return_value=mock.Mock(folder=Path(folder))), \
+                mock.patch.object(disks, "again", return_value=[]), mock.patch.object(disks, "look", return_value=[good]):
+            results = disks.try_all(list(disks.WAYS), job, "it")
+            self.assertEqual({path.relative_to(folder).as_posix(): path.read_text() for path in Path(folder).glob("*/*.png")},
+                             {f"{name}/{picture}": way.text for name, way in disks.WAYS.items() for picture in ("installer-disk.png", "stuck.png")})
+        self.assertEqual(made, list(disks.WAYS.values()))
+        self.assertEqual([result["detail"] for result in results if not result["ok"]], [f"the disk is full. See {folder}/whole/stuck.png"])
+        self.assertEqual(len(results), 2 * len(disks.WAYS) - 1)
+
+    def test_whats_gone_or_changed_is_noticed(self):
+        kept = {"stat -c '%n is": "ada\nfilms", "ls -d": "", "cat /home": "# mine\ncowsay", "stat -c '%U": "root 700"}
+        for change, said in (({}, None), ({"stat -c '%n is": "ada"}, "Gone or changed: films"), ({"ls -d": "/.khione-old"}, "Left over"),
+                             ({"cat /home": "cowsay"}, "old settings"), ({"cat /home": "# mine"}, "no list"), ({"stat -c '%U": "root 755"}, "everybody")):
+            inside = Inside.__new__(Inside)  # without its edition's lists, which this doesn't need
+            inside.edition = "node"
+            inside.said = kept | change
+            ok, detail = checks.attempt(disks.moved_in(["ada", "films"]), inside)
+            self.assertEqual(ok, said is None, detail)
+            self.assertIn(said or "2 things", detail)
+
+    def test_the_wifi_it_was_installed_over(self):
+        for said, right in (("psk=pass word\nroot 600", True), ("psk=pass word\ninterface-name=wlan0\nroot 600", False), ("root 600", False)):
+            inside = Inside.__new__(Inside)
+            inside.said = {"grep": said}
+            self.assertEqual(checks.attempt(disks.knows("Upstairs", "pass word"), inside)[0], right, said)
+
+    def test_its_scripts_parse_and_its_ways_are_in_the_help(self):
+        for script in (disks.MOVE_IN, disks.SAME, disks.WAYS["by-hand"].first, pages.LISTEN):
+            subprocess.run(["bash", "-n"], input=script, text=True, check=True)
+        compile(pages.READER, "reader", "exec")
+        usage = " ".join((REPO / "tools/test-lab.py").read_text().split())
+        self.assertIn(f"kept: {', '.join(disks.WAYS)}", usage)
+        self.assertEqual(disks.LOCK.translate(str.maketrans("qw", "az")), "azerty")
+        with mock.patch("builtins.print"):
+            self.assertEqual(commands.main(["disks", "sideways"], ""), 2)
+            self.assertEqual(commands.main(["keep"], ""), 2)
 
 
 class Updating(unittest.TestCase):

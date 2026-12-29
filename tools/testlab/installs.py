@@ -1,7 +1,7 @@
-"""Builds an edition's ISO and installs it the way it ships, with the questions answered.
+"""Builds the ISO and installs an edition with it, going through its windows (pages.py).
 
-The same start-install.sh runs. Only the disk and user, which archinstall asks for, are
-filled in beforehand.
+There's a text installer on it too, which was all there was before 4.2, on an ISO for each edition.
+There the same start-install.sh runs, and only the disk and user are filled in beforehand.
 """
 import fcntl
 import json
@@ -14,6 +14,7 @@ import time
 from . import DATA, EDITIONS, PASSWORD, REPO, USER, Failed, minutes
 from .jobs import git, latest, read, write
 from .machine import DISK_MIB, INSTALL_MEMORY, Machine, room
+from .pages import Pages
 
 TOOLS = ["qemu-desktop", "edk2-ovmf", "archiso", "virt-viewer"]
 INSTALL_LIMIT = 5 * 3600
@@ -35,7 +36,7 @@ chmod +x /run/khione-test/bin/archinstall
 systemd-run --unit=khione-install -p RemainAfterExit=yes \\
   -p StandardInput=tty-force -p StandardOutput=tty -p TTYPath=/dev/tty1 \\
   -E HOME=/root -E TERM=linux -E PATH=/run/khione-test/bin:/usr/local/bin:/usr/bin \\
-  script -qefc /root/start-install.sh /run/khione-test/install.log
+  script -qefc "/root/start-install.sh EDITION" /run/khione-test/install.log
 """
 
 PROGRESS = """
@@ -51,8 +52,13 @@ def missing():
     return subprocess.run(["pacman", "-T", *TOOLS], capture_output=True, text=True).stdout.split()
 
 
-def iso(edition):
-    return DATA / "iso" / f"Khione_{EDITIONS[edition]}.iso"
+def has_windows(commit):
+    """Whether it's from after the text installer was all there was. Since then one ISO has every edition."""
+    return bool(git("ls-tree", "--name-only", commit, "iso-common/calamares"))
+
+
+def iso(edition, commit):
+    return DATA / "iso" / ("Khione.iso" if has_windows(commit) else f"Khione_{EDITIONS[edition]}.iso")
 
 
 def build(edition, job, commit=None):
@@ -60,11 +66,12 @@ def build(edition, job, commit=None):
     older one."""
     commit = commit or latest()
     (DATA / "iso").mkdir(parents=True, exist_ok=True)
-    note = DATA / "iso" / f"{edition}.commit"
+    file = iso(edition, commit)
+    note = file.with_suffix(".commit")
     with open(DATA / "iso" / "lock", "w") as lock:
         job.stage_is("Waiting for another ISO")
         fcntl.flock(lock, fcntl.LOCK_EX)  # one at a time: each of them uses the whole processor
-        if iso(edition).exists() and note.exists() and note.read_text() == commit:
+        if file.exists() and note.exists() and note.read_text() == commit:
             return commit
         job.stage_is("Building the ISO", USUAL_BUILD)
         source, log = DATA / "source", DATA / edition / "build.log"
@@ -73,7 +80,7 @@ def build(edition, job, commit=None):
         archive = subprocess.run(["git", "-C", REPO, "archive", commit], capture_output=True, check=True).stdout
         subprocess.run(["tar", "-x", "-C", source], input=archive, check=True)
         with open(log, "wb") as output:
-            process = subprocess.Popen([source / "build-iso.sh", edition], stdout=output, stderr=output,
+            process = subprocess.Popen([source / "build-iso.sh", *([] if has_windows(commit) else [edition])], stdout=output, stderr=output,
                                        stdin=subprocess.DEVNULL, start_new_session=True,
                                        env=os.environ | {"KHIONE_ISO_WORK": str(DATA / "iso-work"), "KHIONE_ISO_QUICK": "yes"})
             try:
@@ -81,10 +88,10 @@ def build(edition, job, commit=None):
             except BaseException:  # stopped: take everything it started along
                 os.killpg(process.pid, signal.SIGTERM)
                 raise
-        built = source / "out" / iso(edition).name
+        built = source / "out" / file.name
         if code or not built.exists():
             raise Failed(f"the ISO didn't build. See {log}")
-        shutil.move(built, iso(edition))
+        shutil.move(built, file)
         note.write_text(commit)
         shutil.rmtree(source, ignore_errors=True)
     return commit
@@ -126,11 +133,16 @@ def install(edition, job, commit):
     with room(INSTALL_MEMORY[edition], job):
         job.stage_is("Installing", read(edition, "usual").get("install") or USUAL[edition])
         job.says("starting the ISO")
-        machine.start(iso(edition), INSTALL_MEMORY[edition])
+        machine.start(iso(edition, commit), INSTALL_MEMORY[edition])
     try:
-        watch(machine, job)
+        if has_windows(commit):
+            pages = Pages(machine)
+            pages.listen()
+            pages.install(job, edition)
+        else:
+            with_text(machine, job, edition)
         # Give back the space of everything that was only needed to install it.
-        machine.run("fstrim /mnt", 300)
+        machine.run("mountpoint -q /mnt || mount LABEL=root /mnt || mount PARTLABEL=root /mnt; fstrim /mnt; umount -R /mnt", 300)
         machine.stop()
     except BaseException:
         machine.unplug()
@@ -142,16 +154,16 @@ def install(edition, job, commit):
     return took
 
 
-def watch(machine, job):
+def with_text(machine, job, edition):
     machine.settle()
     time.sleep(30)  # archinstall fetches the package lists before it shows its menu
     machine.screenshot("installer.png")
-    config = json.loads(machine.ok("cat /root/arch-install-config.json"))
+    config = json.loads(machine.ok(f"khione-install answers {edition} 2>/dev/null || cat /root/arch-install-config.json"))
     machine.ok("mkdir -p /run/khione-test/bin")
     machine.write("/run/khione-test/config.json", json.dumps(answers(config)))
     machine.write("/run/khione-test/creds.json", json.dumps(credentials()))
     machine.write("/run/khione-test/bin/archinstall", WRAPPER)
-    machine.ok(START_INSTALL)
+    machine.ok(START_INSTALL.replace("EDITION", edition))
     job.says("Arch Linux")
 
     shown, until = 0, time.monotonic() + INSTALL_LIMIT

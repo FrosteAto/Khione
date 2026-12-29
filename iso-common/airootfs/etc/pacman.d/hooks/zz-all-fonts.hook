@@ -1,0 +1,12 @@
+# remove from airootfs!
+# mkarchiso gives every folder the same date, so by itself fc-cache thinks its first list, from before most fonts were there, still holds.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/share/fonts/*
+
+[Action]
+Description = Listing every font...
+When = PostTransaction
+Exec = /usr/bin/fc-cache -sf

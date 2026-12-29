@@ -1,0 +1,39 @@
+---
+componentName: khione
+
+welcomeStyleCalamares: false
+welcomeExpandingLogo: true
+windowExpanding: normal
+windowSize: 1120px,740px
+windowPlacement: center
+sidebar: widget
+navigation: widget
+
+strings:
+  productName: Khione
+  shortProductName: Khione
+  version: "@@VERSION@@"
+  shortVersion: "@@VERSION@@"
+  versionedName: Khione @@VERSION@@
+  shortVersionedName: Khione @@VERSION@@
+  bootloaderEntryName: Khione
+  productUrl: https://github.com/FrosteAto/Khione
+  supportUrl: https://github.com/FrosteAto/Khione/issues
+  knownIssuesUrl: https://github.com/FrosteAto/Khione/issues
+  releaseNotesUrl: https://github.com/FrosteAto/Khione/releases
+  donateUrl: https://github.com/FrosteAto/Khione
+
+images:
+  productIcon: icon.png
+  productLogo: logo.png
+  productWelcome: logo.png
+
+# Catppuccin Mocha, like the rest of Khione. stylesheet.qss has the other colours.
+style:
+  SidebarBackground: "#181825"
+  SidebarText: "#a6adc8"
+  SidebarBackgroundCurrent: "#313244"
+  SidebarTextCurrent: "#cdd6f4"
+
+slideshow: show.qml
+slideshowAPI: 2
