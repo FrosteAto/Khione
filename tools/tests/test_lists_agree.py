@@ -101,8 +101,9 @@ class Ports(unittest.TestCase):
                 published[int(outside)] = address
 
     def test_only_the_server_lets_anything_in(self):
-        for edition in ("desktop", "node", "ulw"):
-            self.assertEqual((MODES[edition]["FIREWALL_RULES"], MODES[edition]["FIREWALL_RULES_LAN"], MODES[edition]["DOCKER_LAN_PORTS"]), ([], [], []))
+        """And Desktop lets a phone at home use KDE Connect."""
+        for edition, at_home in (("desktop", ["1714:1764/tcp", "1714:1764/udp"]), ("node", []), ("ulw", [])):
+            self.assertEqual((MODES[edition]["FIREWALL_RULES"], MODES[edition]["FIREWALL_RULES_LAN"], MODES[edition]["DOCKER_LAN_PORTS"]), ([], at_home, []))
 
     def test_containers_ports_are_kept_to_the_home_network(self):
         """Docker opens a port past the firewall, so one that isn't on this list is open to everybody."""

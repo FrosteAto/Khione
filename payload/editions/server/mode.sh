@@ -22,6 +22,7 @@ OFFICIAL_PACKAGES=(
   fail2ban audit informant libnotify
   sqlite              # sqlite3 CLI -- khione-security reads fail2ban's own ban-history db with it
   restic              # off-site backup engine -> rsync.net
+  fuse2               # opens its backups as folders (khione-restore)
   etckeeper           # git history for /etc, backed up alongside everything else
   wireguard-tools     # VPN for reaching the LAN-only services from elsewhere
   qrencode            # khione-vpn-add-device shows phone configs as a QR code

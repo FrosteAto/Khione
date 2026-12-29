@@ -6,7 +6,8 @@
       "khione-arr-setup",
       "khione-setup-ha-integrations",
       "khione-vpn-add-device",
-      "khione-setup-backup"
+      "khione-setup-backup",
+      "khione-restore"
     ]
   },
   {
@@ -56,6 +57,7 @@
           "undo-arch"
         ]
       },
+      "khione-report",
       {
         "label": "Back Up Now",
         "text": "Sends a new off-site backup. It happens by itself every night.",

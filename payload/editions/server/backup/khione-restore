@@ -1,0 +1,515 @@
+#!/usr/bin/python3 -I
+"""Put things on this server back as they were on an earlier day, from its nightly backups
+(khione-backup-run), or look through those.
+
+Nothing is deleted. A service's folder changes places with the one from the backup, and is kept next
+to it. Of photos and shared files, only the ones that are missing come back. Running it again is
+safe, also after it was cut off. Open "Restore From Backup" from KRunner, or run it in a terminal:
+
+    sudo khione-restore
+"""
+import contextlib
+import json
+import os
+import re
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import zlib
+from datetime import datetime
+from pathlib import Path
+from typing import NamedTuple
+
+sys.path.insert(0, "/usr/local/lib/khione")
+import khione_setup as ks
+from khione_setup import Stop, say
+
+CONF_DIR = "/etc/khione-backup"
+COPIES = "/var/lib/khione-backup"  # where khione-backup-run puts what can't be copied while it's in use
+PHOTOS = "/var/lib/immich/library"
+OPENED = "/run/khione-backup"
+LOOKING = "khione-backup-open.service"
+SPARE = 1e9  # bytes of room to leave
+STAMP = f"before-restore-{time.strftime('%Y-%m-%d-%H%M%S')}"
+
+ABOUT = {
+    "title": "Restore From Backup",
+    "icon": "edit-undo",
+    "root": True,
+    "intro": "Puts photos, Home Assistant, Jellyfin and more back as they were on an earlier day, from this server's nightly "
+             "backups. Nothing is deleted: what's there now is kept too.",
+    "needs": ["This server's backups. After a new install, open Set Up Off-Site Backup first, to connect to them again"],
+    "steps": ["Open the backups", "Choose what to put back", "Put it back"],
+}
+
+
+class Thing(NamedTuple):
+    """Something in a backup that can be put back."""
+    name: str
+    about: str
+    folders: tuple
+    missing: bool = False  # only the files that are missing, or else the folders change places
+    units: tuple = ()  # the services that use it
+    by_name: bool = True  # whose files they are goes by name: after a new install the numbers can be others
+
+
+# In containers, who a file belongs to is only a number.
+IMMICH = Thing("Photos", "The ones that are missing. Albums and faces come after that, in Immich itself", (PHOTOS,), missing=True, by_name=False)
+HASS = Thing("Home Assistant", "Devices, automations, dashboards and history", ("/var/lib/hass",), units=("home-assistant.service",), by_name=False)
+JELLYFIN = Thing("Jellyfin", "Users, playlists, what was watched, settings and plugins", ("/var/lib/jellyfin", "/etc/jellyfin"),
+                 units=("jellyfin.service",))
+ARR = Thing("Download apps", "What they look for, what they've fetched, and their settings", ("/var/lib/arr",),
+            units=("arr.service", "khione-lidarr-search.service"), by_name=False)
+SAMBA = Thing("File sharing", "Which folders are shared, and everybody's password for them", ("/var/lib/samba", "/etc/samba"),
+              units=("smb.service", "nmb.service"))
+VPN = Thing("VPN", "The devices you let in, and this server's own key", ("/etc/wireguard",), units=("wg-quick@wg0.service",))
+KNOWN = (IMMICH, HASS, JELLYFIN, ARR, SAMBA, VPN)
+
+
+class Trouble(Exception):
+    """One thing didn't come back. The others can."""
+
+
+def set_up():
+    ks.step(1, ABOUT["steps"])
+    backups = found()
+    if ks.ask_one("What would you like to do?", [
+            ("Put things back", "You choose the day, and what"),
+            ("Look through the backups", "They open as folders, to copy single files out of")]):
+        return open_them()
+
+    ks.step(2, ABOUT["steps"])
+    if len(backups) > 1:
+        say("If this server was installed again since, its newest backups are of the new install. The size tells them apart.")
+    backup = backups[ks.ask_one("As they were on which day?", [(day(each), size_of(each)) for each in backups])]
+    say("Looking at what's in it...")
+    inside = {node["path"]: node for node in listed(backup, *{folder for thing in KNOWN for folder in thing.folders}, f"{PHOTOS}/backups", COPIES,
+                                                    *shared(backup))}
+    things = whats_in(backup, inside)
+    chosen = [things[number] for number in ks.ask_many("What should be put back?", [(each.name, each.about) for each in things])]
+    if not chosen:
+        raise Stop("Nothing was chosen, so nothing was changed.")
+    check_room(backup, chosen)
+    if not ks.ask_yes("Put them back now? What uses them is off for a moment."):
+        raise Stop("Nothing was changed.")
+
+    ks.step(3, ABOUT["steps"])
+    kept, back = [], []
+    for thing in chosen:
+        say(f"{thing.name}...")
+        try:
+            if thing.missing:
+                missing_ones(backup, thing)
+            else:
+                change_places(backup, thing, inside, kept)
+            back.append(thing)
+        except (Trouble, Stop, OSError, subprocess.SubprocessError) as why:
+            say(f"{thing.name} didn't come back: {why}")
+    if watched := tuple(folder for thing in back for folder in thing.folders if folder.startswith(("/etc/", "/var/lib/jellyfin"))):
+        ks.accept_aide_baseline("khione-restore", lambda path: path in ("/etc", "/var/lib") or path.startswith((*watched, "/etc/arr", CONF_DIR)),
+                                "what was put back")
+    if not back:
+        raise Stop("Nothing came back. The reason is above, and Details has more.")
+    failed = [thing.name for thing in chosen if thing not in back]
+    ks.finish("Everything is back" if not failed else f"All but {' and '.join(failed)} came back")
+    for thing in back:
+        whats_left(thing, inside)
+    if kept:
+        say("What was there before is still here. Once you've seen that everything works, this deletes it:")
+        ks.copyable("In a terminal", shlex.join(["sudo", "rm", "-r", *kept]))
+    return 1 if failed else 0
+
+
+# ---- the backups ----
+
+def restic(*arguments):
+    # The same connection as khione-backup-run's.
+    ssh = f"-i {CONF_DIR}/id_ed25519 -o UserKnownHostsFile={CONF_DIR}/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes"
+    try:
+        [repo] = shlex.split(re.search(r"^RESTIC_REPOSITORY=(.+)$", Path(CONF_DIR, "repo.env").read_text(), re.M)[1])
+    except (OSError, TypeError, ValueError):
+        raise Stop("This server isn't connected to a backup. Open Set Up Off-Site Backup first.") from None
+    return ["restic", "-r", repo, "-p", f"{CONF_DIR}/restic-password", "--cache-dir", "/var/cache/khione-backup", "-o", f"sftp.args={ssh}", *arguments]
+
+
+def run(*command):
+    done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", check=False)
+    for line in done.stderr.splitlines():
+        ks.log(line)
+    return done
+
+
+def must(*command):
+    done = run(*command)
+    if done.returncode:
+        raise Trouble((done.stderr.strip().splitlines() or [f"{command[0]} didn't work"])[-1])
+    return done.stdout
+
+
+def found():
+    """The backups, newest first."""
+    say("Connecting...")
+    done = run(*restic("snapshots", "--json", "--tag", "khione-daily"))
+    if done.returncode == 11:
+        raise Stop("The backups are being tidied up right now. Run this again in a while.")
+    if done.returncode:
+        raise Stop("The backups couldn't be opened. Is the internet working? If it is, open Set Up Off-Site Backup again.")
+    if not (backups := json.loads(done.stdout)):
+        raise Stop("There are no backups yet. The first one is made tonight.")
+    return sorted(backups, key=when, reverse=True)
+
+
+def when(backup):
+    return datetime.fromisoformat(backup["time"]).astimezone()
+
+
+def day(backup):
+    return when(backup).strftime("%A %-d %B %Y, %H:%M")
+
+
+def size_of(backup):
+    count = backup.get("summary", {}).get("total_bytes_processed")
+    return sized(count) if count else ""
+
+
+def sized(count):
+    return f"{count / 1e9:,.1f} GB" if count >= 1e9 else f"{count / 1e6:.0f} MB" if count >= 1e6 else f"{count / 1e3:.0f} KB"
+
+
+def listed(backup, *folders, everything=False):
+    """What's in these folders of the backup: each one's path, type, mode and so on."""
+    command = restic("ls", "--json", *["--recursive"] * everything, backup["id"], *folders)
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as process:
+        for line in process.stdout:
+            node = json.loads(line)
+            if node.get("message_type") == "node":
+                yield node
+    if process.returncode:
+        raise Stop("The backup couldn't be read. Try again, or choose another day.")
+
+
+def restore(backup, folder, target, *options, by_name=True):
+    """Copies a folder of the backup into target. Gives how many bytes that is, and what went wrong."""
+    command = restic("restore", f"{backup['id']}:{folder}", "--target", target, "--json", *["--ownership-by-name"] * by_name, *options)
+    count, problems, tenths, told = None, [], 0, time.monotonic()
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as process:
+        for line in process.stdout:
+            try:
+                message = json.loads(line)
+            except ValueError:
+                message = {}
+            kind = message.get("message_type")
+            if kind == "status":
+                done = int(message.get("percent_done", 0) * 10)
+                if done > tenths and time.monotonic() - told > 30:
+                    tenths, told = done, time.monotonic()
+                    say(f"{done * 10}% of {folder} is back.")
+            elif kind == "summary":
+                count = message.get("bytes_restored", 0)
+            elif line.strip():
+                ks.log(line.rstrip())
+                if kind == "error":
+                    problems.append(message["error"]["message"])
+    if process.returncode == 11:
+        raise Trouble("the backups are being tidied up right now. Try again in a while.")
+    if process.returncode and (count is None or not problems):
+        raise Trouble("the backup couldn't be read. Is the internet working?")
+    return count, problems
+
+
+def open_them():
+    """As folders, until the server is off or 12 hours have gone by. In there, everybody can see only what they
+    could see on the server. It's opened without a lock, so the nightly one can still clear old ones away."""
+    run("systemctl", "stop", LOOKING)
+    os.makedirs(OPENED, mode=0o755, exist_ok=True)
+    started = run("systemd-run", "--quiet", "--collect", f"--unit={LOOKING}", "--property=RuntimeMaxSec=12h", "--property=KillSignal=SIGINT",
+                  *restic("mount", "--no-lock", "--allow-other", "--time-template", "2006-01-02 15:04", OPENED))
+    until = time.monotonic() + 120
+    while not os.path.ismount(OPENED):
+        if started.returncode or time.monotonic() > until or run("systemctl", "--quiet", "is-active", LOOKING).returncode:
+            raise Stop(f"The backups couldn't be opened. Why is in: journalctl -u {LOOKING}")
+        time.sleep(0.5)
+    ks.finish("The backups are open")
+    say(f"Each day is a folder in {OPENED}/snapshots. Copy out what you need. They close by themselves in 12 hours.")
+    say("What only the system may see stays closed, like Home Assistant's and Immich's folders. This tool can put those back.")
+    ks.open_link("Open the folder", f"file://{OPENED}/snapshots")
+    return 0
+
+
+# ---- what can be put back ----
+
+def shared(backup):
+    """The folders in a backup that aren't Khione's own: file shares, and other computers' backups."""
+    return sorted(set(backup["paths"]) - {"/etc", COPIES} - {folder for thing in KNOWN for folder in thing.folders})
+
+
+def whats_in(backup, inside):
+    things = [thing._replace(folders=folders) for thing in KNOWN if (folders := tuple(each for each in thing.folders if each in inside))]
+    for folder in shared(backup):
+        if computers := re.fullmatch(r"/home/([^/]+)/\.local/share/khione-backups", folder):
+            name = computers[1]
+            if os.path.isdir(f"/home/{name}"):
+                things.append(Thing(f"Backups of {name}'s computer", "What Back Up This PC sent here", (folder,)))
+            else:
+                say(f"It also has the backups of {name}'s computer. To put those back, first make an account called {name} on this server.")
+        else:
+            here = os.path.isdir(folder)
+            things.append(Thing(f"Files in {folder}", "The ones that are missing. What's there stays as it is" if here else
+                                "That folder isn't here now. If it was on another drive, connect that first", (folder,), missing=True))
+    if not things:
+        raise Stop("There's nothing in that backup that can be put back.")
+    return things
+
+
+def check_room(backup, chosen):
+    """Before anything is touched: the new comes before the old goes."""
+    needed = {}
+    say("Working out how much that is...")
+    for thing in chosen:
+        total = 0
+        for folder in thing.folders:
+            place = os.path.realpath(folder)
+            try:
+                count, _ = restore(backup, folder, place if thing.missing else beside(place), "--dry-run", *["--overwrite=never"] * thing.missing)
+            except Trouble as why:
+                raise Stop(f"Nothing was changed: {why}") from None
+            total += count
+            drive = nearest(place)
+            needed.setdefault(os.stat(drive).st_dev, [drive, 0])[1] += count
+        say(f"{thing.name}: {sized(total) if total else 'nothing is missing' if thing.missing else 'empty'}")
+    for drive, count in needed.values():
+        if count + SPARE > (free := shutil.disk_usage(drive).free):
+            raise Stop(f"There isn't enough room. The drive with {drive} has {sized(free)} free, and this needs {sized(count + SPARE)}. "
+                       "Nothing was changed. Make room, or put back less at once.")
+
+
+# ---- only what's missing ----
+
+def missing_ones(backup, thing):
+    [folder] = thing.folders
+    place = os.path.realpath(folder)
+    [about] = [node for node in listed(backup, folder) if node["path"] == folder]
+    taken = in_the_way(backup, folder, place) if os.path.isdir(place) else []
+    if not os.path.isdir(place):
+        os.makedirs(place)
+        os.chown(place, about["uid"], about["gid"])
+        os.chmod(place, about["mode"] & 0o777 | (stat.S_ISGID if about["mode"] >> 22 & 1 else 0))  # Go keeps that bit there
+    if taken:
+        say(f"Left out, because something else has that name now: {', '.join(taken[:5])}{' and more' if len(taken) > 5 else ''}")
+    left_out = ["--exclude=" + re.sub(r"[\\*?\[]", r"\\\g<0>", path) for path in taken]  # those four mean something in a pattern
+    count, problems = restore(backup, folder, place, "--overwrite=never", *left_out, by_name=thing.by_name)
+    say(f"{sized(count)} came back." if count else "Nothing was missing.")
+    if problems:
+        say(f"{len(problems)} of them had a problem. The first: {problems[0]}. Details has the others.")
+
+
+def in_the_way(backup, folder, place):
+    """Folders in the backup that are a file or a link by now. restic would take those away to make room."""
+    return [path for node in listed(backup, folder, everything=True) if node["type"] == "dir" and node["path"].startswith(f"{folder}/")
+            and os.path.lexists(place + (path := node["path"][len(folder):])) and (os.path.islink(place + path) or not os.path.isdir(place + path))]
+
+
+# ---- whole folders ----
+
+def change_places(backup, thing, inside, kept):
+    """Everything is ready next to the old ones before anything is stopped."""
+    ready = {}
+    try:
+        for folder in thing.folders:
+            place = os.path.realpath(folder)
+            if place != folder and folder.startswith("/home/"):
+                raise Trouble(f"{folder} is a link now. Whoever's it is could have it lead anywhere.")
+            ready[place] = fresh = beside(place)
+            shutil.rmtree(fresh, ignore_errors=True)  # half of one, from a time that was cut off
+            os.mkdir(fresh, 0o700)
+            _, problems = restore(backup, folder, fresh, by_name=thing.by_name)
+            if problems:
+                raise Trouble(f"{problems[0]}. What's there now stays as it is.")
+            like = os.stat(nearest(place))
+            os.chown(fresh, like.st_uid, like.st_gid)
+            if os.path.isdir(place):
+                os.chmod(fresh, stat.S_IMODE(like.st_mode))
+        place, fresh = next(iter(ready.items()))
+        keys = {}
+        if thing.name == HASS.name:
+            history(backup, inside, Path(fresh))
+        elif thing.name == JELLYFIN.name:
+            databases(backup, inside, fresh)
+        elif thing.name == ARR.name:
+            keys = download_keys(backup, fresh)
+        with stopped(thing.units):
+            if thing.name == HASS.name:
+                keep_khiones(Path(place), Path(fresh))
+            elif thing.name == JELLYFIN.name:
+                keep_posters(place, fresh)
+            for place, fresh in ready.items():
+                kept += swap(fresh, place)
+            for path, text in keys.items():
+                kept.append(f"{path}.{STAMP}")
+                shutil.copy2(path, kept[-1])
+                write(path, text)
+        # Only the Home Assistant from the backup knows this one. With it, the nightly backup can ask for a snapshot again.
+        token = Path(CONF_DIR, "ha-token")
+        if thing.name == HASS.name and not token.exists() and (old := run(*restic("dump", backup["id"], str(token)))).returncode == 0:
+            write(token, old.stdout)
+    finally:
+        for fresh in ready.values():
+            shutil.rmtree(fresh, ignore_errors=True)
+
+
+def beside(place):
+    """Where a folder from the backup gets ready: on the same drive, where only root can be."""
+    return "/home/.khione-restore" if place.startswith("/home/") else f"{os.path.dirname(place)}/.{os.path.basename(place)}.khione-restore"
+
+
+def nearest(place):
+    while not os.path.isdir(place):
+        place = os.path.dirname(place)
+    return place
+
+
+def swap(fresh, place):
+    """In one go: there's never a moment without either. Gives where the old one is now."""
+    if not os.path.isdir(place):
+        owner = os.stat(nearest(place))
+        must("setpriv", f"--reuid={owner.st_uid}", f"--regid={owner.st_gid}", "--clear-groups", "mkdir", "-p", os.path.dirname(place))
+        os.rename(fresh, place)
+        return []
+    old = f"{place}.{STAMP}"
+    os.rename(fresh, old)  # already under this name, so the old one is never where the next try cleans up
+    try:
+        must("mv", "--exchange", "--no-copy", "-T", "--", old, place)
+    except Trouble:
+        os.rename(old, fresh)
+        raise
+    return [old]
+
+
+@contextlib.contextmanager
+def stopped(units):
+    """Turns off what's on, and back on after. What failed gets another try: broken files may be why."""
+    on = [unit for unit in units if run("systemctl", "show", "-P", "ActiveState", unit).stdout.strip() not in ("inactive", "")]
+    try:
+        if on:
+            must("systemctl", "stop", *on)
+        yield
+    finally:
+        if on:
+            run("systemctl", "reset-failed", *on)
+            if run("systemctl", "start", *on).returncode:
+                say("What uses it didn't start again. Restart the server, and look at the dashboard if it still doesn't.")
+
+
+# ---- what each service needs besides ----
+
+DATABASE = "home-assistant_v2.db"
+KHIONES = re.compile(rb"^# --- khione-ha-dashboard:begin .*?^# --- khione-ha-dashboard:end ---$", re.M | re.S)
+
+
+def history(backup, inside, fresh):
+    """Its database was in use while it was copied. The one in the snapshot it made of itself is whole."""
+    if f"{COPIES}/home-assistant" not in inside:
+        return
+    whole = fresh / f"{DATABASE}.whole"
+    with tempfile.TemporaryDirectory(dir=fresh.parent) as folder:  # it can be big, and /tmp is in memory
+        try:
+            restore(backup, f"{COPIES}/home-assistant", folder)
+            [*_, snapshot] = Path(folder).glob("*.tar")
+            with tarfile.open(snapshot) as outer:
+                [inner] = [each for each in outer if each.name.removeprefix("./") == "homeassistant.tar.gz"]
+                with tarfile.open(fileobj=outer.extractfile(inner), mode="r|gz") as files:
+                    [each] = [file for file in files if file.name.removeprefix("./") == f"data/{DATABASE}" and save(files, file, whole)]
+        except (Trouble, tarfile.TarError, OSError, EOFError, ValueError, zlib.error) as why:
+            whole.unlink(missing_ok=True)
+            ks.log(f"Home Assistant's snapshot: {why}")
+            say("Its history comes from a copy that was made while it was running. Home Assistant starts a new one if that's broken.")
+            return
+    for old in ("", "-wal", "-shm"):
+        (fresh / f"{DATABASE}{old}").unlink(missing_ok=True)
+    whole.rename(fresh / DATABASE)
+
+
+def save(files, each, path):
+    """A stream only goes by once, so it's saved while it's there."""
+    with open(path, "xb") as out:
+        shutil.copyfileobj(files.extractfile(each), out)
+    return True
+
+
+def keep_khiones(place, fresh):
+    """The dashboard's own files stay this version's: the backup can be from an older Khione. Never through a
+    link, because Home Assistant's container can change everything in here and this is root."""
+    for name in ("snapshots", "themes/khione.yaml", "www/panels", "pyscript/khione_meals.py", "pyscript/khione_todo.py"):
+        if any((root / part).is_symlink() for root in (place, fresh) for part in (Path(name).parent, name)) or not (place / name).exists():
+            continue
+        run("rm", "-rf", "--", str(fresh / name))
+        (fresh / name).parent.mkdir(exist_ok=True)
+        must("cp", "-a", "--", str(place / name), str(fresh / name))
+    settings, now = fresh / "configuration.yaml", place / "configuration.yaml"
+    if any(path.is_symlink() or not path.is_file() for path in (settings, now)):
+        return
+    if (part := KHIONES.search(now.read_bytes())) and KHIONES.search(text := settings.read_bytes()):
+        settings.write_bytes(KHIONES.sub(lambda _: part[0], text, count=1))
+
+
+def databases(backup, inside, fresh):
+    """They were in use while everything was copied, so they have whole copies of their own."""
+    data = f"{fresh}/data"
+    if f"{COPIES}/jellyfin-db" in inside and os.path.isdir(data) and not os.path.islink(data):
+        _, problems = restore(backup, f"{COPIES}/jellyfin-db", data)
+        if problems:
+            raise Trouble(f"{problems[0]}. What's there now stays as it is.")
+
+
+def keep_posters(place, fresh):
+    """They aren't in the backup, but the ones that are here still fit. As links to the same files, so they take no room."""
+    if os.path.isdir(f"{place}/metadata") and not os.path.lexists(f"{fresh}/metadata"):
+        must("cp", "-al", "--", f"{place}/metadata", f"{fresh}/metadata")
+
+
+def download_keys(backup, fresh):
+    """The apps have their keys in their databases, so the ones in /etc/arr have to be that day's too. Who the
+    files belong to stays as it is now."""
+    env = Path("/etc/arr/.env")
+    keys = {path: must(*restic("dump", backup["id"], str(path))) for path in (env, env.with_name("gluetun-auth.toml"))}
+    ids = dict(re.findall(r"^(P[UG]ID)=(\d+)$", env.read_text(), re.M))
+    for name, number in ids.items():
+        keys[env] = re.sub(rf"^{name}=.*$", f"{name}={number}", keys[env], flags=re.M)
+    apps = [each.path for each in os.scandir(fresh) if each.is_dir(follow_symlinks=False) and each.stat().st_uid]
+    if apps:
+        must("chown", "-R", "-h", f"{ids['PUID']}:{ids['PGID']}", "--", *apps)
+    return keys
+
+
+def write(path, text):
+    """Private, and whole or not at all."""
+    new = path.with_name(f"{path.name}.khione-new")
+    new.unlink(missing_ok=True)
+    with open(new, "x", opener=lambda name, flags: os.open(name, flags, 0o600)) as f:
+        f.write(text)
+    new.replace(path)
+
+
+def whats_left(thing, inside):
+    """What's still up to whoever is doing this."""
+    if thing.name == IMMICH.name:
+        dumps = [node for path, node in inside.items() if path.startswith(f"{PHOTOS}/backups/") and node["type"] == "file"]
+        say("The photos themselves are back. Immich keeps the albums, faces and names in a database, and puts that back itself:")
+        ks.steps("Open Immich. On a new install its first page has Restore From Backup. Otherwise it's Restore database backup, under Administration, Maintenance",
+                 f"Choose {max(dumps, key=lambda node: node['mtime'])['name'] if dumps else 'the newest one from before that day'}")
+        ks.open_link("Open Immich", ks.guess_address(2283))
+    elif thing.name == JELLYFIN.name:
+        say("If Jellyfin shows no posters, open a library's menu there, then Refresh metadata, Search for missing metadata.")
+    elif thing.name == ARR.name:
+        say("Open Set Up Downloads once more. It checks the drive and the VPN, and starts the download apps.")
+    elif thing.name == SAMBA.name:
+        say("Whoever has a password for the shares also needs an account on this server, with the same name.")
+
+
+if __name__ == "__main__":
+    sys.exit(ks.main(ABOUT, set_up))

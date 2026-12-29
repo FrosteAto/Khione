@@ -52,6 +52,24 @@ only_new() {
   all=("${new[@]}")
 }
 
+# Arch's own two servers come first: they're wherever you are, and never far behind. The ones chosen
+# at install are picked once, and one that stops being updated looks like there's nothing new. They
+# stay, for when Arch's don't answer. Reflector's list is left alone: somebody set that up.
+configure_download_servers() {
+  local list="${KHIONE_MIRRORLIST:-/etc/pacman.d/mirrorlist}"
+  if [[ ! -f "$list" ]] || grep -qiE 'reflector|^Server *= *https://(geo|fastly)\.mirror\.pkgbuild\.com/' "$list"; then
+    return 0
+  fi
+  echo "Putting Arch's own download servers first..."
+  # shellcheck disable=SC2016  # pacman fills those in
+  { printf '# khione: %s\n' "Arch's own servers. The ones below are for when these don't answer."
+    printf 'Server = https://%s.mirror.pkgbuild.com/$repo/os/$arch\n' geo fastly
+    echo
+    cat "$list"; } | sudo install -m644 /dev/stdin "$list.khione-new"
+  sudo sync "$list.khione-new"
+  sudo mv -fT "$list.khione-new" "$list"
+}
+
 system_update() {
   echo "Updating system..."
   sudo pacman -Syu --noconfirm
@@ -296,7 +314,28 @@ install_each() {
 
 install_aur_packages() {
   echo "Installing AUR packages..."
-  install_each AUR "$2" sudo -u "$1" yay -S --needed --noconfirm
+  local check
+  check="$(mktemp)"
+  # What install_from_aur has yay run: the name, and the PKGBUILDs it's about to build.
+  cat >"$check" <<'EOF'
+for file in "${@:2}"; do
+  if grep -qxF "pkgname = $1" "${file%/*}/.SRCINFO"; then exit 0; fi
+done
+echo "The AUR gave another package instead of $1, so nothing was built." >&2
+exit 1
+EOF
+  chmod 644 "$check"
+  install_each AUR "$2" install_from_aur "$1" "$check"
+  rm -f "$check"
+}
+
+# When the AUR doesn't answer yay's question for a name, yay takes the first package that only
+# claims to be it: octopi-git instead of octopi, made by somebody else. Before it builds, yay
+# can show the build files to an editor, and stops if that fails. Here the "editor" is a check.
+# shortcut: a dependency can still be swapped that way, until yay itself stops doing it.
+install_from_aur() {
+  sudo -u "$1" yay -S --needed --noconfirm --removemake \
+    --editmenu --answeredit=All --editor=bash --editorflags="$2 $3" "$3" </dev/null
 }
 
 install_flatpak_packages() {
@@ -672,7 +711,7 @@ configure_jellyfin() {
 }
 
 # What the Server's setup tools (khione-arr-setup, khione-jellyfin-plugins,
-# khione-setup-backup, khione-vpn-add-device, khione-setup-ha-integrations)
+# khione-setup-backup, khione-restore, khione-vpn-add-device, khione-setup-ha-integrations)
 # share: khione_setup.py, which asks their questions, khione-setup-window,
 # which shows them in a window, and the wording of its password prompt.
 configure_setup_tools() {
@@ -1200,6 +1239,9 @@ configure_backup_restic() {
   install_setup_tool "$assets_dir/khione-setup-backup" "Set Up Off-Site Backup" \
     "Connect this server's nightly backups to your rsync.net account" \
     drive-harddisk "backup;restic;rsync;"
+  install_setup_tool "$assets_dir/khione-restore" "Restore From Backup" \
+    "Put photos, Home Assistant, Jellyfin and more back as they were on an earlier day" \
+    edit-undo "backup;restore;undo;restic;"
 
   # etckeeper gives /etc useful history for disaster recovery; folded in
   # here since it exists only in service of this feature (restic backs
@@ -1675,6 +1717,8 @@ install_welcome_and_hub() {
 
   sudo install -Dm755 "$common_dir/welcome/khione-welcome" /usr/local/bin/khione-welcome
   sudo install -Dm755 "$common_dir/hub/khione-hub" /usr/local/bin/khione-hub
+  sudo install -Dm755 "$common_dir/report/khione-report" /usr/local/bin/khione-report
+  sudo install -Dm644 "$common_dir/report/khione-report.desktop" /usr/share/applications/khione-report.desktop
   sudo rm -rf /usr/local/share/khione/welcome
   sudo install -d -m755 /usr/local/share/khione/welcome
   sudo install -m644 "$content_dir"/* /usr/local/share/khione/welcome/

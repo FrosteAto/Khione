@@ -27,7 +27,7 @@ COMMON = PAYLOAD / "common/lib/common.sh"
 EDITIONS = ("desktop", "server", "node", "ulw")
 # Apps the buttons open that aren't Khione's, and the package each comes from.
 OTHERS = {"feishin": "feishin", "org.jellyfin.JellyfinDesktop": "jellyfin-desktop",
-          "com.bitwig.BitwigStudio": "bitwig-studio", "thunar": "thunar", "kitty": "kitty", "xfce-settings-manager": "xfce4"}
+          "com.bitwig.BitwigStudio": "bitwig-studio", "thunar": "thunar", "kitty": "kitty", "xfce-settings-manager": "xfce4", "octopi": "octopi"}
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 try:
@@ -208,7 +208,7 @@ class Buttons(Installed):
 
     def test_setup_tools_open_in_their_window(self):
         tools = [entry["Exec"].split() for _, entry in entries(self.roots["server"]) if "setup-window" in entry.get("Exec", "")]
-        self.assertEqual(len(tools), 5)
+        self.assertEqual(len(tools), 6)
         for _, tool in tools:
             self.assertTrue(os.access(self.roots["server"] / "usr/local/bin" / tool, os.X_OK), tool)
 

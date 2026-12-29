@@ -236,6 +236,7 @@ if updating; then
 else
   section "System setup"
   enable_multilib
+  configure_download_servers
   system_update
   ensure_git
 fi

@@ -22,6 +22,14 @@ Music, films and shows stream from the Jellyfin server on your Khione Server.
 
 Away from home, connect the VPN first and use `http://10.73.0.1:8096` instead. Both apps are pinned to the taskbar.
 
+## New programs
+
+**Octopi**, in Khione Hub, finds, installs and removes programs. The bar at the top searches Arch. Press the green alien next to it to search the AUR instead. You don't need it for updates: see **Updates** below.
+
+## Your phone
+
+**KDE Connect** links a phone on your Wi-Fi: files, notifications, the clipboard and music controls. Install KDE Connect on the phone, then open **System Settings → KDE Connect** here and pair them.
+
 ## Backups
 
 **Back Up This PC**, in Khione Hub, sends your home folder to your Khione Server every day, encrypted. It keeps the last 7 days, 4 weeks and 6 months.

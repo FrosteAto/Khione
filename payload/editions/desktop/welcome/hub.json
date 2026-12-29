@@ -74,6 +74,7 @@
     "tools": [
       "khione-welcome",
       "khione-updates",
+      "octopi",
       {
         "label": "Update Everything Now",
         "text": "Shows any unread Arch news, then updates Arch's packages and AUR apps.",
@@ -97,7 +98,8 @@
           "khione-update",
           "undo-arch"
         ]
-      }
+      },
+      "khione-report"
     ]
   }
 ]

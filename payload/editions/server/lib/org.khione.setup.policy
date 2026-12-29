@@ -27,6 +27,13 @@
     <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin</allow_active></defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/khione-setup-backup</annotate>
   </action>
+  <action id="org.khione.setup.restore">
+    <description>Restore from a backup</description>
+    <message>Restoring from a backup changes the whole server, so it needs your password.</message>
+    <icon_name>edit-undo</icon_name>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/khione-restore</annotate>
+  </action>
   <action id="org.khione.setup.vpn-device">
     <description>Add a device to the VPN</description>
     <message>Letting a new device into this server's VPN needs your password.</message>

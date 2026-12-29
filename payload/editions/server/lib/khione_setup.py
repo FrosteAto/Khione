@@ -1,5 +1,5 @@
 """Shared by Khione Server's setup tools (Set Up Downloads, Set Up Jellyfin Plugins, Set Up Off-Site
-Backup, Set Up Home Assistant and Add VPN Device).
+Backup, Restore From Backup, Set Up Home Assistant and Add VPN Device).
 
 Installed to /usr/local/lib/khione. The tools put that folder on sys.path and import this.
 How they talk to you, the Jellyfin client and admin sign-in, the server's own address, and the

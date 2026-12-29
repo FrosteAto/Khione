@@ -1,0 +1,23 @@
+name: Something doesn't work
+description: Khione did something wrong, or didn't do something.
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What went wrong?
+      description: What you did, what happened, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: again
+    attributes:
+      label: Does it happen again?
+      description: If you know how to make it happen, say how.
+  - type: textarea
+    id: report
+    attributes:
+      label: The report
+      description: >-
+        On the computer with the problem, open Khione Hub, then Report a Problem. Paste what it copies
+        here. Everybody can see this page, so read it first.
+      render: text

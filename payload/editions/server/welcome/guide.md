@@ -153,11 +153,15 @@ Computers with Khione Desktop can back themselves up to this server, in `.local/
 
 It keeps the last 7 days, 4 weeks and 6 months.
 
-After a new install, open **Set Up Off-Site Backup** again with the same rsync.net account, and give it that password when it asks.
+### Putting something back
 
-To put back Home Assistant, take the file in `/var/lib/khione-backup/home-assistant/` from the backup, and upload it under **Settings → System → Backups**. It's only there if you gave the setup an access token.
+Open **Restore From Backup** in Khione Hub. Choose the day, then what to put back: photos, Home Assistant, Jellyfin, the download apps, file sharing, the VPN, or the files in a shared folder. It can also open the backups as folders, to copy out a single file.
 
-To put back Jellyfin's users, playlists and history, stop Jellyfin and copy its databases from `/var/lib/khione-backup/jellyfin-db/` in the backup to `/var/lib/jellyfin/data/`. Remove any `-wal` and `-shm` files there.
+- Nothing is deleted. What was there is kept, and the last page says where it is.
+- Of photos and shared files, only the missing ones come back. To get an older version of a file, look through the backups.
+- Albums, faces and names are in Immich's own database. The last page says how to put that back in Immich.
+
+**After a new install:** open **Set Up Off-Site Backup** with the same rsync.net account, and give it your backup password when it asks. Then open **Restore From Backup**.
 
 ## Updates
 
@@ -179,6 +183,7 @@ A new kernel only starts working when the server restarts. The dashboard says so
 ## If something's wrong
 
 - The start page shows which services are running, and Home Assistant's Security page shows what needs a look.
+- **Report a Problem**, in Khione Hub, writes down what somebody needs to help you, and opens the page for it.
 - Every setup tool can be opened again to change an answer. If one fails, its **Details** button shows what happened.
 - The installer's logs are in `/var/log/khione/` and `/var/log/archinstall/install.log`.
 

@@ -42,6 +42,7 @@ AUR_PACKAGES=(
   bitwig-studio
   lsp-plugins hayase-desktop-bin input-wacom-dkms-git
   millennium
+  octopi              # finds, installs and removes programs, from Arch and the AUR
   # tone3000-plugin disabled: slow install
 )
 
@@ -59,6 +60,8 @@ SERVICES_ENABLE=(
 SERVICES_MASK=()
 
 FIREWALL_RULES=()
+# Only for the home network: KDE Connect, which links a phone.
+FIREWALL_RULES_LAN=( 1714:1764/tcp 1714:1764/udp )
 
 SETUP_AUDIO_PRODUCTION=true
 # Back Up This PC asks its questions in the same window as the Server's setup tools.

@@ -1,0 +1,354 @@
+#!/usr/bin/python3 -I
+"""Report a Problem: writes down what's needed to help with one, for a page on GitHub.
+
+    khione-report            open it (KRunner, the menu and Khione Hub: Report a Problem)
+    khione-report --plain    write it in the terminal instead
+
+It sends nothing. It leaves out names, addresses and passwords as well as it can, shows what's
+left, and whoever has the problem pastes it. Plasma gets a Qt window. Xfce gets a GTK one, because
+ULW has no Qt.
+"""
+import ipaddress
+import json
+import os
+import pwd
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+sys.path.insert(0, "/usr/local/lib/khione")
+import khione_update as ku
+from khione_launch import run
+
+FORM = "https://github.com/FrosteAto/Khione/issues/new?template=problem.yml"
+MOST = 60_000  # characters: GitHub takes 65,536
+INTRO = ("This is what helps somebody find out what's wrong. Names, addresses and passwords were taken out. "
+         "Read it anyway, because everybody can see GitHub. You can change it here, or delete lines.")
+COPIED = "Copied. Say on the page that opened what went wrong, and paste this in its last box. It needs a GitHub account."
+WAIT = "Looking at the computer. It takes a few seconds."
+# Names that say nothing about anybody, and stand in the middle of everything here.
+COMMON = {"arch", "archlinux", "khione", "linux", "root", "user", "localhost"}
+UNITS = "service|socket|timer|device|mount|automount|target|scope|slice|path|swap"
+
+
+def main():
+    if "--plain" in sys.argv[1:]:
+        print(report())
+        return 0
+    window = gtk_window if "XFCE" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper() else qt_window
+    return window()
+
+
+# ---- what goes in ----
+
+def report():
+    return hide("\n\n".join(f"== {title} ==\n{part(most, look)}" for title, most, look in PARTS), *people())[:MOST]
+
+
+def part(most, look):
+    try:
+        return last(most, *look())
+    except Exception as wrong:  # it's for computers with something wrong: the other parts can still help
+        return f"This couldn't be read: {wrong!r}"
+
+
+# (title, the most characters it may have, what gives its texts). Together those come to less than MOST.
+PARTS = [
+    ("Khione", 1000, lambda: [khione()]),
+    ("Computer", 4000, lambda: [computer()]),
+    ("Services that failed", 1500, lambda: [said("systemctl", *whose, "--failed", "--plain", "--no-legend") for whose in ((), ("--user",))]),
+    ("Programs that crashed this week", 2000, lambda: [crashed(said("coredumpctl", "list", "--json=short", "--no-pager", "--since=-7d"))]),
+    ("Errors since it started", 20000, lambda: errors(said("journalctl", "-b", "-p", "err", "-n", "2000", *JOURNAL))),
+    ("The end of the time before", 5000, lambda: errors(said("journalctl", "-b", "-1", "-p", "warning", "-n", "40", *JOURNAL))),
+    ("The last update of Khione", 8000, lambda: [updated(ku.read_status())]),
+    ("The last changes to packages", 6000, lambda: PACMAN.findall(read("/var/log/pacman.log"))[-60:]),
+    ("Packages from the AUR", 5000, lambda: [said("pacman", "-Qm")]),
+]
+JOURNAL = ("--no-pager", "--no-hostname", "-q")
+PACMAN = re.compile(r"^.*\] (?:Running '|(?:installed|upgraded|downgraded|reinstalled|removed) ).*$|^.*\b(?i:error|warning|failed)\b.*$", re.M)
+
+
+def khione():
+    release, status = ku.read_release(), ku.read_status()
+    if not release:
+        return "From before 4.0"
+    lines = [f"{release['EDITION']} {release['VERSION']}"]
+    if status:
+        lines.append(f"Last update: to {status.get('version')}, {status.get('state')}. {status.get('why') or ''}".strip())
+    return "\n".join(lines)
+
+
+def computer():
+    processor = re.search(r"^model name\s*: (.+)$", read("/proc/cpuinfo"), re.M)
+    memory = re.search(r"^MemTotal:\s*(\d+)", read("/proc/meminfo"), re.M)
+    model = " ".join(dict.fromkeys(filter(None, (read(f"/sys/class/dmi/id/{name}").strip()
+                                   for name in ("sys_vendor", "product_family", "product_name", "board_name")))))
+    # Each device with what drives it.
+    devices = re.findall(r"^\S+ ((?:VGA|3D|Display|Audio|Network|Ethernet|Multimedia)[^\n]*)((?:\n\s[^\n]*)*)", said("lspci", "-k"), re.M)
+    drivers = [f"{name} [{', '.join(re.findall(r'driver in use: (.+)', more)) or 'no driver'}]" for name, more in devices]
+    folders = [folder for folder in ("/", "/boot", "/home") if os.path.ismount(folder)]
+    return "\n".join([
+        f"{model}, {processor[1] if processor else os.uname().machine}, {int(memory[1]) // 1024 if memory else '?'} MB of memory", *drivers,
+        f"Linux {os.uname().release}, on for {said('uptime', '-p').removeprefix('up ')}",
+        f"{os.environ.get('XDG_CURRENT_DESKTOP', 'no desktop')}, {os.environ.get('XDG_SESSION_TYPE', 'no session')}",
+        said("pacman", "-Q", "linux", "linux-lts", "systemd", "mesa", "nvidia-open-dkms", "plasma-desktop", "xfce4-session", "pipewire"),
+        said("df", "-h", "--output=target,fstype,size,avail,pcent", *folders)])
+
+
+def crashed(text):
+    """Each program once, with how often and when last."""
+    seen = {}
+    for crash in json.loads(text or "[]"):
+        name = f"{crash['exe']}, signal {crash['sig']}"
+        seen[name] = seen.pop(name, (0, 0))[0] + 1, crash["time"] / 1e6
+    return "\n".join(f"{time.strftime('%b %d %H:%M', time.localtime(when))} {name} (x{times})" for name, (times, when) in seen.items())
+
+
+def updated(status):
+    """How it ended if that wasn't well, or else only what it complained about."""
+    log = read(status.get("log") or "/dev/null").splitlines()
+    if status.get("state") in ("failed", "stopped"):
+        return "\n".join(log[-80:])
+    return "\n".join(line for line in log if re.search(r"\b(error|warning)\b", line, re.I))
+
+
+def errors(text):
+    """The same thing said again only counts up. The time is the last one's."""
+    seen = {}
+    for line in text.splitlines():
+        if "[UFW " in line:  # what the firewall turned away, all day long
+            continue
+        when, words = line[:15], re.sub(r"^(\S+?)\[\d+\]:", r"\1:", line[16:])
+        times = seen.pop(words, (0, ""))[0]
+        seen[words] = times + 1, when
+    return [f"{when} {words}" + (f" (x{times})" if times > 1 else "") for words, (times, when) in seen.items()]
+
+
+def last(most, *texts):
+    """No more than that many characters, from the end, in whole lines."""
+    text = "\n".join(each for each in texts if each)
+    if len(text) > most:
+        text = f"[...]\n{text[-most:].partition(chr(10))[2]}"
+    return text or "None"
+
+
+def read(path):
+    try:
+        return Path(path).read_text(errors="replace")
+    except OSError:
+        return ""
+
+
+def said(*command):
+    try:
+        return subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=30,
+                              env={**os.environ, "LC_ALL": "C.UTF-8"}).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+# ---- what stays out ----
+
+def people():
+    """Everybody's names here, and the computer's."""
+    names = {socket.gethostname()}
+    for person in pwd.getpwall():
+        if 1000 <= person.pw_uid < 60000:
+            full = person.pw_gecos.split(",")[0]
+            names |= {person.pw_name, full, *(part for part in full.split() if len(part) > 2)}
+    return sorted((name for name in names if name and name.lower() not in COMMON), key=len, reverse=True)
+
+
+# In this order: what a later one would only see half of comes first.
+HIDDEN = [(re.compile(pattern, flags), instead) for pattern, flags, instead in (
+    (r"\x1b\[[0-9;?]*[A-Za-z]", 0, ""),
+    (r"/home/[^/\s'\":]+", 0, "~"),
+    # Files have names too. Folders like ~/.config don't say anything.
+    (r"(~/)(?!\.)[^\n'\":]+", 0, r"\1<file>"),
+    (r"(/(?:run/media|media|mnt|srv)/)[^\n'\":]+", 0, r"\1<file>"),
+    (r"(\bby(?:-|\\x2d)[a-z]+(?:/|-))[^\s'\":]+", 0, r"\1<drive>"),
+    (r"://[^/\s@]+@", 0, "://<hidden>@"),
+    (r"\b((?:[\w-]*(?:passw(?:or)?d|passphrase|secret|token|api[_-]?key|private[_-]?key|authorization))[\"']?\s*[:=]\s*(?:bearer\s+)?)"
+     r"(?:\"[^\"\n]*\"|'[^'\n]*'|[^\s&,;]+)", re.I, r"\1<hidden>"),
+    (r"(\bssid'?(?:\s+value\s+|\s*[=:]\s*))(?:\"[^\"\n]*\"|'[^'\n]*'|[^\s'\"]+)", re.I, r"\1<network>"),
+    (rf"[\w.+-]+@(?:[\w-]+\.)+(?!(?:{UNITS})\b)[a-z]{{2,}}\b", re.I, "<email>"),
+    (r"(?<![0-9a-z])(?:[0-9a-f]{2}[:_-]){5}[0-9a-f]{2}(?![0-9a-z])", re.I, "<device>"),
+    (r"\b[\w-]+(?:\.[\w-]+)*\.(?:duckdns\.org|local|lan|home|internal)\b(?!/)", re.I, "<address>"),
+    (r"\beyJ[\w-]+(?:\.[\w-]+)*", 0, "<key>"),
+    (r"(?<![\w+/])[A-Za-z0-9+/]{42,43}=", 0, "<key>"),
+    (r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", re.I, "<id>"),
+    (r"\b[0-9a-f]{32,}\b", re.I, "<id>"),
+    (r"\b(?=\w*\d)(?=\w*[a-z])(?=\w*[A-Z])\w{24,}\b", 0, "<key>"),
+)]
+# The last bit of the first one: 0.13.2.0-679 is a package's version.
+ADDRESS = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?!\w|\.\d|-\d+(?![.\d]))"
+                     r"|(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,7}(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f]{0,4})(?![\w:])")
+
+
+def hide(text, *names):
+    for pattern, instead in HIDDEN:
+        text = pattern.sub(instead, text)
+    text = ADDRESS.sub(address, text)
+    for name in names:
+        text = re.sub(rf"(?<![^\W_]){re.escape(name)}(?![^\W_])", "<name>", text, flags=re.I)
+    return text
+
+
+def address(match):
+    """Hidden, if it's one: times and versions look a lot like them."""
+    try:
+        found = ipaddress.ip_address(match[0])
+    except ValueError:
+        return match[0]
+    return match[0] if found.is_loopback or found.is_unspecified else "<address>"
+
+
+def suggested():
+    return os.path.expanduser(f"~/khione-report-{time.strftime('%Y-%m-%d')}.txt")
+
+
+def save(path, text):
+    """What to say about it."""
+    try:
+        Path(path).write_text(f"{text}\n")
+    except OSError as why:
+        return f"It couldn't be saved: {why.strerror}."
+    return f"Saved as {path}"
+
+
+# ---- the windows ----
+
+def qt_window():
+    from khione_ui import application, column, heading, mute, paragraph, row
+    from PySide6.QtCore import QObject, Signal
+    from PySide6.QtGui import QFontDatabase, QIcon
+    from PySide6.QtWidgets import QFileDialog, QPlainTextEdit, QProgressBar, QPushButton, QWidget
+
+    class Finished(QObject):
+        """Brings the text from its thread to the window."""
+        now = Signal(str)
+
+    app = application(sys.argv, "Report a Problem", "khione-report")
+    window, finished = QWidget(), Finished()
+    window.setWindowTitle("Report a Problem")
+    window.setWindowIcon(QIcon.fromTheme("tools-report-bug"))
+    text, bar, status = QPlainTextEdit(), QProgressBar(), mute(paragraph(WAIT))
+    text.setAccessibleName("The report")
+    text.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+    bar.setRange(0, 0)
+    bar.setTextVisible(False)
+    send, keep, close = QPushButton("Copy and Open GitHub"), QPushButton("Save..."), QPushButton("Close")
+
+    def ready(words):
+        bar.hide()
+        status.setText("")
+        text.setPlainText(words)
+        for button in (send, keep):
+            button.setEnabled(True)
+        send.setDefault(True)
+        send.setFocus()
+
+    def copy():
+        app.clipboard().setText(text.toPlainText())
+        run({"open": FORM})
+        status.setText(COPIED)
+
+    def ask_where():
+        path, _ = QFileDialog.getSaveFileName(window, "Save the Report", suggested())
+        if path:
+            status.setText(save(path, text.toPlainText()))
+
+    for button, press in ((send, copy), (keep, ask_where), (close, window.close)):
+        button.setAutoDefault(True)
+        button.clicked.connect(press)
+    for button in (send, keep):
+        button.setEnabled(False)
+    finished.now.connect(ready)
+    layout = column(heading("Report a Problem", 1.5), paragraph(INTRO), text, bar, status, row(None, close, keep, send))
+    layout.setContentsMargins(20, 20, 20, 20)
+    layout.setStretch(2, 1)
+    window.setLayout(layout)
+    window.resize(820, 640)
+    window.show()
+    threading.Thread(target=lambda: finished.now.emit(report()), daemon=True).start()
+    return app.exec()
+
+
+def gtk_window():
+    import gi
+    gi.require_version("Adw", "1")
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Adw, Gio, GLib, Gtk
+
+    def label(words, *styles):
+        return Gtk.Label(label=words, wrap=True, xalign=0, selectable=True, focusable=False, css_classes=styles)
+
+    def build(app):
+        # Letters in whole pixels, or GTK leaves a row of them behind where a text was.
+        looks = Gtk.Settings.get_default().props
+        looks.gtk_font_rendering, looks.gtk_hint_font_metrics = Gtk.FontRendering.MANUAL, True
+        text = Gtk.TextView(monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR, top_margin=8, bottom_margin=8, left_margin=8, right_margin=8, accepts_tab=False)
+        bar, status = Gtk.ProgressBar(), label(WAIT, "dim-label")
+        send = Gtk.Button(label="Copy and Open GitHub", sensitive=False, css_classes=["suggested-action"])
+        keep, close = Gtk.Button(label="Save...", sensitive=False), Gtk.Button(label="Close")
+        buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=6, margin_bottom=18, margin_start=18, margin_end=18)
+        for button in (close, keep, send):
+            buttons.append(button)
+        for widget in (label("Report a Problem", "title-2"), label(INTRO), Gtk.ScrolledWindow(child=text, vexpand=True, css_classes=["card"]),
+                       bar, status, buttons):
+            box.append(widget)
+        view = Adw.ToolbarView(content=box)
+        view.add_top_bar(Adw.HeaderBar(show_title=False))
+        window = Adw.ApplicationWindow(application=app, title="Report a Problem", content=view, default_width=720, default_height=600)
+
+        def words():
+            every = text.get_buffer()
+            return every.get_text(*every.get_bounds(), False)
+
+        def ready(found):
+            bar.set_visible(False)
+            status.set_text("")
+            text.get_buffer().set_text(found)
+            for button in (send, keep):
+                button.set_sensitive(True)
+            send.grab_focus()
+            return False
+
+        def copy(_):
+            window.get_clipboard().set(words())
+            run({"open": FORM})
+            status.set_text(COPIED)
+
+        def ask_where(_):
+            def chosen(dialog, result):
+                try:
+                    status.set_text(save(dialog.save_finish(result).get_path(), words()))
+                except GLib.Error:
+                    pass  # closed without choosing
+            folder, name = os.path.split(suggested())
+            Gtk.FileDialog(title="Save the Report", initial_folder=Gio.File.new_for_path(folder), initial_name=name).save(window, None, chosen)
+
+        def wait():
+            bar.pulse()
+            return bar.get_visible()
+
+        send.connect("clicked", copy)
+        keep.connect("clicked", ask_where)
+        close.connect("clicked", lambda _: window.close())
+        GLib.timeout_add(80, wait)
+        window.present()
+        threading.Thread(target=lambda: GLib.idle_add(ready, report()), daemon=True).start()
+
+    GLib.set_prgname("khione-report")
+    app = Adw.Application(application_id="org.khione.Report")
+    app.connect("activate", build)
+    return app.run([])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

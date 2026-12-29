@@ -330,6 +330,15 @@ class OneOffs(unittest.TestCase):
         machine.run(["bash", "-c", f"cp /pretend/one /{hook}; bash /opt/khione/payload/one-off/0002-one-news-check.sh"])
         self.assertIn(hook, machine.files())
 
+    def test_archs_own_servers_come_first_once(self):
+        servers, script = "etc/pacman.d/mirrorlist", ["bash", "/opt/khione/payload/one-off/0004-download-servers.sh"]
+        machine = installed("node", OLD[0])
+        self.addCleanup(machine.remove)
+        machine.path("pretend/one").write_text("Server = https://mirror.example.org/$repo/os/$arch\n")
+        machine.run(["cp", "/pretend/one", f"/{servers}"])
+        machine.run(script)
+        self.assertIn("geo.mirror.pkgbuild.com", machine.text(f"/{servers}").split("mirror.example.org")[0])
+
     def test_aide_goes_or_says_why_not(self):
         def aides():
             return {path for path in machine.files() if "aide" in path and "cache/" not in path and not path.startswith("var/log/")}

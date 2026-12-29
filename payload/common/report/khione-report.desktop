@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Report a Problem
+Comment=Writes down what somebody needs to help, and opens the page for it
+Exec=/usr/local/bin/khione-report
+Icon=tools-report-bug
+Categories=System;
+Keywords=bug;issue;error;crash;help;log;

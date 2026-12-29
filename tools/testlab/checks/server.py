@@ -272,38 +272,6 @@ def vpn(m):
     wrong_if(sorted(wanted - set(reaches(m, "outside", address, "10.73.0.1", *sorted(wanted)))), "The phone can't reach")
 
 
-@check("Off-site backup sends everything, and it can be put back", "features", only=ONLY)
-def backup(m):
-    # This machine plays rsync.net's part too.
-    m.ok(f"""
-      install -d -m700 -o {USER} -g {USER} /home/{USER}/.ssh
-      install -d -m700 /etc/khione-backup
-      [ -f /etc/khione-backup/id_ed25519 ] || ssh-keygen -qt ed25519 -N '' -C khione-backup -f /etc/khione-backup/id_ed25519
-      install -m600 -o {USER} -g {USER} /etc/khione-backup/id_ed25519.pub /home/{USER}/.ssh/authorized_keys
-      echo 'a photo' >/var/lib/immich/library/khione-test""")
-    set_up(m, "khione-setup-backup", True, [USER, "localhost"], True, [""])
-    code, _ = m.run("systemctl start khione-backup.service", 900)
-    last = json.loads(m.text("cat /var/lib/hass/snapshots/backup.json"))
-    if code or not last["success"]:
-        raise Wrong(f"The backup failed: {last.get('output_tail', '')[-300:]}")
-    m.ok("""
-      set -e
-      . /etc/khione-backup/repo.env
-      ssh="-i /etc/khione-backup/id_ed25519 -o UserKnownHostsFile=/etc/khione-backup/known_hosts -o BatchMode=yes"
-      restic -r "$RESTIC_REPOSITORY" --password-file /etc/khione-backup/restic-password -o sftp.args="$ssh" \\
-        restore latest --target /var/tmp/khione-restored \\
-        --include /var/lib/immich/library/khione-test --include /etc/fstab --include /var/lib/khione-backup""", 300)
-    code, difference = m.run("""
-      cd /var/tmp/khione-restored && cmp etc/fstab /etc/fstab &&
-      cmp var/lib/immich/library/khione-test /var/lib/immich/library/khione-test &&
-      sqlite3 var/lib/khione-backup/jellyfin-db/jellyfin.db 'pragma integrity_check' | grep -qx ok""")
-    if code:
-        raise Wrong(f"What came back isn't what was sent: {difference}")
-    m.run(f"rm -rf /home/{USER}/khione-backup /home/{USER}/.ssh /var/tmp/khione-restored /var/lib/immich/library/khione-test "
-          "/etc/khione-backup/repo.env")
-    return f"{last['files_new']} files"
-
-
 @check("A shared folder can be used from another computer", "features", only=ONLY)
 def samba(m):
     m.ok(f"""
@@ -469,16 +437,30 @@ def immich(m):
         raise Wrong("The photo isn't in Immich's folder")
 
 
+HASS = "http://localhost:8123"
+
+
+def hass_token(m):
+    """Signs in to Home Assistant, and makes the first account if there's none."""
+    client, person = f"{HASS}/", {"username": USER, "password": PASSWORD}
+    known = any(step["step"] == "user" and step["done"] for step in web(m, f"{HASS}/api/onboarding"))
+    if known:
+        flow = web(m, f"{HASS}/auth/login_flow", body={"client_id": client, "handler": ["homeassistant", None], "redirect_uri": client})
+        code = web(m, f"{HASS}/auth/login_flow/{flow['flow_id']}", body=person | {"client_id": client})["result"]
+    else:
+        code = web(m, f"{HASS}/api/onboarding/users", body=person | {"client_id": client, "name": USER, "language": "en"})["auth_code"]
+    token = web(m, f"{HASS}/auth/token", f"--data-urlencode client_id={client}", "-d grant_type=authorization_code",
+                f"-d code={code}")["access_token"]
+    if not known:
+        web(m, f"{HASS}/api/onboarding/core_config", f"-H 'Authorization: Bearer {token}'", body={})
+    return token
+
+
 @check("Home Assistant gets its dashboard, and Khione's readings", "features", only=ONLY)
 def home_assistant(m):
-    base = "http://localhost:8123"
-    client = f"{base}/"
-    code = web(m, f"{base}/api/onboarding/users", body={
-        "client_id": client, "name": USER, "username": USER, "password": PASSWORD, "language": "en"})["auth_code"]
-    token = web(m, f"{base}/auth/token", f"--data-urlencode client_id={client}", "-d grant_type=authorization_code",
-                f"-d code={code}")["access_token"]
+    base = HASS
+    token = hass_token(m)
     signed_in = f"-H 'Authorization: Bearer {token}'"
-    web(m, f"{base}/api/onboarding/core_config", signed_in, body={})
     said = " ".join(message["text"] for message in shown(set_up(m, "khione-setup-ha-integrations", [token]), "say"))
     if "refused" in said:
         raise Wrong(said)
@@ -520,3 +502,79 @@ def downloads(m):
         raise Wrong(said[-300:])
     about = json.loads(m.ok("khione-arr-setup --about"))
     return f"{len(about['steps'])} steps to do"
+
+
+# What a backup has to bring back, one line each.
+KEPT = f"""
+wg show wg0 public-key
+pdbedit -L | cut -d: -f1
+net conf listshares
+sqlite3 /var/lib/jellyfin/data/jellyfin.db 'pragma integrity_check; select count(*) from Users'
+grep -c '"username": "{USER}"' /var/lib/hass/.storage/auth_provider.homeassistant
+sqlite3 /var/lib/hass/home-assistant_v2.db 'select min(run_id) from recorder_runs'
+sha256sum /etc/arr/.env /etc/jellyfin/system.xml
+find /var/lib/immich/library/upload /srv/khione-backup-test -type f | sort
+"""
+# As if it was installed again, or worse.
+BROKEN = """
+set -e
+systemctl stop home-assistant jellyfin smb nmb wg-quick@wg0
+rm -rf /var/lib/hass/{.storage,home-assistant_v2.db*}
+find /var/lib/jellyfin /etc/jellyfin -mindepth 1 -delete  # half of it, and Jellyfin crashes
+rm -rf /var/lib/samba/{private,registry.tdb} /var/lib/immich/library/upload/khione-test /srv/khione-backup-test/file
+sed -i "s|^PrivateKey.*|PrivateKey = $(wg genkey)|" /etc/wireguard/wg0.conf
+sed -i 's/^SONARR_API_KEY=.*/SONARR_API_KEY=another/' /etc/arr/.env
+# Samba can't start like this, which is what a broken Server looks like.
+systemctl start home-assistant jellyfin smb nmb wg-quick@wg0 || true
+"""
+
+
+@check("The nightly backup sends everything, and Restore From Backup puts it back", "features", only=ONLY)
+def backup(m):
+    # This machine plays rsync.net's part too.
+    m.ok(f"""
+      set -e
+      install -d -m700 -o {USER} -g {USER} /home/{USER}/.ssh
+      install -d -m700 /etc/khione-backup
+      [ -f /etc/khione-backup/id_ed25519 ] || ssh-keygen -qt ed25519 -N '' -C khione-backup -f /etc/khione-backup/id_ed25519
+      install -m600 -o {USER} -g {USER} /etc/khione-backup/id_ed25519.pub /home/{USER}/.ssh/authorized_keys
+      mkdir -p /srv/khione-backup-test /var/lib/immich/library/upload
+      echo 'a photo' >/var/lib/immich/library/upload/khione-test
+      echo mine >/srv/khione-backup-test/file
+      printf '{PASSWORD}\\n{PASSWORD}\\n' | smbpasswd -sa {USER}
+      net conf delshare Backup 2>/dev/null || true
+      net conf addshare Backup /srv/khione-backup-test writeable=y guest_ok=n""")
+    set_up(m, "khione-setup-backup", True, [USER, "localhost"], True, [hass_token(m)])
+    code, _ = m.run("systemctl start khione-backup.service", 900)
+    last = json.loads(m.text("cat /var/lib/hass/snapshots/backup.json"))
+    if code or not last["success"]:
+        raise Wrong(f"The backup failed: {last.get('output_tail', '')[-300:]}")
+    before = m.text(KEPT)
+    m.ok(BROKEN, 300)
+    if m.text(KEPT) == before:
+        raise Wrong("Breaking it for the test didn't work")
+
+    # Photos, five services, and that share's files. Other shares come after it.
+    messages = set_up(m, "khione-restore", 0, 0, list(range(7)), True, timeout=1500)
+    asked = next(message for message in messages if message.get("kind") == "many")["options"]
+    if len(asked) < 7 or asked[6][0] != "Files in /srv/khione-backup-test":
+        raise Wrong(f"It offers something else: {[name for name, _ in asked]}")
+    said = "\n".join(message.get("text") or message.get("title") or "" for message in messages)
+    if "Everything is back" not in said or "while it was running" in said:
+        raise Wrong(said[-500:])
+    jellyfin_is_up(m)
+    until(300, lambda: not m.run(f"curl -fsS -m 10 -o /dev/null {HASS}/api/onboarding")[0], "Home Assistant didn't start again")
+    after = m.text(KEPT)
+    wrong_if([line for line in before.splitlines() if line not in after.splitlines()], "Didn't come back")
+    hass_token(m)  # with the account from before
+
+    set_up(m, "khione-restore", 1)
+    code, said = m.as_user("cat /run/khione-backup/snapshots/latest/etc/fstab && ! ls /run/khione-backup/snapshots/latest/var/lib/hass")
+    if code:
+        raise Wrong(f"Looking through the backups doesn't work, or shows too much: {said[-300:]}")
+    m.ok(f"""
+      systemctl stop khione-backup-open
+      ! mountpoint -q /run/khione-backup || exit 1
+      rm -rf /home/{USER}/khione-backup /home/{USER}/.ssh /var/lib/immich/library/upload/khione-test /etc/khione-backup/{{repo.env,ha-token}}
+      rm -rf /var/lib/*.before-restore-* /etc/*.before-restore-* /etc/arr/.env.before-restore-* /etc/arr/*.before-restore-*""")
+    return f"{last['files_new']} files"

@@ -84,7 +84,7 @@ Role       Self-hosted services
 DE         KDE Plasma
 Terminal   kitty
 Est. Size  ~18.5 GB
-Packages   58 (pacman)
+Packages   59 (pacman)
 ```
 
 Using Arch Linux as a server is somewhat unconventional, but if you know what you're doing, it works just fine.
@@ -97,7 +97,7 @@ Using Arch Linux as a server is somewhat unconventional, but if you know what yo
 | **Files** | Samba shares, with Cockpit to manage them and your disks |
 | **Dashboard** | Home Assistant, with pages for weather, plants, meals, security and more |
 | **Remote access** | WireGuard: scan a QR code to add your phone |
-| **Backups** | restic, encrypted, to rsync.net every night |
+| **Backups** | restic, encrypted, to rsync.net every night, and a tool that puts things back |
 | **Security** | ufw, fail2ban, CrowdSec, AIDE, auditd and Quad9 DNS |
 
 Only your home network and your VPN can open its pages.
@@ -328,7 +328,8 @@ Xfce instead of KDE Plasma, a file manager, a browser, and otherwise pretty much
 
 <h2 align="center">Roadmap</h2>
 
-1. Move the VPN address off DuckDNS and onto my own domain (e.g. with deSEC)
+1. A graphical installer
+2. Move the VPN address off DuckDNS and onto my own domain (e.g. with deSEC)
 
 ---
 
@@ -441,7 +442,9 @@ sudo bash -c "$(curl -fsSL https://github.com/FrosteAto/Khione/releases/latest/d
 
 ## How do I get new programs?
 
-Google "*program you need or problem to solve* Arch" and it will probably appear. If it's part of the main Arch repos you can do
+On Khione Desktop, open **Octopi**. It searches Arch and the AUR, and installs what you pick.
+
+Or Google "*program you need or problem to solve* Arch" and it will probably appear. If it's part of the main Arch repos you can do
 
 ```
 sudo pacman -S *packageName*
@@ -451,6 +454,10 @@ and if it's part of the AUR you can do
 yay -S *packageName*
 ```
 to install it.
+
+## Something's broken. Where do I say so?
+
+Open **Report a Problem** in Khione Hub. It writes down what helps to find the cause, without your names, addresses and passwords, and opens the page to post it on. Read it before you do.
 
 ## Can I try it, or test a change, without a spare computer?
 

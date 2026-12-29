@@ -393,27 +393,31 @@ sys.exit(code)
 """
 
 
+def on_xfce(script, *files, about):
+    """What script printed, with a screen of its own. It's told about on standard input."""
+    with tempfile.TemporaryDirectory() as run, socket.create_server(("127.0.0.1", 0)) as free:
+        port = free.getsockname()[1]
+        free.close()
+        screen = subprocess.Popen([BROADWAY, "--address=127.0.0.1", f"--port={port}", ":8"], stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, env={"PATH": "/usr/bin", "XDG_RUNTIME_DIR": run})
+        try:
+            until = time.monotonic() + 10
+            while not (Path(run) / "broadway9.socket").exists() and time.monotonic() < until:
+                time.sleep(0.05)
+            return subprocess.run([sys.executable, "-I", "-c", script, *files], input=json.dumps(about), capture_output=True, text=True,
+                                  timeout=60, env={"PATH": "/usr/bin", "XDG_RUNTIME_DIR": run, "HOME": run, "GDK_BACKEND": "broadway",
+                                                   "BROADWAY_DISPLAY": ":8", "GSETTINGS_BACKEND": "memory",
+                                                   "DBUS_SESSION_BUS_ADDRESS": "disabled:", "LANG": "C.UTF-8"})
+        finally:
+            screen.terminate()
+            screen.wait()
+
+
 @unittest.skipUnless(BROADWAY, "GTK 4 and libadwaita aren't installed")
 class OnXfce(unittest.TestCase):
     def test_it_goes_from_page_to_page(self):
-        with tempfile.TemporaryDirectory() as run, socket.create_server(("127.0.0.1", 0)) as free:
-            port = free.getsockname()[1]
-            free.close()
-            screen = subprocess.Popen([BROADWAY, "--address=127.0.0.1", f"--port={port}", ":8"], stdout=subprocess.DEVNULL,
-                                      stderr=subprocess.DEVNULL, env={"PATH": "/usr/bin", "XDG_RUNTIME_DIR": run})
-            try:
-                until = time.monotonic() + 10
-                while not (Path(run) / "broadway9.socket").exists() and time.monotonic() < until:
-                    time.sleep(0.05)
-                done = subprocess.run([sys.executable, "-I", "-c", GTK, COMMON / "updates/khione-updates", COMMON / "ui", COMMON / "updates"],
-                                      input=json.dumps({"release": NODE, "new": NEW, "running": RUNNING, "done": DONE}),
-                                      capture_output=True, text=True, timeout=60,
-                                      env={"PATH": "/usr/bin", "XDG_RUNTIME_DIR": run, "HOME": run, "GDK_BACKEND": "broadway",
-                                           "BROADWAY_DISPLAY": ":8", "GSETTINGS_BACKEND": "memory", "DBUS_SESSION_BUS_ADDRESS": "disabled:",
-                                           "LANG": "C.UTF-8"})
-            finally:
-                screen.terminate()
-                screen.wait()
+        done = on_xfce(GTK, COMMON / "updates/khione-updates", COMMON / "ui", COMMON / "updates",
+                       about={"release": NODE, "new": NEW, "running": RUNNING, "done": DONE})
         self.assertEqual(done.returncode, 0, done.stderr)
         found = json.loads(done.stdout)
         self.assertEqual(found["commands"], [["pkexec", "/usr/local/bin/khione-update", "start"]])

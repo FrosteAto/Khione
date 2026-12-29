@@ -16,6 +16,8 @@ def apps(m):
     missing = m.lines(f"""
       wanted=({' '.join(wanted)})
       {{ comm -23 <(printf '%s\\n' "${{wanted[@]}}" | sort) <(pacman -Sg | sort); pacman -Sgq "${{wanted[@]}}" 2>/dev/null; }} | xargs pacman -T""")
+    # The AUR's by their exact name: octopi-git also counts as octopi, and it's somebody else's.
+    missing += set(m.settings["AUR_PACKAGES"]) - set(m.lines("pacman -Qq")) - set(missing)
     flatpaks = m.lines("flatpak list --system --app --columns=application")
     missing += [app for app in m.settings["FLATPAK_PACKAGES"] if app not in flatpaks]
     wrong_if(missing, "Missing")

@@ -5,6 +5,7 @@ import time
 
 from .. import PASSWORD, USER
 from ..installs import file_at
+from ..machine import quoted
 from . import Wrong, check, wrong_if
 from .desktop import PLASMA, close, in_desktop, opens, start, windows
 
@@ -12,7 +13,8 @@ HOME = f"/home/{USER}"
 # They need an account or a big download before they show a window.
 # HP's scan app only says that there's no scanner, in a box without a title, which windows() can't see.
 # Bluetooth's settings need an adapter.
-NEEDS_MORE = {"steam", "unityhub", "protonvpn-app", "proton.vpn.app.gtk", "yad-settings", "hp-uiscan", "blueman-adapters"}
+NEEDS_MORE = {"steam", "unityhub", "protonvpn-app", "proton.vpn.app.gtk", "yad-settings", "hp-uiscan", "blueman-adapters",
+              "octopi-notifier"}  # only an icon in the tray
 
 
 @check("Sound plays", "features")
@@ -22,6 +24,20 @@ def sound(m):
                                "timeout 20 pw-cat -p --raw --rate 48000 --channels 2 /tmp/khione-quiet.raw")
     if code:
         raise Wrong(said[-200:] or "There's no sound output")
+
+
+@check("Report a Problem says what's wrong, and not whose computer it is", "features")
+def report(m):
+    # Something to find, with everything in it that has to stay out.
+    private = [USER, m.text("cat /etc/hostname"), "10.0.2.15", m.text("cat /sys/class/net/e*/address").splitlines()[0]]
+    m.ok(f"systemd-cat -t khione-test -p err echo {quoted(' '.join(['it broke for', *private]))}; journalctl --sync")
+    code, said = in_desktop(m, "khione-report --plain")
+    if code or not said.startswith("== Khione ==\n" + m.edition):
+        raise Wrong(said[-300:])
+    if "khione-test: it broke for" not in said:
+        raise Wrong("The error isn't in it")
+    wrong_if([each for each in private if re.search(rf"\b{re.escape(each)}\b", said, re.I)], "It gives away")
+    return f"{len(said):,} characters"
 
 
 @check("The screen locks, and the password unlocks it", "features", only=PLASMA)
