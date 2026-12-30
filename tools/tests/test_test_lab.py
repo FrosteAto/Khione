@@ -1,4 +1,5 @@
 """The parts of the test lab that work without a virtual machine."""
+import itertools
 import json
 import os
 import socket
@@ -20,7 +21,7 @@ os.environ["KHIONE_TEST_LAB"] = SCRATCH.name  # never the real machines
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(REPO / "tools"))
 from testlab import DATA, EDITIONS, PASSWORD, Failed, checks, commands, disks, installs, jobs, machine, pages, updates, window
-from testlab.checks import common, desktop, server
+from testlab.checks import common, desktop, features, server
 from testlab.checks import updates as update_checks
 
 checks.load()
@@ -53,6 +54,37 @@ class ToolsInTheHub(unittest.TestCase):
     def test_another_tools_window(self):
         with self.assertRaisesRegex(checks.Wrong, "studio: It opens the same window as plugins: Plugins"):
             self.look(plugins=["Plugins"], studio=["Plugins"])
+
+
+class FilesOpen(unittest.TestCase):
+    """The lab's look at what a double click on a file opens, on an ULW that's made up."""
+
+    def look(self, *titles):
+        """titles: what the picture's window is called, one second after the other. The last one stays."""
+        titles, shown = list(titles), []
+
+        def start(_, command):
+            shown[:] = ["page.txt - Geany"] if command.endswith(".txt") else titles
+
+        def windows(_):
+            return [shown.pop(0) if len(shown) > 1 else shown[0]] if shown else []
+        clock = itertools.count(step=5)
+        m = mock.Mock(edition="ulw", text=lambda _: "", as_user=lambda _: (0, ""))
+        with mock.patch.object(desktop, "windows", windows), mock.patch.object(desktop, "start", start), \
+                mock.patch.object(desktop, "close", lambda *_: shown.clear()), \
+                mock.patch.object(desktop, "time", mock.Mock(monotonic=lambda: next(clock))):
+            return features.files(m)
+
+    def test_the_name_may_come_a_moment_later(self):
+        self.assertEqual(self.look("Image Viewer", "page.png - Image Viewer [1/1]"), "2 kinds")
+
+    def test_an_app_that_couldnt_open_it(self):
+        with self.assertRaisesRegex(checks.Wrong, "^png: Image Viewer$"):
+            self.look("Image Viewer")
+
+    def test_the_wrong_app(self):
+        with self.assertRaisesRegex(checks.Wrong, "^png: page.png - Firefox$"):
+            self.look("page.png - Firefox")
 
 
 class AgentTalks(unittest.TestCase):

@@ -188,7 +188,7 @@ def krita(m):
                                 "b)_Basic-2_Opacity_Copy.kpp") if name not in there], "Not there after opening it")
 
 
-# What a double click on a file should open, by what's in the window's title.
+# What a double click on a file should open. The window's title has it, and the file's name.
 OPENS_IN = {"desktop": {"txt": "Visual Studio Code", "md": "Visual Studio Code", "json": "Visual Studio Code",
                         "pdf": "Okular", "png": "Gwenview", "mp4": "mpv"},
             "ulw": {"txt": "Geany", "png": "Image Viewer"}}
@@ -208,8 +208,9 @@ def files(m):
     problems = []
     for kind, app in OPENS_IN[m.edition].items():
         try:
-            title = opens(m, f"{'kde-open' if plasma else 'exo-open'} {folder}/page.{kind}", 60)
-            if app not in title:
+            title = opens(m, f"{'kde-open' if plasma else 'exo-open'} {folder}/page.{kind}", 60, named=f"page.{kind}")
+            # An app that can't open the file has a window too, but not with the file's name on it.
+            if app not in title or f"page.{kind}" not in title:
                 problems.append(f"{kind}: {title}")
         except Wrong as found:
             problems.append(f"{kind}: {found}")

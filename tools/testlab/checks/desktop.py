@@ -52,17 +52,18 @@ def close(m, scopes):
     m.as_user(f"systemctl --user kill -s KILL {own} khione-opened.scope")
 
 
-def opens(m, command, seconds=25, alone=False):
+def opens(m, command, seconds=25, alone=False, named=""):
     """Starts something, waits for its window, closes it again. Returns the window's title.
-    alone: a second window beside it is wrong. Some apps have a splash screen, Khione's own don't."""
+    alone: a second window beside it is wrong. Some apps have a splash screen, Khione's own don't.
+    named: waits until this is in the title. Some apps add the file's name a moment later."""
     def added():
         return list((Counter(windows(m)) - Counter(before)).elements())
 
     before, scopes = windows(m), start(m, command)
     until, new = time.monotonic() + seconds, []
-    while not new and time.monotonic() < until:
+    while not any(named in title for title in new) and time.monotonic() < until:
         time.sleep(1)
-        new = added()
+        new = added() or new
     time.sleep(4 if alone else 1)
     if alone:
         new = added() or new
@@ -77,7 +78,7 @@ def opens(m, command, seconds=25, alone=False):
         time.sleep(0.5)
     if alone and len(new) > 1:
         raise Wrong(f"{len(new)} windows came up: {', '.join(new)}")
-    return new[0]
+    return next((title for title in new if named in title), new[0])
 
 
 @check("Signing in gets you a desktop", "desktop")
