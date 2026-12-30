@@ -204,7 +204,7 @@ class TheNotice(OnNode):
     def test_it_comes_once_for_each_version_and_opens_the_window(self):
         self.machine.path("pretend/pressed").write_text("open\n")
         self.assertEqual(self.notice(), (0, 1, 1))
-        self.assertIn(f"Khione {NEXT} is out", self.called("notify-send")[0])
+        self.assertIn("An update for Khione is available", self.called("notify-send")[0])
         self.assertIn("khione-updates", self.called("systemd-run")[0])
         self.assertEqual(self.notice(), (0, 0, 0))
 
@@ -274,7 +274,7 @@ class TheNotice(OnNode):
         self.assertIn("/usr/local/bin/khione-hub", self.called("systemd-run")[0])
         self.assertTrue(self.machine.path("pretend/news").exists(), "nobody has read it yet")
         self.assertEqual(self.notice(), (0, 1, 1))
-        self.assertIn(f"Khione {NEXT} is out", self.called("notify-send")[0])
+        self.assertIn("An update for Khione is available", self.called("notify-send")[0])
         self.assertEqual(self.notice(), (0, 0, 0))
         self.machine.path("pretend/news").write_text("Another\nBy hand\n")
         self.assertEqual(self.notice(), (0, 1, 1))

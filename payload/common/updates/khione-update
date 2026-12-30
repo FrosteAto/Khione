@@ -138,7 +138,7 @@ def notice(_asked):
     if not new or ku.remembered().get("told") == new["version"]:
         ku.remember(noticed=int(time.time()))
         return 0
-    return show(f"Khione {new['version']} is out", "Nothing is installed until you say so. It's in Khione Hub too.", "See What's New", told=new["version"], noticed=int(time.time()))
+    return show("An update for Khione is available", "Update via the Khione Hub.", "See What's New", told=new["version"], noticed=int(time.time()))
 
 
 def show(title, text, button=None, opens="khione-updates", **remember):
