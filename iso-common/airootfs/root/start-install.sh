@@ -9,7 +9,7 @@ EDITIONS=(desktop server node ulw)
 edition="${1:-}"
 if [[ -z "$edition" ]]; then
 	echo
-	echo "Which Khione Flavour do you want?"
+	echo "Which Khione edition do you want?"
 	echo
 	echo "  1  Desktop   gaming, development, art and music"
 	echo "  2  Server    photos, films and files for your home"
