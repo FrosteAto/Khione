@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from functools import lru_cache
 from pathlib import Path
@@ -194,8 +195,9 @@ class Looking(OnNode):
 class TheNotice(OnNode):
     def notice(self, later="a day"):
         self.machine.path("pretend/calls").write_text("")
-        if later == "a day":
-            self.machine.run(["sed", "-i", "-E", 's/"noticed": [0-9]+/"noticed": 5/', f"/{HOME}/.local/state/khione/updates.json"], check=False)
+        looked = {"a day": 5, "a restart": int(time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)) - 60}.get(later)
+        if looked:
+            self.machine.run(["sed", "-i", "-E", f's/"noticed": [0-9]+/"noticed": {looked}/', f"/{HOME}/.local/state/khione/updates.json"], check=False)
         done = self.run_as_user("notice")
         return done.returncode, len(self.called("notify-send")), len(self.called("systemd-run"))
 
@@ -214,6 +216,14 @@ class TheNotice(OnNode):
         self.assertEqual(self.notice("an hour"), (0, 0, 0))
         self.assertEqual(self.called("informant"), [])
         self.assertEqual(self.notice(), (1, 0, 0), "it looks again")
+
+    def test_it_asks_again_after_a_restart(self):
+        """Khione 4.2.0 came out at 16:42, the PC had looked at 11:00, and a restart at 16:43 showed nothing."""
+        put_out(self.machine, published("this"), NEW)
+        self.notice()
+        put_out(self.machine, published("coming"), NEXT)
+        self.assertEqual(self.notice("an hour"), (0, 0, 0))
+        self.assertEqual(self.notice("a restart")[:2], (0, 1))
 
     def test_a_new_kernel_asks_for_a_restart_once(self):
         """Until then, what wasn't loaded yet is gone: a USB stick that's plugged in does nothing."""

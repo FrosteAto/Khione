@@ -117,8 +117,8 @@ def status(_asked):
 def notice(_asked):
     """Run by a timer for whoever is signed in. One notification for each version, for each update that
     was cut off, for each new kernel, and when Arch's updates wait for its news to be read. What takes
-    the internet is done once a day. If it can't look or can't show it, the timer's service tries
-    again in a while."""
+    the internet is done once a day, and after each restart. If it can't look or can't show it, the
+    timer's service tries again in a while."""
     if not ku.read_release():
         return 0
     last = ku.read_status()
@@ -128,7 +128,7 @@ def notice(_asked):
     if ku.new_kernel() and ku.remembered().get("restart") != os.uname().release:
         return show("Restart when it suits you", "There's a new kernel. Until the computer restarts, something you plug in, like a USB "
                     "stick, may not work.", restart=os.uname().release)
-    if time.time() - ku.remembered().get("noticed", 0) < 20 * 3600:
+    if time.time() - ku.remembered().get("noticed", 0) < min(20 * 3600, time.clock_gettime(time.CLOCK_BOOTTIME)):
         return 0
     news = ku.arch_news()
     if news and ku.remembered().get("news") != news:
