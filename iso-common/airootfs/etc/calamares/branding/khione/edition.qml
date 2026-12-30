@@ -39,7 +39,7 @@ Rectangle {
         spacing: 14
 
         Label {
-            text: "Which Khione would you like?"
+            text: "Which Khione Flavour do you want?"
             color: "#cdd6f4"
             font { family: "JetBrains Mono"; pixelSize: 21; bold: true }
         }

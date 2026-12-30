@@ -108,7 +108,7 @@ class Pages:
     def install(self, job, edition, disk=None, layout=None):
         """disk(pages) answers the page about the disk, and layout is a keyboard's language and what it's called there."""
         self.find("This program will ask")
-        self.next("Which Khione would you like?")
+        self.next("Which Khione Flavour do you want?")
         self.press(EDITIONS[edition], "radio button")
         self.next("Region:")
         self.next("Keyboard model:")
