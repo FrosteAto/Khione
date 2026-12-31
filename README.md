@@ -329,6 +329,7 @@ Xfce instead of KDE Plasma, a file manager, a browser, and otherwise pretty much
 <h2 align="center">Roadmap</h2>
 
 1. Move the VPN address off DuckDNS and onto my own domain (e.g. with deSEC)
+2. Make it clearer in Khione Updates that an update is still going, and not stuck
 
 ---
 
