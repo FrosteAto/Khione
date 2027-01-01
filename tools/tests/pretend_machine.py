@@ -114,8 +114,10 @@ PACKAGES = {
 # The accounts packages bring, and the folders that belong to them.
 USERS = {"jellyfin-server": "jellyfin /etc/jellyfin /var/lib/jellyfin\n"}
 
-# What cloning a source gives.
+# What cloning or downloading a source gives.
 SOURCES = {
+    "yamis/index.theme": "[Icon Theme]\nName=yet-another-monochrome-icon-set\n",
+    "yamis/apps/scalable/kitty.svg": "<svg/>",
     "yay/PKGBUILD": "pkgname=yay\n",
     "kara/install.sh": 'for part in share/plasma/plasmoids/org.dhruv8sh.kara lib/qml/org/dhruv8sh/kara; do\n'
                        '  mkdir -p "$HOME/.local/$part" && echo built >"$HOME/.local/$part/built"\ndone\n',

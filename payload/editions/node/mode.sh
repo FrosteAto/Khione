@@ -32,5 +32,3 @@ DASHBOARD_LAUNCHER_DIR_REL="editions/node/dashboard"
 # See payload/editions/desktop/mode.sh for why fail2ban/CrowdSec/apparmor/AIDE
 # are deliberately left out here.
 SETUP_SECURITY_HARDENING="true"
-
-ICON_THEME_REL="YAMIS.tar.gz"

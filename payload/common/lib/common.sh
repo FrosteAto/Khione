@@ -1515,6 +1515,24 @@ install_rootfs_files() {
   done
 }
 
+# Dirn's YAMIS icons, which every theme uses: the newest there are, at each install and update.
+install_yamis() {
+  local url="$1" new=/usr/share/icons/.YAMIS.khione-new archive
+  echo "Downloading the newest YAMIS icons..."
+  archive="$(mktemp)"
+  sudo rm -rf "$new"
+  sudo mkdir -p "$new"
+  if curl -fsSL --retry 3 -m 300 -o "$archive" "$url" &&
+    sudo tar -xzf "$archive" --no-same-owner --strip-components=1 -C "$new" && [[ -f "$new/index.theme" ]]; then
+    sudo rm -rf /usr/share/icons/YAMIS
+    sudo mv -T "$new" /usr/share/icons/YAMIS
+  else
+    sudo rm -rf "$new"
+    echo "WARNING: couldn't download the newest YAMIS icons. Any that are there already stay, and the next update of Khione tries again."
+  fi
+  rm -f "$archive"
+}
+
 install_icon_theme() {
   local archive="$1"
   if [[ -z "$archive" ]]; then

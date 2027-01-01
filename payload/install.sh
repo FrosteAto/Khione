@@ -200,7 +200,7 @@ PC_BACKUP_DIR_REL="${PC_BACKUP_DIR_REL:-}"
 VPN_DIR_REL="${VPN_DIR_REL:-}"
 VPN_SUBNET="${VPN_SUBNET:-}"
 ROOTFS_OVERLAY_REL="${ROOTFS_OVERLAY_REL:-}"
-ICON_THEME_REL="${ICON_THEME_REL:-}"
+YAMIS_URL="${YAMIS_URL:-https://bitbucket.org/dirn-typo/yet-another-monochrome-icon-set/get/HEAD.tar.gz}"
 CURSOR_THEME_REL="${CURSOR_THEME_REL:-}"
 CURSOR_THEME_NAME="${CURSOR_THEME_NAME:-}"
 CURSOR_THEME_SIZE="${CURSOR_THEME_SIZE:-24}"
@@ -318,7 +318,7 @@ fi
 
 section "Installing rootfs overlay and icon theme"
 install_rootfs_files "${ROOTFS_OVERLAY_REL:+$REPO_ROOT/$ROOTFS_OVERLAY_REL}"
-install_icon_theme "${ICON_THEME_REL:+$REPO_ROOT/$ICON_THEME_REL}"
+install_yamis "$YAMIS_URL"
 install_icon_theme "${CURSOR_THEME_REL:+$REPO_ROOT/$CURSOR_THEME_REL}"
 configure_cursor_theme "$CURSOR_THEME_NAME" "$CURSOR_THEME_SIZE"
 

@@ -204,8 +204,6 @@ class Editions(unittest.TestCase):
         for edition in EDITIONS:
             text = (REPO / f"payload/editions/{edition}/mode.sh").read_text()
             for name, value in re.findall(r'^(\w+_REL)="([^"]+)"', text, re.M):
-                if name == "ICON_THEME_REL":
-                    continue
                 self.assertTrue((REPO / "payload" / value).exists(), f"{edition}: {name}={value}")
                 self.assertRegex((REPO / "payload/install.sh").read_text(), rf"\b{name}\b", f"nothing reads {edition}'s {name}")
 

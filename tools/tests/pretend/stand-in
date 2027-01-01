@@ -169,6 +169,10 @@ case "$name" in
 
   curl)
     [[ "${*: -1}" != file://* ]] || exec /host/bin/curl "$@"
+    if [[ "${*: -1}" == *-icon-set/get/* ]]; then
+      while [[ "$1" != -o ]]; do shift; done
+      exec tar -czf "$2" -C /pretend/sources yamis
+    fi
     while (($#)); do
       [[ "$1" != -o ]] || { echo "/* downloaded */" >"$2"; exit; }
       shift

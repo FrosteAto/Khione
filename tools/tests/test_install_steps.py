@@ -34,6 +34,35 @@ class Steps(unittest.TestCase):
         return result.stdout
 
 
+class Yamis(Steps):
+    def install(self, archive):
+        """With /usr/share/icons in the test's own folder, and icons from before in it."""
+        old = self.folder / "icons/YAMIS/old.svg"
+        old.parent.mkdir(parents=True, exist_ok=True)
+        old.touch()
+        said = self.bash(f"""sudo() {{ "$@"; }}
+                             eval "$(declare -f install_yamis | sed 's|/usr/share|{self.folder}|g')"; install_yamis file://{archive}""")
+        return said, sorted(path.name for path in (self.folder / "icons/YAMIS").iterdir()), [path.name for path in (self.folder / "icons").iterdir()]
+
+    def packed(self, name):
+        (self.folder / "dirn-typo-123").mkdir()
+        (self.folder / "dirn-typo-123" / name).touch()
+        subprocess.run(["tar", "-czf", "new.tar.gz", "dirn-typo-123"], cwd=self.folder, check=True)
+        return self.folder / "new.tar.gz"
+
+    def test_the_newest_takes_the_place_of_the_old(self):
+        said, icons, folders = self.install(self.packed("index.theme"))
+        self.assertNotIn("WARNING", said)
+        self.assertEqual((icons, folders), (["index.theme"], ["YAMIS"]))
+
+    def test_the_old_stay_when_it_cant_be_downloaded_or_isnt_icons(self):
+        for archive in (self.folder / "missing", self.packed("readme.md")):
+            with self.subTest(archive.name):
+                said, icons, folders = self.install(archive)
+                self.assertIn("WARNING: couldn't download the newest YAMIS", said)
+                self.assertEqual((icons, folders), (["old.svg"], ["YAMIS"]))
+
+
 class Firewall(Steps):
     # sudo runs only sed, and writes everything else down.
     STUBS = """

@@ -41,7 +41,6 @@ DESKTOP_ENVIRONMENT="xfce"
 GREETD_SESSION_CMD="/usr/bin/startxfce4"
 
 ROOTFS_OVERLAY_REL="editions/ulw/rootfs"
-ICON_THEME_REL="YAMIS.tar.gz"
 
 CURSOR_THEME_REL="editions/ulw/cursor/Rei-Moss-Regular.tar.gz"
 CURSOR_THEME_NAME="Rei-Moss-Regular"

@@ -142,5 +142,3 @@ SETUP_TOOLS_DIR_REL="editions/server/lib"
 # local second copy. See configure_backup_restic() in common.sh.
 SETUP_OFFSITE_BACKUP="true"
 BACKUP_DIR_REL="editions/server/backup"
-
-ICON_THEME_REL="YAMIS.tar.gz"

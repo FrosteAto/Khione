@@ -70,7 +70,6 @@ SETUP_AUDIO_PRODUCTION=true
 SETUP_TOOLS_DIR_REL="editions/server/lib"
 PC_BACKUP_DIR_REL="editions/desktop/backup"
 SETUP_THEMING_GUARDS=true
-ICON_THEME_REL="YAMIS.tar.gz"
 ROOTFS_OVERLAY_REL="editions/desktop/rootfs"
 
 # No fail2ban/CrowdSec/apparmor here -- no sshd on this edition to

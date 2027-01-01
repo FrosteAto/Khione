@@ -10,6 +10,7 @@ import hashlib
 import http.client
 import importlib.machinery
 import importlib.util
+import io
 import json
 import re
 import shutil
@@ -269,6 +270,15 @@ class Others(unittest.TestCase):
         calamares = subprocess.run(["bash", "-euc", 'source "$1"; echo "$source"', "_", CALAMARES], capture_output=True, text=True, check=True).stdout.strip()
         self.assertEqual(ask(calamares, method="HEAD")[0], 200, calamares)
         self.assertEqual(ask("https://aur.archlinux.org/yay.git/info/refs?service=git-upload-pack")[0], 200)
+
+    def test_yamis(self):
+        """In a folder of its own, which the installer takes it out of."""
+        status, _, body = ask(re.search(r"YAMIS_URL:-([^}]+)", INSTALL)[1])
+        self.assertEqual(status, 200)
+        with tarfile.open(fileobj=io.BytesIO(body)) as archive:
+            names = archive.getnames()
+        self.assertEqual(len({name.split("/")[0] for name in names}), 1)
+        self.assertIn("index.theme", {name.partition("/")[2] for name in names})
 
     def test_konsave(self):
         version = re.search(r"pipx install --force konsave==([\d.]+)", COMMON)[1]
