@@ -68,6 +68,12 @@ class ShippedFiles(unittest.TestCase):
             with zipfile.ZipFile(path) as z:
                 self.assertNotIn("\nVersion=", z.read("save/configs/dolphinrc").decode(), path.name)
 
+    def test_the_themes_leave_yamis_to_the_installer(self):
+        """One in the home folder comes before the newest, which install_yamis downloads."""
+        for path in KNSV:
+            with zipfile.ZipFile(path) as z:
+                self.assertEqual([name for name in z.namelist() if "/icons/YAMIS/" in name], [], path.name)
+
     def test_steam_theme_has_no_update_source(self):
         # Millennium would offer whatever that GitHub account publishes as an update.
         skin = json.loads((DESKTOP / "local/share/Steam/millennium/themes/khione-mocha/skin.json").read_text())

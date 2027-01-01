@@ -352,6 +352,21 @@ class OneOffs(unittest.TestCase):
             self.assertEqual("Plugins=" in machine.text(settings), stays)
             self.assertIn("Version=202", machine.text(settings))
 
+    def test_the_themes_own_yamis_goes_unless_its_somebodys(self):
+        machine = installed("node", OLD[-1])
+        self.addCleanup(machine.remove)
+        icons = f"home/{pretend.USER}/.local/share/icons/YAMIS"
+        script = ["env", f"ARCH_USER={pretend.USER}", f"USER_HOME=/home/{pretend.USER}", "bash", "/opt/khione/payload/one-off/0006-yamis-from-its-maker.sh"]
+        self.assertIn(f"{icons}/index.theme", machine.files())
+        changed = machine.copy()
+        self.addCleanup(changed.remove)
+        changed.run(["touch", f"/{icons}/mine.svg"])
+        self.assertIn("WARNING: you have YAMIS icons of your own", changed.run(script).stdout)
+        self.assertIn(f"{icons}/mine.svg", changed.files())
+        self.assertNotIn("WARNING", machine.run(script).stdout)
+        self.assertNotIn(icons, machine.files())
+        self.assertIn("usr/share/icons/YAMIS/index.theme", machine.files())
+
     def test_aide_goes_or_says_why_not(self):
         def aides():
             return {path for path in machine.files() if "aide" in path and "cache/" not in path and not path.startswith("var/log/")}
