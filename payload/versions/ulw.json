@@ -1,5 +1,5 @@
 {
- "versions": ["3.4.0", "3.4.1", "4.0.0", "4.1.0", "4.2.0"],
+ "versions": ["3.4.0", "3.4.1", "4.0.0", "4.1.0", "4.2.0", "4.2.1"],
  "packages": {
   "7zip": {"3.4.0": true},
   "adw-gtk-theme": {"3.4.0": true},
@@ -129,7 +129,7 @@
   "usr/local/bin/khione-post-boot-tasks": {"3.4.0": ["64af6f143fb3c99f"], "4.1.0": ["58465226bd7f96b3"]},
   "usr/local/bin/khione-report": {"4.2.0": ["32dbade34648f587"]},
   "usr/local/bin/khione-tidy-packages": {"3.4.1": ["ca43a755bb2fbee8"]},
-  "usr/local/bin/khione-update": {"4.0.0": ["ba63bd719ecfaa7b"], "4.1.0": ["07f38d86c3d81717"]},
+  "usr/local/bin/khione-update": {"4.0.0": ["ba63bd719ecfaa7b"], "4.1.0": ["07f38d86c3d81717"], "4.2.1": ["871281a8166822bd"]},
   "usr/local/bin/khione-updates": {"4.0.0": ["2747b0714cd012dc"], "4.1.0": ["cee7a9f1d3e7dce7"]},
   "usr/local/bin/khione-welcome": {"3.4.0": ["9bf2b17164652617"], "3.4.1": ["77365ffe70d58801"]},
   "usr/local/bin/nowplaying.sh": {"3.4.0": ["b56ab4e33993f570"], "4.1.0": ["c91bb55b75d290c2"]},

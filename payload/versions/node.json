@@ -1,5 +1,5 @@
 {
- "versions": ["3.4.0", "3.4.1", "4.0.0", "4.1.0", "4.2.0"],
+ "versions": ["3.4.0", "3.4.1", "4.0.0", "4.1.0", "4.2.0", "4.2.1"],
  "packages": {
   "7zip": {"3.4.0": true},
   "aide": {"3.4.0": true, "4.1.0": null},
@@ -111,7 +111,7 @@
   "usr/local/bin/khione-set-dashboard-url": {"3.4.0": ["26555c267aa88cd9"], "3.4.1": ["873e470749716bca"]},
   "usr/local/bin/khione-theme-window": {"3.4.0": ["484f57c8d2dee001"], "3.4.1": ["f429ed1eaf247659"]},
   "usr/local/bin/khione-tidy-packages": {"3.4.1": ["ca43a755bb2fbee8"]},
-  "usr/local/bin/khione-update": {"4.0.0": ["ba63bd719ecfaa7b"], "4.1.0": ["07f38d86c3d81717"]},
+  "usr/local/bin/khione-update": {"4.0.0": ["ba63bd719ecfaa7b"], "4.1.0": ["07f38d86c3d81717"], "4.2.1": ["871281a8166822bd"]},
   "usr/local/bin/khione-updates": {"4.0.0": ["2747b0714cd012dc"], "4.1.0": ["cee7a9f1d3e7dce7"]},
   "usr/local/bin/khione-welcome": {"3.4.0": ["9bf2b17164652617"], "3.4.1": ["77365ffe70d58801"]},
   "usr/local/lib/khione/khione_launch.py": {"3.4.0": ["019122b55344f2f6"]},

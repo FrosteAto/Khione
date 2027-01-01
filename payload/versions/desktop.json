@@ -1,5 +1,5 @@
 {
- "versions": ["3.4.0", "3.4.1", "4.0.0", "4.1.0", "4.2.0"],
+ "versions": ["3.4.0", "3.4.1", "4.0.0", "4.1.0", "4.2.0", "4.2.1"],
  "packages": {
   "7zip": {"3.4.0": true},
   "aide": {"3.4.0": true, "4.1.0": null},
@@ -204,7 +204,7 @@
   "usr/local/bin/khione-setup-window": {"4.1.0": ["2445db126e139d8d"]},
   "usr/local/bin/khione-theme-window": {"3.4.0": ["484f57c8d2dee001"], "3.4.1": ["f429ed1eaf247659"]},
   "usr/local/bin/khione-tidy-packages": {"3.4.1": ["ca43a755bb2fbee8"]},
-  "usr/local/bin/khione-update": {"4.0.0": ["ba63bd719ecfaa7b"], "4.1.0": ["07f38d86c3d81717"]},
+  "usr/local/bin/khione-update": {"4.0.0": ["ba63bd719ecfaa7b"], "4.1.0": ["07f38d86c3d81717"], "4.2.1": ["871281a8166822bd"]},
   "usr/local/bin/khione-updates": {"4.0.0": ["2747b0714cd012dc"], "4.1.0": ["cee7a9f1d3e7dce7"]},
   "usr/local/bin/khione-vst": {"3.4.0": ["53f0453475ee8156"], "4.1.0": ["2882016ca73584e5"]},
   "usr/local/bin/khione-vst-miku": {"3.4.0": ["e60c066bfbe350e2"], "4.1.0": ["bde111005491a178"]},
