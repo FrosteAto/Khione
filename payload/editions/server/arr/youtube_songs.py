@@ -13,6 +13,7 @@ song that isn't there either is searched for among everyone's videos.
 """
 import logging
 import re
+import socket
 import threading
 import time
 import unicodedata
@@ -218,6 +219,23 @@ def best_fit(title, found, others):
 
 
 # --- the catalogue ---
+
+_ipv6 = (False, 0)  # whether it worked, and until when to believe that
+
+
+def has_ipv6():
+    """Whether YouTube can be reached over IPv6. Docker gives the container an address even where the home has none."""
+    global _ipv6
+    if time.monotonic() >= _ipv6[1]:
+        try:
+            where = socket.getaddrinfo("www.youtube.com", 443, socket.AF_INET6, socket.SOCK_STREAM)[0][4]
+            socket.create_connection(where[:2], timeout=5).close()
+            works = True
+        except OSError:
+            works = False
+        _ipv6 = (works, time.monotonic() + 600)
+    return _ipv6[0]
+
 
 def _ask(what):
     """What the catalogue answers, or an empty list."""

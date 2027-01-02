@@ -28,6 +28,8 @@ changes nothing and stops, because without these the wrong songs get in:
    so Lidarr never picked those again. Now it rests for 6 hours and then starts that album anew.
 10. While Lidarr restarts, as it does for its nightly update, every album it got to failed too. Now it
    waits a minute and tries that album again.
+11. It only ever used IPv4, and YouTube can refuse a home's IPv4 address for days while its IPv6 one
+   works. Now it uses IPv6 where there is any.
 """
 import os
 import sys
@@ -65,7 +67,9 @@ FIXES = {
         '                [*channel.split(" / "), uploader_field]\n'
         '                + [a.get("name") if isinstance(a, dict) else str(a) for a in entry_artists], base_artist,\n'
         '            ) and khione_songs.in_title(track_title_original, yt_title_raw) == "same",\n        }\n'), (
-        '    if abort_blocked:\n', '    if abort_blocked:\n        vpn.rest()\n')],
+        '    if abort_blocked:\n', '    if abort_blocked:\n        vpn.rest()\n'), (
+        '        opts["source_address"] = "0.0.0.0"\n',
+        '        opts["source_address"] = "::" if khione_songs.has_ipv6() else "0.0.0.0"\n')],
     "fingerprint.py": [(
         'def verify_fingerprint(\n',
         'def _same_title(a, b):\n'

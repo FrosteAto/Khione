@@ -134,6 +134,13 @@ def order(config=None, is_music=True):
     return clients_to_try
 
 
+def address(cfg):
+    opts = {}
+    if cfg.get("yt_force_ipv4", True):
+        opts["source_address"] = "0.0.0.0"
+    return opts
+
+
 def give_up(vpn, abort_blocked):
     if abort_blocked:
         return "refused"
@@ -425,6 +432,39 @@ def credit(name, joined="", artist=None, sort=None, aliases=(), number="a1"):
 
 def song(title, seconds, *artists, video="v1"):
     return {"title": title, "duration_seconds": seconds, "artists": [{"name": a} for a in artists], "videoId": video}
+
+
+class Address(unittest.TestCase):
+    """YouTube can refuse a home's IPv4 address while its IPv6 one works."""
+
+    def setUp(self):
+        self.tried = []
+        for name, value in {"_ipv6": (False, 0)}.items():
+            patch = mock.patch.object(songs, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def has_ipv6(self, works=True, name=True):
+        def connect(where, timeout):
+            self.tried.append(where)
+            if not works:
+                raise OSError("Network is unreachable")
+            return mock.Mock()
+
+        def look_up(*_):
+            if not name:
+                raise songs.socket.gaierror("no such name")
+            return [(0, 0, 0, "", ("2a00::1", 443, 0, 0))]
+        with mock.patch.object(songs.socket, "create_connection", connect), mock.patch.object(songs.socket, "getaddrinfo", look_up):
+            return songs.has_ipv6()
+
+    def test_whether_there_is_ipv6(self):
+        self.assertTrue(self.has_ipv6())
+        self.assertTrue(self.has_ipv6(works=False))  # not asked again for 10 minutes
+        self.assertEqual(self.tried, [("2a00::1", 443)])
+        for answers in ({"works": False}, {"name": False}):
+            songs._ipv6 = (True, 0)
+            self.assertFalse(self.has_ipv6(**answers))
 
 
 class Titles(unittest.TestCase):

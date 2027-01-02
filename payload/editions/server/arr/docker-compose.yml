@@ -311,4 +311,6 @@ networks:
       config:
         - subnet: 172.31.73.0/24
           gateway: 172.31.73.1
-  youtube: {}
+  # YouTube can refuse a home's IPv4 address for days while its IPv6 one works (see youtube-fixes.py).
+  youtube:
+    enable_ipv6: true

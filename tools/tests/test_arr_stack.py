@@ -15,6 +15,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 REPO = Path(__file__).resolve().parents[2]
 COMPOSE = REPO / "payload/editions/server/arr/docker-compose.yml"
 COMMON = REPO / "payload/common/lib/common.sh"
@@ -106,6 +108,10 @@ class Compose(unittest.TestCase):
             self.assertTrue((COMPOSE.parent / Path(mounts[ours]["source"]).name).is_file())
         self.assertEqual(mounts["/mnt/media/downloads/youtube"]["source"], env["DOWNLOAD_PATH"])
         self.assertFalse(tokens.get("environment") or tokens.get("volumes"))
+
+    def test_youtube_has_ipv6_and_the_rest_dont(self):
+        networks = yaml.safe_load(COMPOSE.read_text())["networks"]
+        self.assertEqual([name for name, settings in networks.items() if settings.get("enable_ipv6")], ["youtube"])
 
     def test_the_kill_switch_containers_have_only_gluetuns_network(self):
         for name in BEHIND_GLUETUN:
