@@ -9,9 +9,17 @@ This asks MusicBrainz who each song is by and how else they're spelled, once an 
 in YouTube Music's catalogue, where the record labels' own copies are, for that artist, title and
 length. If the title isn't there, the album may be, in another language: スリル・イズ・ゴーン is
 "Thrill Is Gone". It's the same album if its songs are about as long as ours, in the same order. Only a
-song that isn't there either is searched for among everyone's videos. A fan's upload of it will do, if
-its title names the song and the artist, in any language MusicBrainz or the catalogue has them in, and
-it's as long.
+song that isn't there either is searched for among everyone's videos. Those are
+tried in this order, and the first one whose sound AcoustID knows as the artist's song is kept:
+
+1. The artist's own channel.
+2. Another uploader's, if its title or channel names the artist.
+3. Another uploader's, if only its description does.
+4. Any other.
+
+If AcoustID recognises none of them, the best of the first three is kept, as long as its title is the
+song's in any language MusicBrainz or the catalogue has it in, it's as long, and it doesn't say it's a
+cover or a concert. One that AcoustID should have recognised, because it has the song, comes last.
 """
 import logging
 import re
@@ -25,9 +33,11 @@ logger = logging.getLogger(__name__)
 
 SURE = 3            # seconds a catalogue song's length may be from MusicBrainz's, and still surely be the song
 FAN = 5             # and how far off a fan's upload may be: they often have a little silence at the end
+READ = 4            # how many videos' descriptions to read for a song, as YouTube is asked for each
 MAYBE = 10          # and to be worth a listen: lengths taken from an old record are often a few seconds out
 NOBODY = "89ad4ac3-39f7-470e-963a-56509c546377"    # MusicBrainz's "Various Artists"
 RELEASE = "https://musicbrainz.org/ws/2/release/"
+HEARD = "https://api.acoustid.org/v2/track/list_by_mbid"
 
 # Words that make it another recording: they have to be in both titles or in neither.
 OTHER = re.compile(
@@ -43,9 +53,14 @@ VERSION = re.compile(
 LENGTH = re.compile(r"\b(?:extended|single|radio|full|long|short)\b|^(?:7|12)\W")
 # Words in a video's title that say it's somebody playing along, a recording of a loudspeaker, or not the song at all.
 PLAYED = re.compile(
-    r"cover|てみた|てみました|歌い直し|歌う|歌枠|弾く|演奏|合奏|うたスキ|コピー|耳コピ|ドラム|空気録音|切り抜き|커버|"
+    r"cover|てみた|てみました|歌いました|唄いました|歌って|歌い直し|歌う|歌枠|ツアー|コンサート|弾く|演奏|合奏|うたスキ|コピー|耳コピ|ドラム|空気録音|切り抜き|커버|"
     r"\b(?:tutorial|lesson|how to play|reaction|tabs?|drums?|guitar|bass|violin|ukulele|synthesia|midi|mmd|type beat|"
-    r"mad|60(?:p|fps)|loop|\d+ hours?|teaser|trailer|preview|snippet|full album)\b")
+    r"mad|tour|concert|60(?:p|fps)|loop|\d+ hours?|teaser|trailer|preview|snippet|full album)\b")
+# And what a video's description says of a cover or a concert.
+SAID = re.compile(
+    r"歌ってみた|歌いました|弾いてみた|演奏してみた|カバー|カラオケ|原曲|ツアー|ライブ|ライヴ|コンサート|"
+    r"#\w*cover\b|\b(?:cover(?:ed)? (?:by|version|of|song)|(?:my|our|a|this|guitar|vocal|piano|drum|bass) cover|karaoke|tribute|"
+    r"tour|concert|recorded live|live (?:at|in|from|on|version|performance|recording)|original (?:song|artist|by))\b")
 # Words that change nothing.
 SAME = re.compile(
     r"^(?:(?:\d{4} )?(?:digital(?:ly)? )?remaster(?:ed)?(?: \d{4})?(?: version)?|explicit|"
@@ -111,6 +126,28 @@ def is_artist(name, artist):
     """Whether a name is the artist's, alone or among others: 倖田來未&BoA is BoA too."""
     known = known_as(artist)
     return _plain_name(name) in known or any(_plain_name(n) in known for n in re.split(r"\s*[&,、/×]\s*", name or ""))
+
+
+def only_song(results, title, artists):
+    """What AcoustID recognised, without other songs, or other artists' of the same name."""
+    artists = [a for a in artists if a and a != "Various Artists"]
+
+    def is_it(recording):
+        by = [a.get("name") or "" for a in recording.get("artists") or []]
+        return bool(plain(title)) and plain(recording.get("title") or "") == plain(title) and (
+            not by or not artists or any(is_artist(b, a) or is_artist(a, b) for a in artists for b in by))
+    return [{**r, "recordings": [x for x in r.get("recordings") or [] if is_it(x)]} for r in results]
+
+
+def same_number(a, b):
+    """Whether two titles may be the same piece of a work: Gnossienne No. 3 isn't no. 4. A year doesn't count."""
+    def numbers(title):
+        found = re.findall(r"\d+|\b[ivx]+\b(?=[.:)]|$)", _clean(title))
+        values = [[{"i": 1, "v": 5, "x": 10}.get(c) for c in n] for n in found]
+        return {int(n) if n.isdigit() else sum(-v if v < max(roman[k:]) else v for k, v in enumerate(roman))
+                for n, roman in zip(found, values) if not re.fullmatch(r"(?:19|20)\d\d", n)}
+    a, b = numbers(a), numbers(b)
+    return not a or not b or bool(a & b)
 
 
 def own_channel(names, artist):
@@ -413,17 +450,23 @@ def _sounds_like(title, video_title):
 
 
 def fan_copy(video, titles, artists, seconds, album_title="", others=()):
-    """Whether a video is the song itself, going by its title, its length and whose it says it is."""
+    """Whether a video is the song itself, going by its title and length: "named" if the title or the channel names the
+    artist too, "unnamed" if neither does."""
     name = video.get("title") or ""
     if not seconds or abs((video.get("duration") or 0) - seconds) > FAN:
-        return False
+        return None
     # "Song (Artist)" is mostly how a cover names the original. With a year, it's an old record.
     whose = BRACKETS.sub(lambda m: m[0] if m[0][0] != "(" or re.search(r"\b(?:19|20)\d\d\b", m[0]) or not any(_names_artist(m[0], a) for a in artists)
                          else " ", name.replace("（", "(").replace("）", ")"))
-    if not any(_names_artist(f"{whose} {video.get('channel') or ''}", a) for a in artists):
-        return False
+    named = any(_names_artist(f"{whose} {video.get('channel') or ''}", a) for a in artists)
+    if not named and any(_names_artist(name, a) for a in artists):
+        return None
     if set(PLAYED.findall(_clean(name))) - set(PLAYED.findall(_clean(" ".join(titles)))):
-        return False
+        return None
+    # "Song by me" is a cover too.
+    by = re.search(r"\bby (.+)", _clean(name))
+    if by and not any(re.search(r"\bby\b", _clean(t)) for t in titles) and not any(_names_artist(by[1], a) for a in artists):
+        return None
     for title in titles:
         # A title without its "extended" will do here, as the length shows which one it is.
         if not in_title(title, name) and not (_other_words(title) == _other_words(name) and _sounds_like(title, name)):
@@ -432,8 +475,8 @@ def fan_copy(video, titles, artists, seconds, album_title="", others=()):
         rivals = [plain(o) for o in others if plain(o) and plain(o) not in map(plain, titles)]
         ours = plain(title)
         if not any(o in plain(name) and (ours in o or (ours == plain(album_title) and o not in ours)) for o in rivals):
-            return True
-    return False
+            return "named" if named else "unnamed"
+    return None
 
 
 def _translations(track, album):
@@ -457,8 +500,28 @@ def _translations(track, album):
     return [t for t in _translated[key].get(track.get("foreignRecordingId"), []) if t]
 
 
+def unheard(recording):
+    """Whether AcoustID has never had this recording from anyone. If it has, a copy it doesn't recognise probably isn't the song."""
+    try:
+        import requests
+        from fingerprint import ACOUSTID_HEADERS, _throttle
+        _throttle()
+        answer = requests.get(HEARD, params={"format": "json", "mbid": recording}, headers=ACOUSTID_HEADERS, timeout=15).json()
+        return answer["status"] == "ok" and not answer["tracks"]
+    except Exception as e:
+        logger.info("   Couldn't ask AcoustID whether it knows the song: %s", e)
+        return False
+
+
+def _about(url):
+    """A video's description, or None if it can't be read."""
+    from downloader import _fetch_video_metadata
+    return _fetch_video_metadata(url).get("description")
+
+
 def with_fans(found, track, album, artist, banned):
-    """The downloader's candidates, the fans' copies among them marked, or some more of those if it has none."""
+    """The downloader's candidates, with more from fans if none of them fits, in the order to try them. "keep" is how
+    good one is if AcoustID doesn't recognise it, best first. Without it, it has to be recognised."""
     title, seconds = track.get("title") or "", (track.get("duration") or 0) / 1000
     owner = (album.get("artist") or {}).get("artistName") or ""
     artists = [a for a in dict.fromkeys([*(track.get("by") or [artist]), owner]) if a and a != "Various Artists"]
@@ -470,37 +533,60 @@ def with_fans(found, track, album, artist, banned):
     listed = [song.get("title") for mine, song in zip(ours, _albums.get(album.get("id")) or [])
               if mine.get("foreignRecordingId") == track.get("foreignRecordingId")]
     titles = list(dict.fromkeys(filter(None, [title, *listed])))
+    descriptions = {}
 
-    def fits(video):
-        return fan_copy(video, titles, artists, seconds, album.get("title") or "", others)
-    fans, asked = [], set()
-    for more in (lambda: [], lambda: _translations(track, album)):
-        titles = list(dict.fromkeys([*titles, *more()]))
-        for video in found:
-            if fits(video):
-                video.update(fan=True, score=1.0)
-        if any(v.get("fan") for v in found):
-            return found
+    def about(video):
+        if video["url"] not in descriptions and len(descriptions) < READ:
+            descriptions[video["url"]] = _about(video["url"])
+        return descriptions.get(video["url"])
+
+    def fits(videos):
+        """Those that are the song and name the artist: in the title or channel, or else in the description."""
+        kinds = [(v, fan_copy(v, titles, artists, seconds, album.get("title") or "", others)) for v in videos]
+        kinds.sort(key=lambda k: abs(k[0]["duration"] - seconds))
+        return [v for v, kind in kinds if kind == "named"][:3] or [
+            v for v, kind in kinds if kind == "unnamed" and any(_names_artist(about(v) or "", a) for a in artists)][:3]
+
+    fans, more, asked = [], [], set()
+    for translated in (False, True):
+        if translated:
+            titles = list(dict.fromkeys([*titles, *_translations(track, album)]))
+        fans = fits(found)
+        if fans:
+            break
         for query in [f"{name} {t}" for t in titles[:4] for name in _both_scripts(artists[0])]:
             if query in asked:
                 continue
             asked.add(query)
             for song in _search(query, "videos"):
-                by = " / ".join(a.get("name") or "" for a in song.get("artists") or [])
                 video = {"url": f"https://www.youtube.com/watch?v={song.get('videoId')}", "title": song.get("title") or "",
-                         "channel": by, "duration": int(song.get("duration_seconds") or 0), "score": 1.0, "fan": True}
-                if (song.get("videoId") and fits(video) and video["url"] not in [f["url"] for f in fans]
-                        and not any(song["videoId"] in url for url in banned or ())):
-                    fans.append(video)
+                         "channel": " / ".join(a.get("name") or "" for a in song.get("artists") or []),
+                         "duration": int(song.get("duration_seconds") or 0), "score": 1.0}
+                if (song.get("videoId") and video["url"] not in [v["url"] for v in more]
+                        and not any(song["videoId"] in url for url in [*(banned or ()), *(v["url"] for v in found)])):
+                    more.append(video)
+        fans = fits(more)
         if fans:
-            fans.sort(key=lambda v: abs(v["duration"] - seconds))
             logger.info("   A fan's upload may be '%s': '%s'", title, fans[0]["title"])
-            return [*fans[:3], *found]
-    return found
+            break
+
+    def whose(video):
+        if own_channel((video.get("channel") or "").split(" / "), artists[0]) or video.get("by_artist"):
+            return 0
+        if any(_names_artist(f"{video.get('title')} {video.get('channel') or ''}", a) for a in artists):
+            return 1
+        return 2 if any(_names_artist(descriptions.get(video["url"]) or "", a) for a in artists) else 3
+    new = bool(fans) and unheard(track.get("foreignRecordingId"))
+    for video in fans:
+        video["score"] = 1.0    # or the downloader turns it away
+        text = about(video)
+        said = set(SAID.findall(_clean(text))) - set(SAID.findall(_clean(" ".join(titles))))
+        if not said and (new or text is not None):
+            video["keep"] = whose(video) + (0 if new else 3)
+    return sorted([*fans, *(v for v in found if v not in fans)], key=whose)
 
 
 def rather(candidate, kept):
-    """Whether to keep this one, of those AcoustID doesn't know: the artist's own before a fan's."""
-    if kept:
-        return bool(candidate.get("by_artist")) and not kept.get("by_artist")
-    return bool(candidate.get("by_artist") or candidate.get("fan"))
+    """Whether to keep this one, of those AcoustID doesn't recognise, instead of the one kept so far."""
+    best, so_far = (0 if c.get("by_artist") else c.get("keep") for c in (candidate, kept or {}))
+    return best is not None and (so_far is None or best < so_far)

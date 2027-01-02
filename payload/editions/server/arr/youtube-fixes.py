@@ -11,10 +11,13 @@ changes nothing and stops, because without these the wrong songs get in:
 2. yt-dlp's own choice of YouTube player is tried first. The fixed list began with ones YouTube
    refuses.
 3. A high AcoustID score only means the sound is some known recording: a remake or a cover scores
-   1.0 too. So the title has to match as well.
-4. A song AcoustID doesn't know is kept from the artist's own channel or album, or else from a fan
-   whose video names the song and the artist and is as long. It used to be kept whatever it was,
-   karaoke versions included. One that AcoustID knows as something else is never kept.
+   1.0 too, and so does another artist's song of the same name. So the title and the artist have to
+   match as well. From the artist's own channel, the title will do: AcoustID has songs under the
+   wrong artist too.
+   It also took any song of the album for the right one: now a numbered piece needs its own number.
+4. A song AcoustID doesn't recognise used to be kept whatever it was, karaoke versions included. Now
+   the artist's own upload comes first, then another uploader's that names the artist. See
+   youtube_songs.py. One that AcoustID knows as something else is never kept.
 5. The same goes for every song while AcoustID can't be reached.
 6. It kept 200 albums at most, waiting ones included. With more than that in its queue it dropped
    each finished one before Lidarr had imported it. Lidarr clears them itself once it's done.
@@ -71,18 +74,16 @@ FIXES = {
         '        opts["source_address"] = "0.0.0.0"\n',
         '        opts["source_address"] = "::" if khione_songs.has_ipv6() else "0.0.0.0"\n')],
     "fingerprint.py": [(
-        'def verify_fingerprint(\n',
-        'def _same_title(a, b):\n'
-        '    import re\n'
-        '    import unicodedata\n'
-        '    a, b = (re.sub(r"[\\W_]+", "", unicodedata.normalize("NFKC", t or "").casefold()) for t in (a, b))\n'
-        '    return bool(a) and a == b\n\n\n'
-        'def verify_fingerprint(\n'), (
+        'import requests\n', 'import khione_songs\nimport requests\n'), (
         '    expected_release_group_id=None, accept_score_threshold=0.98,\n):\n',
-        '    expected_release_group_id=None, accept_score_threshold=0.98,\n    expected_title="",\n):\n'), (
+        '    expected_release_group_id=None, accept_score_threshold=0.98,\n    expected_title="", expected_artists=(),\n):\n'), (
+        '                if any(\n                    rg.get("id") == expected_release_group_id for rg in rgs\n',
+        '                if khione_songs.same_number(recording.get("title"), expected_title) and any(\n'
+        '                    rg.get("id") == expected_release_group_id for rg in rgs\n'), (
         '    if best.get("acoustid_score", 0.0) >= accept_score_threshold:\n',
-        '    if best.get("acoustid_score", 0.0) >= accept_score_threshold and _same_title(\n'
-        '        best.get("acoustid_recording_title"), expected_title,\n    ):\n')],
+        '    same = _extract_best_match(khione_songs.only_song(results, expected_title, expected_artists))\n'
+        '    if same and same["acoustid_score"] >= accept_score_threshold:\n'
+        '        best = same\n')],
     "processing.py": [(
         'import models\n', 'import khione_songs\nimport models\n'), (
         '            dedupe_plan.download, artist_name, album_title,\n            search_artist_source,\n        )\n',
@@ -98,7 +99,8 @@ FIXES = {
         '            ) or _search_candidates()\n'), (
         '                    expected_release_group_id=album_ctx.get("album_mbid"),\n',
         '                    expected_release_group_id=album_ctx.get("album_mbid"),\n'
-        '                    expected_title=track_title,\n'), (
+        '                    expected_title=track_title,\n'
+        '                    expected_artists=() if candidate.get("by_artist") else track.get("by") or [track_artist],\n'), (
         '                if vresult is None:\n                    pass\n                elif vresult["status"] == "verified":\n',
         '                if vresult is None:\n'
         '                    vresult = {"status": "unverified", "fp_data": {}, "matched_id": None}\n'

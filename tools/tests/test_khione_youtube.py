@@ -153,10 +153,27 @@ def candidate(base_artist, channel, entry_artists=(), uploader_field="", provisi
             "provisional": provisional,
         }
 ''',
-    "fingerprint.py": '''def verify_fingerprint(
-    best, accept_unused=None,
+    "fingerprint.py": '''import requests
+
+
+def _extract_best_match(results):
+    return max(({"acoustid_score": r["score"], **x} for r in results for x in r["recordings"]),
+               key=lambda x: x["acoustid_score"], default=None)
+
+
+def verify_fingerprint(
+    results,
     expected_release_group_id=None, accept_score_threshold=0.98,
 ):
+    if expected_release_group_id:
+        for result in results:
+            for recording in result["recordings"]:
+                rgs = recording.get("releasegroups") or []
+                if any(
+                    rg.get("id") == expected_release_group_id for rg in rgs
+                ):
+                    return "verified"
+    best = _extract_best_match(results)
     if best.get("acoustid_score", 0.0) >= accept_score_threshold:
         return "verified"
     return "mismatch"
@@ -254,7 +271,7 @@ def look(dedupe_plan, album, artist_name, album_title, search_artist_source, _re
 
 
 def keep(vresult, candidate, album_ctx=None, track_title="", verify_fingerprint=dict):
-    album_ctx = album_ctx or {}
+    album_ctx, track, track_artist = album_ctx or {}, {}, "Someone"
     best_unverified_candidate = None
 
     def _drop_held_unverified():
@@ -358,10 +375,48 @@ class Fixes(unittest.TestCase):
 
     def test_a_remake_isnt_the_song(self):
         verify = patched("fingerprint.py")["verify_fingerprint"]
-        sound = {"acoustid_score": 1.0, "acoustid_recording_title": "Spitfire 2024"}
+        sound = [{"score": 1.0, "recordings": [{"title": "Spitfire 2024"}]}]
         self.assertEqual(verify(sound, expected_title="Spitfire"), "mismatch")
         self.assertEqual(verify(sound, expected_title="SPITFIRE (2024)"), "verified")
-        self.assertEqual(verify({"acoustid_score": 1.0}, expected_title=""), "mismatch")
+        self.assertEqual(verify([{"score": 1.0, "recordings": [{}]}], expected_title=""), "mismatch")
+
+    def test_a_numbered_piece_needs_its_own_number(self):
+        for a, b, same in (("Gnossienne No. 3", "Gnossienne no. 4", False), ("3 Gymnopédies, No. 1: Lent", "Gymnopédie no. 1", True),
+                           ("Sonata, FP 8: II. Rustique", "2. Rustique", True), ("IV. Finale", "Part 4", True), ("IX. Largo", "No. 11", False),
+                           ("Song (2016 remaster)", "Song 2", True), ("I Want You", "2 Hearts", True), ("Opening", "No. 3", True)):
+            self.assertEqual(songs.same_number(a, b), same, (a, b))
+        verify = patched("fingerprint.py")["verify_fingerprint"]
+        sound = [{"score": 0.9, "recordings": [{"title": "Gnossienne No. 3", "releasegroups": [{"id": "g"}]}]}]
+        for title, verdict in (("Gnossienne no. 3", "verified"), ("Gnossienne no. 4", "mismatch"), ("グノシエンヌ", "verified")):
+            self.assertEqual(verify(sound, expected_title=title, expected_release_group_id="g"), verdict, title)
+
+    def test_another_artists_song_of_the_same_name_isnt_the_song(self):
+        self.enterContext(mock.patch.dict(songs._names, clear=True))
+        verify = patched("fingerprint.py")["verify_fingerprint"]
+
+        def heard(artists, *names, score=1.0):
+            recordings = [{"title": "Get Away", "artists": [{"name": n} for n in name.split("+")]} for name in names]
+            return verify([{"score": score, "recordings": recordings}], expected_title="GET AWAY", expected_artists=artists)
+        self.assertEqual(heard(["松任谷由実"], "Kungs+Boys Noize"), "mismatch")
+        self.assertEqual(heard(["松任谷由実"], "Yumi Matsutoya"), "mismatch")
+        songs.learn(["松任谷由実", "Yumi Matsutoya"])
+        self.assertEqual(heard(["松任谷由実"], "Yumi Matsutoya"), "verified")
+        self.assertEqual(heard(["松任谷由実"], "Kungs", "松任谷由実"), "verified")    # one sound, filed under both
+        self.assertEqual(heard(["松任谷由実"], "松任谷由実", score=0.9), "mismatch")
+        self.assertEqual(heard(["BoA"], "倖田來未+BoA"), "verified")
+        self.assertEqual(heard(["倖田來未 & BoA"], "BoA"), "verified")
+        self.assertEqual(heard(["Various Artists"], "Kungs"), "verified")    # MusicBrainz didn't say who it's by
+
+    def test_the_artists_own_channel_is_believed_about_who_it_is(self):
+        # AcoustID has Dave Rodgers' "Space Boy" as Tsuko G.'s.
+        keep, verify = patched("processing.py")["keep"], mock.Mock()
+        for candidate, artists in (({"by_artist": True}, ()), ({"by_artist": False}, ["Someone"]), ({}, ["Someone"])):
+            keep({"status": "verified"}, candidate, verify_fingerprint=verify)
+            self.assertEqual(verify.call_args.kwargs["expected_artists"], artists, candidate)
+        verify = patched("fingerprint.py")["verify_fingerprint"]
+        sound = [{"score": 1.0, "recordings": [{"title": "Space Boy", "artists": [{"name": "Tsuko G."}]}]}]
+        self.assertEqual(verify(sound, expected_title="Space Boy", expected_artists=()), "verified")
+        self.assertEqual(verify(sound, expected_title="Other", expected_artists=()), "mismatch")
 
     def test_unknown_songs_only_from_the_artist_or_a_fans_copy(self):
         keep = patched("processing.py")["keep"]
@@ -371,11 +426,11 @@ class Fixes(unittest.TestCase):
         # The same while AcoustID can't be asked.
         self.assertEqual(keep(None, {"by_artist": True}), "kept")
         self.assertFalse(keep(None, {"by_artist": False}))
-        self.assertEqual(keep(unknown, {"fan": True}), "kept")
+        self.assertEqual(keep(unknown, {"keep": 5}), "kept")
         self.assertEqual(keep({"status": "verified"}, {}), "verified")
-        artists, fans = {"by_artist": True}, {"fan": True}
-        self.assertEqual([songs.rather(*pair) for pair in ((artists, fans), (fans, artists), (fans, fans), (artists, artists))],
-                         [True, False, False, False])
+        artists, named, last = {"by_artist": True}, {"keep": 1}, {"keep": 4}
+        self.assertEqual([songs.rather(*pair) for pair in ((artists, named), (named, artists), (named, named), (named, last), (last, named),
+                                                           ({}, last), ({}, None))], [True, False, False, True, False, False, False])
 
     def test_rests_when_youtube_refuses_this_connection(self):
         vpn = patched("vpn.py")
@@ -713,7 +768,7 @@ class Fans(unittest.TestCase):
         songs.learn(["溶けない名前", "Tokenai Namae"])
 
     def fits(self, title, seconds=201, channel="someone", wanted=("電気信号の妹",), artist="溶けない名前", **more):
-        return songs.fan_copy({"title": title, "duration": seconds, "channel": channel}, wanted, [artist], 201, **more)
+        return songs.fan_copy({"title": title, "duration": seconds, "channel": channel}, wanted, [artist], 201, **more) == "named"
 
     def test_a_fans_copy(self):
         for title in ("溶けない名前 - 電気信号の妹", "Tokenai Namae 電気信号の妹 [Official Audio]", "【溶けない名前】電気信号の妹"):
@@ -724,11 +779,14 @@ class Fans(unittest.TestCase):
         self.assertTrue(self.fits("電気信号の妹 (Tokenai Namae / 溶けない名前, 2014)"))
         self.assertTrue(self.fits("溶けない名前 - Speed Lover", wanted=["Speed Lover (Extended Remastered)"]))
         self.assertTrue(self.fits("X JAPAN - Bass Lesson", artist="X JAPAN", wanted=["Bass Lesson"]))
+        self.assertTrue(self.fits("電気信号の妹 by 溶けない名前"))
+        self.assertTrue(self.fits("溶けない名前 - Stand by Me", wanted=["Stand by Me"]))
 
     def test_not_the_song_itself(self):
         for title in ("電気信号の妹", "溶けない名前 - 透明通信", "溶けない名前 - 電気信号の妹 (Live)", "溶けない名前 - 電気信号の妹 カラオケ",
                       "溶けない名前 - 電気信号の妹 弾いてみた", "溶けない名前 電気信号の妹 Drum Cover", "溶けない名前 電気信号の妹 guitar tabs",
-                      "電気信号の妹 (溶けない名前)", "電気信号の妹（溶けない名前）", "溶けない名前 電気信号の妹 #guitarcover", "溶けない名前 電気信号の妹 空気録音"):
+                      "電気信号の妹 (溶けない名前)", "電気信号の妹（溶けない名前）", "溶けない名前 電気信号の妹 #guitarcover", "溶けない名前 電気信号の妹 空気録音",
+                      "溶けない名前「電気信号の妹」歌いました＼(^o^)／", "溶けない名前 電気信号の妹 by koming", "溶けない名前 電気信号の妹 2014 Tour"):
             self.assertFalse(self.fits(title), title)
         self.assertFalse(self.fits("溶けない名前 - 電気信号の妹", 207))
         self.assertFalse(songs.fan_copy({"title": "溶けない名前 - 電気信号の妹", "duration": 201}, ["電気信号の妹"], ["溶けない名前"], 0))
@@ -749,7 +807,7 @@ class Fans(unittest.TestCase):
         self.assertFalse(self.fits("Kazumi Watanabe - To Chi Ka - Unicorn", wanted=["To Chi Ka"], **album))
         self.assertFalse(self.fits("Kazumi Watanabe - Ocean Breeze", wanted=["Breeze"], **album))
 
-    def search(self, found, videos, translated=(), banned=()):
+    def search(self, found, videos, translated=(), banned=(), unheard=True, about={}):
         """What with_fans() makes of it, with these videos in the catalogue, by the query that finds them."""
         songs._translated.clear()
         track = {"title": "電気信号の妹", "duration": 201000, "foreignRecordingId": "r", "by": ["溶けない名前"]}
@@ -757,26 +815,61 @@ class Fans(unittest.TestCase):
         answer = {"releases": [{"media": [{"tracks": [{"title": t, "recording": {"id": "r"}} for t in translated]}]}]}
         musicbrainz = mock.Mock(_musicbrainz_get=mock.Mock(return_value=mock.Mock(json=lambda: answer)))
         with mock.patch.object(songs, "_search", lambda query, kind: [v for t, v in videos if t in query]), \
+                mock.patch.object(songs, "unheard", lambda recording: recording == "r" and unheard), \
+                mock.patch.object(songs, "_about", lambda url: about.get(url[-1], "")), \
                 mock.patch.dict(sys.modules, metadata=musicbrainz):
             result = songs.with_fans(found, track, album, "溶けない名前", banned)
-        return [(c["url"][-1], bool(c.get("fan"))) for c in result], musicbrainz._musicbrainz_get.call_count
+        return [(c["url"][-1], c.get("keep")) for c in result], musicbrainz._musicbrainz_get.call_count
 
-    def test_marks_what_the_downloader_found(self):
+    def test_finds_the_best_among_what_the_downloader_found(self):
         found = [{"url": "1", "title": "Something", "duration": 201, "score": 0.9},
                  {"url": "2", "title": "溶けない名前 - 電気信号の妹", "duration": 202, "score": 0.5}]
-        self.assertEqual(self.search(found, []), ([("1", False), ("2", True)], 0))
+        self.assertEqual(self.search(found, []), ([("2", 1), ("1", None)], 0))
         self.assertEqual(found[1]["score"], 1.0)    # or the downloader turns it away for its low score
+
+    def test_the_artists_own_first_then_by_how_it_names_them(self):
+        def video(url, channel, title="電気信号の妹", **more):
+            return {"url": url, "title": title, "channel": channel, "duration": 201, "score": 0.5, **more}
+        found = [video("4", "someone"), video("3", "anyone"), video("2", "fan", "溶けない名前 - 電気信号の妹"), video("1", "溶けない名前 - Topic")]
+        about = {"3": "Artist: 溶けない名前"}
+        self.assertEqual([url for url, _ in self.search(found, [], about=about)[0]], ["1", "2", "4", "3"])
+        # Descriptions are only read if no title or channel has the artist.
+        self.assertEqual(self.search(found[:2], [], about=about)[0], [("3", 2), ("4", None)])
+        found = [video("4", "someone"), video("3", "anyone")]
+        self.assertEqual(self.search(found, [], about={"3": "溶けない名前 covered by me"})[0], [("3", None), ("4", None)])
+
+    def test_reads_only_a_few_descriptions(self):
+        found = [{"url": f"{n}", "title": "電気信号の妹", "duration": 201, "score": 0.5} for n in range(9)]
+        with mock.patch.object(songs, "READ", 2):
+            self.assertEqual(self.search(found, [], about={str(n): "溶けない名前" for n in range(9)})[0][:3], [("0", 2), ("1", 2), ("2", None)])
+
+    def test_one_acoustid_should_have_recognised_comes_last(self):
+        found = [{"url": "2", "title": "溶けない名前 - 電気信号の妹", "duration": 202, "score": 0.5}]
+        self.assertEqual(self.search(found, [], unheard=False)[0], [("2", 4)])
+        for said in ("'96 KATHMANDU PILGRIM Tour", "My cover of 電気信号の妹", "歌ってみた", "#guitarcover", None):
+            found[0].pop("keep", None)
+            self.assertEqual(self.search(found, [], unheard=False, about={"2": said})[0], [("2", None)], said)
+        for fine in ("Album cover art by someone", "Discover more music", "Released 2014"):
+            self.assertEqual(self.search(found, [], unheard=False, about={"2": fine})[0], [("2", 4)], fine)
+
+    def test_asks_acoustid_whether_it_has_the_song(self):
+        fingerprint = mock.Mock(ACOUSTID_HEADERS={})
+        for answer, new in (({"status": "ok", "tracks": []}, True), ({"status": "ok", "tracks": [{"id": "t"}]}, False),
+                            ({"status": "error"}, False), (None, False)):
+            requests = mock.Mock(get=mock.Mock(return_value=mock.Mock(json=lambda: answer)))
+            with mock.patch.dict(sys.modules, requests=requests, fingerprint=fingerprint):
+                self.assertEqual(songs.unheard("r"), new, answer)
 
     def test_looks_for_more_and_in_other_languages(self):
         def video(number, title, seconds=201):
             return {"videoId": number, "title": title, "duration_seconds": seconds, "artists": [{"name": "fan"}]}
         other = [{"url": "9", "title": "Something", "duration": 201}]
         native = [("電気信号の妹", video("1", "溶けない名前 - 電気信号の妹", 204)), ("電気信号の妹", video("2", "溶けない名前/電気信号の妹"))]
-        self.assertEqual(self.search(other, native), ([("2", True), ("1", True), ("9", False)], 0))
-        self.assertEqual(self.search(other, native, banned={"https://youtu.be/2"})[0], [("1", True), ("9", False)])
+        self.assertEqual(self.search(other, native), ([("2", 1), ("1", 1), ("9", None)], 0))
+        self.assertEqual(self.search(other, native, banned={"https://youtu.be/2"})[0], [("1", 1), ("9", None)])
         english = [("Electric", video("3", "Tokenai Namae - Electric Sister"))]
-        self.assertEqual(self.search(other, english, ["Electric Sister"]), ([("3", True), ("9", False)], 1))
-        self.assertEqual(self.search(other, english)[0], [("9", False)])
+        self.assertEqual(self.search(other, english, ["Electric Sister"]), ([("3", 1), ("9", None)], 1))
+        self.assertEqual(self.search(other, english)[0], [("9", None)])
 
     def test_goes_on_when_musicbrainz_is_out(self):
         with mock.patch.dict(sys.modules, metadata=mock.Mock(_musicbrainz_get=mock.Mock(side_effect=OSError))):
