@@ -297,7 +297,7 @@ def keep(vresult, candidate, album_ctx=None, track_title="", verify_fingerprint=
 
 def patched(name):
     module = {}
-    with mock.patch.dict(sys.modules, {"yt_dlp": mock.Mock(), "models": mock.Mock()}):
+    with mock.patch.dict(sys.modules, {"yt_dlp": mock.Mock(), "models": mock.Mock(), "requests": mock.Mock()}):
         exec(fixes.fixed(name, APP[name]), module)
     return module
 
