@@ -14,6 +14,7 @@ The downloads themselves aren't changed. They're deleted afterwards only if Lida
 completed ones (Settings, Download Clients). STATE_DIRECTORY/downloads.json remembers what it had to
 leave in the queue, to try that again only after a week.
 """
+import contextlib
 import difflib
 import functools
 import http.client
@@ -29,6 +30,8 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
+import zlib
 from dataclasses import dataclass, replace
 
 ENV_FILE = "/etc/arr/.env"
@@ -262,14 +265,39 @@ def need_room(folder, size):
         raise Left("there isn't enough room on the media drive to unpack or cut it")
 
 
+def unzip(file, folder):
+    """For names in an old Japanese encoding: 7-Zip writes those as they are, which exFAT and NTFS refuse."""
+    try:
+        with zipfile.ZipFile(file) as packed:
+            for inside in packed.infolist():
+                name = inside.filename
+                if not inside.flag_bits & 0x800:  # it doesn't say it's UTF-8, so Python took it for cp437
+                    with contextlib.suppress(UnicodeError):
+                        name = name.encode("cp437").decode("cp932")
+                parts = [re.sub(r'[\x00-\x1f"*:<>?|\\]', "_", part) for part in name.split("/") if part not in ("", ".", "..")]
+                if ending(name) in (*SONGS, ".cue") and parts:
+                    to = os.path.join(folder, *parts)
+                    os.makedirs(os.path.dirname(to), exist_ok=True)
+                    with packed.open(inside) as source, open(to, "wb") as target:
+                        shutil.copyfileobj(source, target)
+    except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as e:  # RuntimeError: it wants a password
+        raise Unusable(f"it can't be unpacked ({e})") from None
+
+
 def unpack(files, folder):
     """Unpack the songs and cue sheets of a packed download."""
     packed = [f for f in files if ending(f) in PACKED and not re.search(r"\.part(?!0*1\.)\d+\.rar$", f, re.I)]
     for i, f in enumerate(packed):
         sizes = [int(n) for n in re.findall(r"(?m)^Size = (\d+)$", run("7z", "l", "-ba", "-slt", "-pnone", "--", f))]
         need_room(folder, sum(sizes))
-        run("7z", "x", "-y", "-bd", "-pnone", "-ssc-", f"-o{os.path.join(folder, str(i))}",
-            *(f"-ir!*{kind}" for kind in (*SONGS, ".cue")), "--", f)
+        to = os.path.join(folder, str(i))
+        try:
+            run("7z", "x", "-y", "-bd", "-pnone", "-ssc-", f"-o{to}", *(f"-ir!*{kind}" for kind in (*SONGS, ".cue")), "--", f)
+        except Unusable:
+            if ending(f) != ".zip":
+                raise
+            shutil.rmtree(to, ignore_errors=True)
+            unzip(f, to)
     return files_in(folder)
 
 
@@ -443,6 +471,11 @@ def wait_for(command, api):
         command = api("GET", f"/command/{command['id']}")
 
 
+def queued(api):
+    """Lidarr's queue, with the downloads it can't tie to an artist any more. It leaves those out unless it's asked."""
+    return api("GET", "/queue", page=1, pageSize=10000, includeUnknownArtistItems="true")["records"]
+
+
 # ---- One download ----------------------------------------------------------------------------
 
 def editions_of(album, api):
@@ -491,10 +524,12 @@ class Download:
     def clear(self, api, remove, another=False):
         """Take it off Lidarr's queue, and have Lidarr look for another or not."""
         # Once every song is in, Lidarr has done so itself.
-        still = [e for e in api("GET", "/queue", page=1, pageSize=10000)["records"] if e.get("downloadId") == self.id]
+        still = [e for e in queued(api) if e.get("downloadId") == self.id]
         if still:
+            # Lidarr 3.1.6 fails to just forget one it can't tie to an artist, but can refuse to pick it again.
+            block = another or not (remove or still[0].get("albumId"))
             api("DELETE", f"/queue/{still[0]['id']}", removeFromClient=str(remove).lower(),
-                blocklist=str(another).lower(), skipRedownload=str(not another).lower())
+                blocklist=str(block).lower(), skipRedownload=str(not another).lower())
 
 
 def work_out(download, api):
@@ -568,7 +603,7 @@ def turned_away(queue):
 
 def check(state_file, media, api):
     """Returns whether all went well."""
-    downloads = turned_away(api("GET", "/queue", page=1, pageSize=10000)["records"])
+    downloads = turned_away(queued(api))
     now, state = time.time(), load(state_file)
     state = {"seen": {d: state["seen"].get(d, now) for d in downloads},
              "left": {d: t for d, t in state["left"].items() if d in downloads}}

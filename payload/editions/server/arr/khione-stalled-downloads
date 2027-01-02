@@ -127,7 +127,9 @@ def stalled(state, app, key):
     if not (settings.get("autoRedownloadFailed", True) and settings.get("autoRedownloadFailedFromInteractiveSearch", True)):
         return []
     entries = {}
-    for entry in ask(app, key, "GET", "/queue", page=1, pageSize=10000)["records"]:
+    # Without these, it leaves out what it can't tie to an artist, series or film any more.
+    unknown = {f"includeUnknown{kind}Items": "true" for kind in ("Artist", "Series", "Movie")}
+    for entry in ask(app, key, "GET", "/queue", page=1, pageSize=10000, **unknown)["records"]:
         if entry.get("downloadId"):
             # One for each album or episode; any of them stands for the download.
             entries.setdefault(entry["downloadId"].lower(), entry)

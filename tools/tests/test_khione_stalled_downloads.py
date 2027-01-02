@@ -70,7 +70,9 @@ class Fakes:
         if path == "/config/downloadclient":
             return 200, self.settings
         if path == "/queue" and method == "GET":
-            return 200, {"records": queue}
+            kind = {"Lidarr": "Artist", "Sonarr": "Series", "Radarr": "Movie"}[app]
+            asked = query.get(f"includeUnknown{kind}Items") == "true"
+            return 200, {"records": [e for e in queue if asked or not e.get("unknown")]}
         if path == "/history":
             known = query["downloadId"] in {e["downloadId"] for e in queue} - self.by_hand
             return 200, {"records": [{"downloadId": query["downloadId"], "eventType": "grabbed"}] if known else []}
@@ -198,6 +200,15 @@ class Replacing(Case):
         for app in KEYS:
             self.assertIn(f"so {app} is looking for another: Dead in {app}", out)
         self.assertEqual(len(self.fakes.gone), 3)
+
+    def test_what_an_app_no_longer_ties_to_anything(self):
+        for app in KEYS:
+            self.fakes.add(f"Odd for {app}", app=app)
+        for entry in self.fakes.queue:
+            entry["unknown"] = True
+        self.run_it()
+        self.hours(6)
+        self.assertEqual(sorted(self.fakes.removed()), sorted(f"Odd for {app}" for app in KEYS))
 
     def test_one_app_in_trouble_doesnt_stop_the_others(self):
         self.fakes.add("Film", app="Radarr")

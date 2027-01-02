@@ -19,6 +19,7 @@ import tempfile
 import threading
 import unittest
 import urllib.parse
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -30,6 +31,7 @@ COMMON = REPO / "payload/common/lib/common.sh"
 sys.dont_write_bytecode = True
 KEY = "l" * 32
 HOUR, DAY = 3600, 86400
+BROKEN = {"message": "Object reference not set to an instance of an object."}
 TORRENTS, YOUTUBE = "qBittorrent", "YouTube (last resort)"
 QUALITIES = ("Unknown", "MP3-128", "MP3-VBR-V2", "MP3-VBR-V0", "MP3-320", "AAC-VBR", "AAC-256", "OGG Vorbis Q6", "WMA",
              "FLAC", "FLAC 24bit", "ALAC", "APE", "WavPack", "WAV")
@@ -131,8 +133,8 @@ class Lidarr:
                     self.queue = [e for e in self.queue if e["downloadId"] != download]
 
     def handle(self, method, path, query, body):
-        if path == "/queue":
-            return {"records": self.queue}
+        if path == "/queue":  # what it can't tie to an artist is only there when asked for
+            return {"records": [e for e in self.queue if e.get("albumId") or query.get("includeUnknownArtistItems") == "true"]}
         if path == "/history":
             return {"records": [h for h in self.history if h["downloadId"] == query["downloadId"]]}
         if path == "/downloadclient":
@@ -158,6 +160,8 @@ class Lidarr:
             return self.albums.get(int(number))
         if kind == "queue" and method == "DELETE":
             entry = next(e for e in self.queue if e["id"] == int(number))
+            if not entry.get("albumId") and query["removeFromClient"] == query["blocklist"] == "false":
+                return BROKEN  # Lidarr 3.1.6 can't ignore what it can't tie to an artist
             self.deleted.append((entry["title"], query))
             self.queue = [e for e in self.queue if e["downloadId"] != entry["downloadId"]]
             return {}
@@ -186,7 +190,7 @@ class Case(unittest.TestCase):
                 else:
                     answer = lidarr.handle(self.command, url.path.removeprefix("/api/v1"), dict(urllib.parse.parse_qsl(url.query)),
                                            json.loads(body) if body else None)
-                    code = 404 if answer is None else 200
+                    code = 404 if answer is None else 500 if answer is BROKEN else 200
                 data = json.dumps(answer).encode()
                 self.send_response(code)
                 self.send_header("Content-Length", str(len(data)))
@@ -249,6 +253,13 @@ class Fitting(Case):
         self.assertEqual(self.files(folder), before)
         self.assertEqual({c["importMode"] for c in self.lidarr.commands}, {"auto"})
         self.assertEqual(self.run_it(), "")
+
+    def test_one_lidarr_no_longer_ties_to_an_artist(self):
+        album = self.lidarr.album("Night Trees", TEN)
+        self.lidarr.failed(self.songs("yoru_no_ki [FLAC]", TEN), album)
+        del self.lidarr.queue[0]["albumId"]  # its name says nothing to Lidarr, but the history knows
+        self.assertIn("10 songs imported; 10 of 10 are in the library.", self.run_it())
+        self.assertEqual(self.lidarr.deleted, [("yoru_no_ki [FLAC]", {"removeFromClient": "false", "blocklist": "true", "skipRedownload": "true"})])
 
     def test_titles_in_another_alphabet_go_by_length_and_place(self):
         album = self.lidarr.album("よるのき", [(f"うた{'あいうえお'[i]}", 200 + 11 * i) for i in range(5)], artist="ケオネ")
@@ -553,6 +564,24 @@ class RealSound(Case):
                 self.assertIn("10 songs imported", self.run_it())
                 self.assertEqual({c["importMode"] for c in self.lidarr.commands}, {"move"})
                 self.assertTrue(packed.exists())
+
+    def test_a_zip_with_names_the_drive_refuses(self):
+        """7-Zip writes names in an old Japanese encoding as they are, which exFAT refuses."""
+        names = ("よる/01 - うた.flac", "よる/02 - Café: what?.flac", "../out.flac", "よる/cover.jpg")
+        packed, to = self.downloads / "yoru.zip", self.downloads / "to"
+        with zipfile.ZipFile(packed, "w") as z:
+            for i, name in enumerate(names):
+                raw = name.encode("cp932", "ignore")
+                z.writestr("x" * (len(raw) - 1) + str(i), name)
+        data = packed.read_bytes()
+        for i, name in enumerate(names):
+            raw = name.encode("cp932", "ignore")
+            data = data.replace(b"x" * (len(raw) - 1) + str(i).encode(), raw)
+        packed.write_bytes(data)
+        with mock.patch.object(imports, "need_room"), \
+                mock.patch.object(imports, "run", side_effect=["", imports.Unusable("7z: Cannot open output file")]):
+            found = imports.unpack([str(packed)], str(to))
+        self.assertEqual([os.path.relpath(f, to) for f in found], ["0/out.flac", "0/よる/01 - うた.flac", "0/よる/02 - Caf_ what_.flac"])
 
     @unittest.skipUnless(shutil.which("7z"), "7-Zip isn't installed")
     def test_a_broken_archive(self):
