@@ -12,11 +12,13 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -48,6 +50,7 @@ importer = load("khione-youtube-import")
 # The downloader's code around each line that's changed, cut down to what decides something.
 APP = {
     "download_client.py": '''import re
+import time
 
 _HISTORY_LIMIT = 200
 
@@ -71,6 +74,15 @@ def prune(jobs):
     while len(jobs) > _HISTORY_LIMIT and finished:
         jobs.remove(finished.pop(0))
     return jobs
+
+
+def outcome(result):
+    if result.get("success"):
+        return "completed"
+    elif result.get("error") == "Busy":
+        return "queued"
+    else:
+        return "failed"
 ''',
     "downloader.py": '''import re
 import yt_dlp
@@ -122,6 +134,11 @@ def order(config=None, is_music=True):
     return clients_to_try
 
 
+def give_up(vpn, abort_blocked):
+    if abort_blocked:
+        return "refused"
+
+
 def candidate(base_artist, channel, entry_artists=(), uploader_field="", provisional=False,
               track_title_original="Song", yt_title_raw="Song"):
     if True:
@@ -137,7 +154,62 @@ def candidate(base_artist, channel, entry_artists=(), uploader_field="", provisi
         return "verified"
     return "mismatch"
 ''',
+    "vpn.py": '''import threading
+import time
+
+_state_lock = threading.Lock()
+_state = {"block_seen": False, "blocks": 0, "failed_rotations": 0}
+MAX_HOLD_FAILURES = 3
+ADDRESS = ""
+logger = __import__("logging").getLogger("vpn")
+
+
+def load_config():
+    return {}
+
+
+def control_url(cfg=None):
+    return ADDRESS
+
+
+def note_block(message):
+    if "not a bot" in message:
+        if not control_url():
+            return False  # nothing to rotate with: do not keep a stale flag
+        with _state_lock:
+            _state["block_seen"] = True
+            _state["blocks"] += 1
+        return True
+    return False
+
+
+def blocks_seen():
+    with _state_lock:
+        return _state["blocks"]
+
+
+def rotates_on_block(cfg=None):
+    cfg = cfg if cfg is not None else load_config()
+    return bool(control_url(cfg)) and bool(cfg.get("vpn_rotate_on_block", True))
+
+
+def block_pending(cfg=None):
+    cfg = cfg if cfg is not None else load_config()
+    if not rotates_on_block(cfg):
+        return False
+    with _state_lock:
+        return (
+            _state["block_seen"]
+            and _state["failed_rotations"] < MAX_HOLD_FAILURES
+        )
+''',
     "processing.py": '''import models
+
+
+def finish(vpn, shutil, client_grab, album_path):
+    if True:
+        vpn.note_album_finished()  # tracks were attempted: this run used the IP
+        return {"error": "All tracks failed to download"}
 
 
 def look(dedupe_plan, album, artist_name, album_title, search_artist_source, _resolve_track_artists, search):
@@ -282,6 +354,46 @@ class Fixes(unittest.TestCase):
         self.assertFalse(keep(None, {"by_artist": False}))
         self.assertEqual(keep({"status": "verified"}, {}), "verified")
 
+    def test_rests_when_youtube_refuses_this_connection(self):
+        vpn = patched("vpn.py")
+        self.assertTrue(vpn["rotates_on_block"]())  # which is what makes it stop asking
+        self.assertTrue(vpn["note_block"]("Sign in to confirm you're not a bot"))
+        self.assertFalse(vpn["block_pending"]())  # another way to ask may still work
+        give_up = patched("downloader.py")["give_up"]
+        give_up(mock.Mock(rest=vpn["rest"]), False)
+        self.assertEqual((vpn["blocks_seen"](), vpn["block_pending"]()), (0, False))
+        self.assertEqual(give_up(mock.Mock(rest=vpn["rest"]), True), "refused")
+        self.assertEqual((vpn["blocks_seen"](), vpn["block_pending"]()), (1, True))
+        now = time.time()
+        for hours, resting in ((5.9, True), (6.1, False)):
+            with mock.patch.object(time, "time", return_value=now + hours * 3600):
+                self.assertEqual(vpn["block_pending"](), resting, hours)
+
+    def test_a_vpn_still_gets_a_new_address(self):
+        vpn = patched("vpn.py")
+        vpn["ADDRESS"] = "http://gluetun"
+        vpn["rest"]()
+        self.assertEqual((vpn["blocks_seen"](), vpn["block_pending"]()), (0, False))
+        vpn["note_block"]("Sign in to confirm you're not a bot")
+        self.assertEqual((vpn["blocks_seen"](), vpn["block_pending"]()), (1, True))
+
+    def test_an_album_it_was_refused_waits_its_turn_again(self):
+        finish = patched("processing.py")["finish"]
+        album = Path(self.enterContext(tempfile.TemporaryDirectory())) / "Album"
+        for client, refused, waits in ((True, True, True), (True, False, False), (False, True, False)):
+            album.mkdir(exist_ok=True)
+            result = finish(mock.Mock(**{"block_pending.return_value": refused}), shutil, client, str(album))
+            self.assertEqual((result["error"] == "Busy", album.exists()), (waits, not waits))
+
+    def test_waits_for_lidarr_to_be_back(self):
+        outcome = patched("download_client.py")["outcome"]
+        with mock.patch.object(time, "sleep") as wait:
+            self.assertEqual(outcome({"error": "Busy"}), "queued")
+            self.assertEqual(outcome({"error": "Lidarr endpoint not found (404)", "retryable": False}), "failed")
+            wait.assert_not_called()
+            self.assertEqual(outcome({"error": "Cannot connect to Lidarr", "retryable": True}), "queued")
+            wait.assert_called_once_with(60)
+
     def run_it(self, app):
         code = (ARR / "youtube-fixes.py").read_text().replace('APP = "/app"', f"APP = {str(app)!r}")
         return subprocess.run([sys.executable, "-I", "-c", code, "echo", "the image's own start"], capture_output=True, text=True)
@@ -406,6 +518,7 @@ class Catalogue(unittest.TestCase):
 
     def test_without_an_answer_it_goes_on(self):
         album = self.album("Artist", "Song")
+        self.enterContext(mock.patch.object(songs.time, "sleep"))
         for answer in ({"return_value": None}, {"side_effect": OSError("down")}):
             self.metadata._musicbrainz_get = mock.Mock(**answer)
             songs.credit_songs(album["tracks"], album)
@@ -413,6 +526,26 @@ class Catalogue(unittest.TestCase):
         self.assertEqual(set(album["tracks"][0]), {"title", "duration", "foreignRecordingId"})
         self.answers = {"Artist Song": [song("Song", 200, "Artist")]}
         self.assertEqual(len(self.find(album)), 1)
+
+    def test_waits_for_musicbrainz_when_its_busy(self):
+        album = self.album("Artist", "Song")
+        self.musicbrainz([[credit("Artist")]])
+        answer = self.metadata._musicbrainz_get.return_value
+        self.metadata._musicbrainz_get = mock.Mock(side_effect=[None, None, answer])
+        with mock.patch.object(songs.time, "sleep") as wait:
+            songs.credit_songs(album["tracks"], album)
+        self.assertEqual([c.args[0] for c in wait.call_args_list], [60, 180])
+        self.assertEqual(album["tracks"][0]["by"], ["Artist"])
+
+    def test_a_guests_song_under_the_albums_artist(self):
+        album = self.album("TAMUSIC", "ナナイロボタン")
+        album["tracks"][0]["by"] = ["美里"]
+        self.answers = {"美里 ナナイロボタン": [song("ナナイロボタン (feat. Misato)", 200, "TAMUSIC")]}
+        self.assertTrue(self.find(album)[0]["from_official_album"])
+        album = self.album("Various Artists", "ナナイロボタン")
+        album["tracks"][0]["by"] = ["美里"]
+        self.answers = {"美里 ナナイロボタン": [song("ナナイロボタン", 200, "Various Artists")]}
+        self.assertEqual(self.find(album), [])
 
     def test_surely_the_song(self):
         self.answers = {"Artist Song": [song("Song", 200, "Else", video="cover"), song("Song (Live)", 200, "Artist", video="live"),
@@ -430,6 +563,77 @@ class Catalogue(unittest.TestCase):
         self.assertEqual([(f["url"][-6:], f["from_official_album"], f["by_artist"]) for f in found],
                          [("longer", False, True), ("=spelt", False, False)])
         self.assertEqual(len(self.find(self.album("Artist", "Song"), banned={found[0]["url"]})), 1)
+
+    def test_an_artist_with_no_letters_in_their_name(self):
+        songs.learn(["・・・・・・・・・", "........."])
+        self.assertTrue(songs.is_artist(".........", "・・・・・・・・・"))
+        self.assertFalse(songs.is_artist("!!!", "・・・・・・・・・"))
+        self.assertTrue(songs.own_channel(["......... - Topic"], "・・・・・・・・・"))
+        self.assertFalse(songs.is_artist("", "・・・・・・・・・"))
+        self.assertTrue(songs.is_artist("The London Philharmonic Orchestra", "London Philharmonic Orchestra"))
+
+    def same_album(self, lengths=(242, 266, 341, 180), titles=("Thrill Is Gone", "Put It Where You Want It", "Funky Motion", "The Raven"),
+                   by="Artist", called="In the Groove", ours=(242, 265, 341, 180), video="v"):
+        """The catalogue has the album, its songs under other names; returns what's found for the first of ours."""
+        lasting = ours
+        ours = self.album("Artist", *("スリル・イズ・ゴーン", "プット・イット", "ファンキー・モーション", "大ガラス", "五", "六")[:len(lasting)])
+        for number, (track, seconds) in enumerate(zip(ours["tracks"], lasting), 1):
+            track.update(duration=seconds * 1000, mediumNumber=1, absoluteTrackNumber=number)
+        ours.update(title="イン・ザ・グルーヴ", id=1)
+        ours["tracks"].reverse()    # Lidarr lists them in any order
+        self.answers = {"Artist スリル・イズ・ゴーン": [song("Something", 100, "Else")],
+                        "Artist イン・ザ・グルーヴ": [{"title": called, "browseId": "MPRE1", "artists": [{"name": by}]}]}
+        songs._albums.clear()
+        client = self.downloader._ytmusicapi_client.return_value
+        client.get_album = mock.Mock(return_value={"title": called, "tracks": [
+            song(t, s, by, video=video and f"{video}{i}") for i, (t, s) in enumerate(zip(titles, lengths), 1)]})
+        found = self.find(ours, number=-1)
+        self.find(ours, number=-1)
+        self.assertLessEqual(client.get_album.call_count, 1)    # asked once an album
+        return [(f["url"][-2:], f["from_official_album"], f["by_artist"]) for f in found]
+
+    def test_an_album_whose_titles_are_in_another_language(self):
+        self.assertEqual(self.same_album(), [("v1", True, True)])
+        # MusicBrainz doesn't know how long any of them is, but some have the same title.
+        self.assertEqual(self.same_album(ours=(0, 0, 0, 0), titles=("スリル・イズ・ゴーン", "プット・イット", "ファンキー・モーション", "大ガラス")),
+                         [("v1", True, True)])
+        # Ours has songs theirs doesn't, and a few of the lengths are off.
+        self.assertEqual(self.same_album(ours=(246, 265, 341, 180, 200, 99), lengths=(242, 266, 341, 180, 207), titles="ABCDE"),
+                         [("v1", True, True)])
+
+        # Every one is a few seconds longer: a gap after each song.
+        self.assertEqual(self.same_album(ours=(246, 270, 345, 184, 211, 104), lengths=(242, 266, 341, 180, 207, 100), titles="ABCDEF"),
+                         [("v1", True, True)])
+        self.assertEqual(self.same_album(ours=(246, 270, 345, 184, 211), lengths=(242, 266, 341, 180, 207), titles="ABCDE"), [])
+
+    def test_an_album_only_listed_in_english(self):
+        songs.learn(["小久保隆", "Takashi Kokubo"])
+        album = self.album("小久保隆", "春の渓谷", "梅と桜", "新緑散歩", "天の川", seconds=560)
+        album.update(title="音のある風景", id=2)
+        for number, track in enumerate(album["tracks"], 1):
+            track["absoluteTrackNumber"] = number
+        self.answers = {"小久保隆 春の渓谷": [song("Else", 9, "Else")],
+                        "Takashi Kokubo": [{"title": "Sound Scapes", "browseId": "MPRE2", "artists": [{"name": "Takashi KOKUBO"}]}]}
+        self.downloader._ytmusicapi_client.return_value.get_album = mock.Mock(return_value={
+            "title": "Sound Scapes", "tracks": [song(t, 560, "Takashi KOKUBO", video=t) for t in ("Spring", "Plum", "Walk", "Milky")]})
+        self.assertEqual([f["title"] for f in self.find(album)], ["Spring"])
+        # The same when it's only the album's name that's Japanese.
+        songs._albums.clear()
+        album["artist"]["artistName"] = "MINEHAHA"
+        self.answers = {"MINEHAHA 春の渓谷": [song("Else", 9, "Else")],
+                        "MINEHAHA": [{"title": "Smile of Water", "browseId": "MPRE3", "artists": [{"name": "Minehaha"}]}]}
+        self.assertEqual([f["title"] for f in self.find(album)], ["Spring"])
+
+    def test_a_song_that_cant_be_played_here(self):
+        self.assertEqual(self.same_album(video=None), [])
+
+    def test_another_album_isnt_taken_for_it(self):
+        self.assertEqual(self.same_album(lengths=(242, 300, 341, 90)), [])
+        self.assertEqual(self.same_album(lengths=(253, 266, 341, 180)), [])
+        self.assertEqual(self.same_album(lengths=(242, 266), titles=("One", "Two")), [])
+        self.assertEqual(self.same_album(by="Else"), [])
+        self.assertEqual(self.same_album(called="In the Groove (Instrumental)"), [])
+        self.assertEqual(self.same_album(titles=("Thrill Is Gone (Karaoke)", "B", "C", "D")), [])
 
     def test_not_in_the_catalogue(self):
         self.answers = {"Artist Song": [song("Song", 230, "Artist"), song("Song", None, "Artist"), song("Song", 200, "Artist", video=None),

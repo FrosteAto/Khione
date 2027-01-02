@@ -23,6 +23,11 @@ changes nothing and stops, because without these the wrong songs get in:
    out who each song is by and looks in YouTube Music's own catalogue first.
 8. Lidarr takes accents off what it searches for unless a site asks it not to, and to it ド is an
    accented ト. So albums by Bassekou Kouyaté, say, were never recognised as the ones it wanted.
+9. When YouTube refuses this connection, it only stopped asking if it could change to another VPN
+   address. Otherwise it went on day and night, and told Lidarr that each album it got to had failed,
+   so Lidarr never picked those again. Now it rests for 6 hours and then starts that album anew.
+10. While Lidarr restarts, as it does for its nightly update, every album it got to failed too. Now it
+   waits a minute and tries that album again.
 """
 import os
 import sys
@@ -36,7 +41,10 @@ FIXES = {
         '    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()\n',
         '    import unicodedata\n'
         '    text = unicodedata.normalize("NFKC", text or "").casefold()\n'
-        '    return re.sub(r"[\\W_]+", " ", text).strip() or text.strip()\n')],
+        '    return re.sub(r"[\\W_]+", " ", text).strip() or text.strip()\n'), (
+        '    elif result.get("error") == "Busy":\n',
+        '    elif result.get("error") == "Busy" or result.get("retryable"):\n'
+        '        if result.get("retryable"):\n            time.sleep(60)\n')],
     "downloader.py": [(
         'import yt_dlp\n', 'import khione_songs\nimport yt_dlp\n'), (
         '        if artist_lower not in r_artist_blob:\n',
@@ -56,7 +64,8 @@ FIXES = {
         '            "by_artist": khione_songs.own_channel(\n'
         '                [*channel.split(" / "), uploader_field]\n'
         '                + [a.get("name") if isinstance(a, dict) else str(a) for a in entry_artists], base_artist,\n'
-        '            ) and khione_songs.in_title(track_title_original, yt_title_raw) == "same",\n        }\n')],
+        '            ) and khione_songs.in_title(track_title_original, yt_title_raw) == "same",\n        }\n'), (
+        '    if abort_blocked:\n', '    if abort_blocked:\n        vpn.rest()\n')],
     "fingerprint.py": [(
         'def verify_fingerprint(\n',
         'def _same_title(a, b):\n'
@@ -91,7 +100,29 @@ FIXES = {
         '                    vresult = {"status": "unverified", "fp_data": {}, "matched_id": None}\n'
         '                if vresult["status"] == "verified":\n'), (
         '                    if best_unverified_candidate is None:\n',
-        '                    if best_unverified_candidate is None and candidate.get("by_artist"):\n')],
+        '                    if best_unverified_candidate is None and candidate.get("by_artist"):\n'), (
+        '        vpn.note_album_finished()',
+        '        if client_grab and vpn.block_pending():\n'
+        '            shutil.rmtree(album_path, ignore_errors=True)\n'
+        '            return {"error": "Busy"}\n\n'
+        '        vpn.note_album_finished()')],
+    "vpn.py": [(
+        '            return False  # nothing to rotate with: do not keep a stale flag\n',
+        '            return True  # rest() comes once every way to ask was refused\n'), (
+        'def blocks_seen():\n',
+        'def rest():\n'
+        '    if not control_url():\n'
+        '        with _state_lock:\n'
+        '            _state["blocks"] += 1\n'
+        '            _state["rest_until"] = time.time() + 6 * 3600\n'
+        '        logger.warning("YouTube refuses this connection: resting for 6 hours")\n\n\n'
+        'def blocks_seen():\n'), (
+        '    return bool(control_url(cfg)) and bool(cfg.get("vpn_rotate_on_block", True))\n',
+        '    return not control_url(cfg) or bool(cfg.get("vpn_rotate_on_block", True))\n'), (
+        '    if not rotates_on_block(cfg):\n        return False\n    with _state_lock:\n',
+        '    if not rotates_on_block(cfg):\n        return False\n    with _state_lock:\n'
+        '        if not control_url(cfg):\n'
+        '            return time.time() < _state.get("rest_until", 0)\n')],
 }
 
 

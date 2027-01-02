@@ -108,7 +108,7 @@ Off unless you say yes in Set Up Downloads, and only for "any quality" music, si
 - **When it's used:** Lidarr takes the YouTube version of an album only if a search finds nothing on your sites. Any copy from a site replaces it later.
 - **Which songs it keeps:** it looks in YouTube Music's own catalogue first, for the right artist, title and length. Failing that, it searches everyone's videos and recognises each song by its sound (AcoustID), so covers and remakes are turned away. A song AcoustID doesn't know is kept only from the artist's own channel.
 - **Albums YouTube has only part of:** Lidarr refuses these, so Khione adds the songs that were found. It checks every 10 minutes, and waits its turn if Lidarr has a lot to import. The album still shows as missing the rest.
-- **Speed:** one song at a time, a few minutes an album, so that YouTube doesn't block you. Wanted → Search All can line up days of work.
+- **Speed:** one song at a time, about 60 an hour, so that YouTube doesn't block you. Wanted → Search All can line up days of work.
 - **Your connection:** it uses your home connection, not the VPN, because YouTube often refuses VPN addresses. You only download, so no strangers see your address as they would with a torrent. YouTube's terms don't allow downloading, so whether to use it is up to you.
 
 To pick a YouTube version yourself, open an album in Lidarr and use Interactive Search. To switch it all off, run Set Up Downloads again and say no.

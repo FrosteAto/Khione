@@ -7,11 +7,14 @@ Masaru Imada, and "青い影 = A Whiter Shade Of Pale" was never found under eit
 
 This asks MusicBrainz who each song is by and how else they're spelled, once an album. Then it looks
 in YouTube Music's catalogue, where the record labels' own copies are, for that artist, title and
-length. Only a song that isn't there is searched for among everyone's videos.
+length. If the title isn't there, the album may be, in another language: スリル・イズ・ゴーン is
+"Thrill Is Gone". It's the same album if its songs are about as long as ours, in the same order. Only a
+song that isn't there either is searched for among everyone's videos.
 """
 import logging
 import re
 import threading
+import time
 import unicodedata
 from difflib import SequenceMatcher
 
@@ -46,6 +49,7 @@ NUMBER = re.compile(r"\d+|\b[ivx]+\b")
 
 _names = {}         # a plain name: every plain spelling of the same artist
 _shown = {}         # and the same spellings as they're written
+_albums = {}        # the last album's id: the catalogue's songs for it, in the same order, or none
 _client = None
 _lock = threading.Lock()
 
@@ -72,8 +76,14 @@ def spellings(credit):
     return [n for n in dict.fromkeys(names) if n]
 
 
+def _plain_name(name):
+    """plain(), but without a "The", and an artist called just ・・・ is still someone."""
+    name = re.sub(r"^the\s+", "", _clean(name).strip())
+    return plain(name) or "".join(name.split())
+
+
 def learn(names):
-    known = {plain(n) for n in names} - {""}
+    known = {_plain_name(n) for n in names} - {""}
     with _lock:
         for name in known:
             _names[name] = _names.get(name, frozenset()) | known
@@ -82,14 +92,14 @@ def learn(names):
 
 def known_as(artist):
     """Every plain spelling of the artist, the given one included."""
-    name = plain(artist)
+    name = _plain_name(artist)
     return (_names.get(name, frozenset()) | {name}) - {""}
 
 
 def is_artist(name, artist):
     """Whether a name is the artist's, alone or among others: 倖田來未&BoA is BoA too."""
     known = known_as(artist)
-    return plain(name) in known or any(plain(n) in known for n in re.split(r"\s*[&,、/×]\s*", name or ""))
+    return _plain_name(name) in known or any(_plain_name(n) in known for n in re.split(r"\s*[&,、/×]\s*", name or ""))
 
 
 def own_channel(names, artist):
@@ -99,7 +109,7 @@ def own_channel(names, artist):
     """
     known = known_as(artist)
     for name in names:
-        name = plain(re.sub(r" - topic$|vevo$|\b(?:official|channel)\b|公式|オフィシャル|チャンネル", "", _clean(name).strip()))
+        name = _plain_name(re.sub(r" - topic$|vevo$|\b(?:official|channel)\b|公式|オフィシャル|チャンネル", "", _clean(name).strip()))
         if name in known or any(name == a + b for a in known for b in known if a != b):
             return True
     return False
@@ -112,8 +122,12 @@ def credit_songs(tracks, album):
         return
     try:
         from metadata import _musicbrainz_get
-        answer = _musicbrainz_get(RELEASE + release["foreignReleaseId"], {"fmt": "json", "inc": "recordings+artist-credits+aliases"},
-                                  label="song artists")
+        for wait in (60, 180, 0):   # it's often too busy for the app's own few tries, and without it 今田勝 isn't found
+            answer = _musicbrainz_get(RELEASE + release["foreignReleaseId"],
+                                      {"fmt": "json", "inc": "recordings+artist-credits+aliases"}, label="song artists")
+            if answer is not None:
+                break
+            time.sleep(wait)
         found = answer.json() if answer is not None else {}
     except Exception as e:
         logger.info("   Couldn't ask MusicBrainz who the songs are by: %s", e)
@@ -205,7 +219,8 @@ def best_fit(title, found, others):
 
 # --- the catalogue ---
 
-def _search(query):
+def _ask(what):
+    """What the catalogue answers, or an empty list."""
     global _client
     from downloader import _ytmusicapi_client
     for _ in range(2):
@@ -213,11 +228,74 @@ def _search(query):
         if _client is None:
             return []
         try:
-            return _client.search(query, filter="songs", limit=20) or []
+            return what(_client) or []
         except Exception as e:
             logger.info("   YouTube Music's catalogue couldn't be searched: %s", e)
             _client = None
     return []
+
+
+def _search(query, kind="songs"):
+    return _ask(lambda client: client.search(query, filter=kind, limit=20))
+
+
+def _other_words(title):
+    return set(OTHER.findall(_clean(title)))
+
+
+def _as_long(track, song, most):
+    """Whether they're about as long. MusicBrainz doesn't know how long every song is: then, by title."""
+    if track.get("duration"):
+        return abs(track["duration"] / 1000 - (song.get("duration_seconds") or 0)) <= most
+    return compare(track.get("title") or "", song.get("title") or "") == "same"
+
+
+def _same_album(ours, album_title, found):
+    """Whether a catalogue album has the same songs in the same order. One of the two may have more at the end."""
+    pairs = list(zip(ours, found.get("tracks") or []))
+    if len(pairs) < 3 or _other_words(found.get("title")) != _other_words(album_title):
+        return False
+    if len(pairs) < 5:
+        return len(pairs) == len(ours) and all(_as_long(t, f, SURE) for t, f in pairs)
+    near, exact = (sum(_as_long(t, f, most) for t, f in pairs) / len(pairs) for most in (MAYBE, SURE))
+    return (near >= 0.8 and exact >= 0.3) or (near == 1 and len(pairs) >= 6)
+
+
+def _both_scripts(artist):
+    """The artist's name, and if it isn't in Latin letters, the shortest one that is."""
+    latin = min((n for n in _shown.get(_plain_name(artist), ()) if not CJK.search(n)), key=len, default="")
+    return [artist, latin] if latin and CJK.search(artist) else [artist]
+
+
+def _on_album(track, album, artists, seen):
+    """This song's place on the album the catalogue has under another name, or None. seen: albums it may be."""
+    ours = sorted(album.get("tracks") or [], key=lambda t: (t.get("mediumNumber") or 1, t.get("absoluteTrackNumber") or 0))
+    title, key = album.get("title") or "", album.get("id")
+    if not key or len(ours) < 3:
+        return None
+    if key not in _albums:
+        _albums.clear()
+        owner = (album.get("artist") or {}).get("artistName") or artists[0]
+        names = _both_scripts(owner)
+        # An album with a Japanese title here may only be there in English, so the artist's other albums too.
+        alone = names[-1:] if CJK.search(title + owner) else []
+        found_albums = [f for query in [f"{name} {title}" for name in names] + alone for f in _search(query, "albums")]
+        for found in reversed(found_albums):
+            if any(is_artist(a.get("name"), owner) for a in found.get("artists") or []) or compare(title, found.get("title") or ""):
+                seen.insert(0, found.get("browseId"))
+        _albums[key] = []
+        for number in list(dict.fromkeys(filter(None, seen)))[:20]:
+            found = _ask(lambda client: client.get_album(number)) or {}
+            if _same_album(ours, title, found):
+                _albums[key] = found["tracks"]
+                break
+    for mine, song in zip(ours, _albums[key]):
+        if mine.get("foreignRecordingId") == track.get("foreignRecordingId"):
+            # Without a video, it can't be played in this country.
+            fits = song.get("videoId") and song.get("duration_seconds") and _as_long(track, song, MAYBE)
+            fits = fits and _other_words(song.get("title")) == _other_words(track.get("title"))
+            return song if fits else None
+    return None
 
 
 def pick(results, artists, title, seconds, others=()):
@@ -235,6 +313,14 @@ def pick(results, artists, title, seconds, others=()):
     return [fit[1:] for fit in sorted(fits, key=lambda f: f[0])]
 
 
+def _candidate(song, title, sure, same):
+    by = " / ".join(a.get("name") or "" for a in song.get("artists") or [])
+    logger.info("   YouTube Music's catalogue has '%s' by %s for '%s'%s", song["title"], by, title, "" if sure else ", maybe")
+    return {"url": f"https://music.youtube.com/watch?v={song['videoId']}", "title": song["title"], "channel": by,
+            "duration": int(song["duration_seconds"]), "score": 1.0, "source": "ytmusic", "matched_by": "catalogue",
+            "from_official_album": sure, "by_artist": same}
+
+
 def from_catalogue(track, album, artist, banned):
     """The downloader's candidates for this song from YouTube Music's catalogue.
 
@@ -242,23 +328,26 @@ def from_catalogue(track, album, artist, banned):
     """
     title, seconds = track.get("title") or "", (track.get("duration") or 0) / 1000
     others = [t.get("title") or "" for t in album.get("tracks") or []]
-    artists = track.get("by") or [artist]
-    if not title or seconds <= 0:
+    owner = (album.get("artist") or {}).get("artistName") or ""
+    # A guest's song may be listed under the album's artist. "Various Artists" are nobody.
+    artists = [*(track.get("by") or [artist]), *([owner] if owner and owner != "Various Artists" else [])]
+    if not title:
         return []
-    latin = min((n for n in _shown.get(plain(artists[0]), ()) if not CJK.search(n)), key=len, default="")
-    queries = [f"{artists[0]} {title}"] + ([f"{latin} {title}"] if latin and CJK.search(artists[0]) else [])
-    maybe = {}
+    queries = [f"{name} {title}" for name in _both_scripts(artists[0])] if seconds > 0 else []
+    maybe, seen, answered = {}, [], seconds <= 0
     for query in queries:
-        for same, sure, song in pick(_search(query), artists, title, seconds, others):
+        results = _search(query)
+        answered = answered or bool(results)
+        seen += [(s.get("album") or {}).get("id") for s in results if abs((s.get("duration_seconds") or 0) - seconds) <= SURE
+                 and any(is_artist(a.get("name"), artist) for a in s.get("artists") or [] for artist in artists)]
+        for same, sure, song in pick(results, artists, title, seconds, others):
             # A video is banned when its sound isn't on record as this song. Surely the song, that doesn't matter.
             if not sure and any(song["videoId"] in url for url in banned or ()):
                 continue
-            by = " / ".join(a.get("name") or "" for a in song["artists"])
-            logger.info("   YouTube Music's catalogue has '%s' by %s for '%s'%s", song["title"], by, title, "" if sure else ", maybe")
-            found = {"url": f"https://music.youtube.com/watch?v={song['videoId']}", "title": song["title"], "channel": by,
-                     "duration": int(song["duration_seconds"]), "score": 1.0, "source": "ytmusic", "matched_by": "catalogue",
-                     "from_official_album": sure, "by_artist": same}
+            found = _candidate(song, title, sure, same)
             if sure:
                 return [found]
             maybe.setdefault(song["videoId"], found)
+    if answered and (song := _on_album(track, album, artists, seen)):
+        return [_candidate(song, title, True, True)]
     return list(maybe.values())[:3]
