@@ -1,0 +1,26 @@
+[Unit]
+Description=Fetch a song Lidarr has no album for from YouTube
+After=docker.service arr.service
+ConditionPathExists=/etc/arr/docker-compose.yml
+
+[Service]
+Type=oneshot
+# Nothing to do until Set Up Downloads has switched the download apps on.
+ExecCondition=/usr/bin/systemctl is-active --quiet arr.service
+ExecStart=/usr/local/lib/khione/khione-youtube-songs
+TimeoutStartSec=45min
+StateDirectory=khione-youtube-songs
+
+NoNewPrivileges=yes
+# No stricter, because the music folder can be anywhere. It gives up root before it fetches anything.
+ProtectSystem=full
+PrivateTmp=yes
+PrivateDevices=yes
+# The youtube container, and systemd for the condition above.
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=172.31.73.8
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes

@@ -19,8 +19,8 @@ DOWNLOADS = {"seerr", "sonarr", "radarr", "lidarr", "prowlarr", "bazarr", "qbitt
 SERVICES = DOWNLOADS | {"jellyfin", "immich", "homeassistant", "cockpit", "files"}
 
 
-def page(host="khione-svr"):
-    return (HOME / "index.html").read_text().replace("@USER@", "someone").replace("@HOSTNAME@", host).encode()
+def page(host="khione-svr", name="index.html"):
+    return (HOME / name).read_text().replace("@USER@", "someone").replace("@HOSTNAME@", host).encode()
 
 
 @unittest.skipIf(MISSING, MISSING)
@@ -28,7 +28,8 @@ class StartPage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         files = {f"/{path.name}": path for path in HOME.iterdir() if path.suffix in (".css", ".js", ".png")}
-        cls.browser = Browser({**files, **{f"/fonts/{path.name}": path for path in FONTS.iterdir()}, "/index.html": page()})
+        cls.browser = Browser({**files, **{f"/fonts/{path.name}": path for path in FONTS.iterdir()}, "/index.html": page(),
+                               "/youtube.html": page(name="youtube.html")})
         cls.addClassCleanup(cls.browser.close)
         cls.js = cls.browser.js
 
@@ -50,7 +51,8 @@ class StartPage(unittest.TestCase):
                        "[r.dataset.id, r.querySelector('.dot').className.replace('dot', '').trim() + ':' + r.querySelector('.dot').title]))")
 
     def check(self, note):
-        self.assertEqual(self.js(WRONG), [], note)
+        own = {"a link to index.html", "a link to youtube.html"}  # the two pages link to each other
+        self.assertEqual([each for each in self.js(WRONG) if each not in own], [], note)
         self.assertEqual(self.browser.said_by_page(), [], note)
         self.assertEqual(self.browser.outside(), [], note)
 
@@ -72,7 +74,7 @@ class StartPage(unittest.TestCase):
         self.show()
         self.assertEqual(self.js("return [...document.querySelectorAll('a')].map((a) => a.getAttribute('href')).sort()"), sorted(
             [f"http://127.0.0.1:{port}/" for port in (8096, 2283, 8123, 5055, 8989, 7878, 8686, 9696, 6767, 8090)]
-            + ["https://127.0.0.1:9090/", "smb://127.0.0.1/"]))
+            + ["https://127.0.0.1:9090/", "smb://127.0.0.1/", "youtube.html"]))
         self.assertEqual(self.js("return document.getElementById('share').textContent"), "smb://127.0.0.1")
 
     def test_opened_by_name(self):
@@ -93,7 +95,7 @@ class StartPage(unittest.TestCase):
         self.show(SERVICES - DOWNLOADS, downloads=False)
         self.assertEqual(self.js(shown), ["", "unset"])
         self.show()
-        self.assertEqual(self.js(shown), [""] + ["row"] * len(DOWNLOADS))
+        self.assertEqual(self.js(shown), [""] + ["row"] * (len(DOWNLOADS) + 1))  # and YouTube songs
 
     def test_when_the_status_isnt_to_be_had(self):
         """Old, missing or broken: no dot may claim anything, and everything can still be opened."""
@@ -103,7 +105,7 @@ class StartPage(unittest.TestCase):
                 self.show(**status)
                 self.assertEqual(self.js("return document.getElementById('status').textContent"), " · status out of date")
                 self.assertEqual(set(self.dots().values()), {":"})
-                self.assertEqual(self.js("return document.querySelectorAll('.row:not([hidden])').length"), len(SERVICES) + 1)
+                self.assertEqual(self.js("return document.querySelectorAll('.row:not([hidden])').length"), len(SERVICES) + 2)
 
     def test_it_keeps_asking(self):
         self.show(speed=60)
@@ -122,6 +124,67 @@ class StartPage(unittest.TestCase):
             self.assertEqual(self.js("return [window.taken, document.querySelector('.copy').textContent, document.querySelectorAll('textarea').length]"),
                              [["copy", "smb://127.0.0.1"], said, 0])
         self.assertEqual(self.js("return getSelection().toString()"), "smb://127.0.0.1")  # ready for Ctrl+C
+
+
+SONG = {"artist": "Takashi Kokubo", "album": "フォレスト・ヒーリング～ストレス・リセット", "title": "清流の響き"}
+LONG = {"artist": "A" * 90, "album": "An album with rather a long name, in several parts", "title": "B" * 120}
+
+
+@unittest.skipIf(MISSING, MISSING)
+class YouTubeSongs(unittest.TestCase):
+    """youtube.html, with what khione-youtube-songs writes."""
+    setUpClass = classmethod(StartPage.setUpClass.__func__)
+    check = StartPage.check
+
+    def say(self, state="waiting", age=5, **more):
+        answer = {"checked_at": int(time.time()) - age, "state": state, "rest_until": 0, "now": None, "waiting": [], "failed": [], "added": [], **more}
+        self.browser.files["/youtube/songs.json"] = json.dumps(answer).encode()
+
+    def show(self, **more):
+        self.browser.open("/youtube.html", **more)
+        self.js("window.root = document; window.panel = document.documentElement; await document.fonts.ready")
+        self.browser.until("document.getElementById('state').textContent || !document.getElementById('now').hidden")
+
+    def shown(self):
+        return self.js("return Object.fromEntries([...document.querySelectorAll('section')].filter((s) => s.checkVisibility())"
+                       ".map((s) => [s.id, [...s.querySelectorAll('.song')].map((r) => r.innerText.replace(/\\s*\\n\\s*/g, ' | ').trim())]))")
+
+    def test_at_every_width(self):
+        self.say("fetching", now={**SONG, "percent": 45}, waiting=[LONG, SONG], failed=[{**LONG, "why": "Video unavailable. " * 8}],
+                 added=[{**SONG, "at": 1798800000}])
+        self.show()
+        for width in (320, 390, 820, 1280, 1920, 3440):
+            with self.subTest(width=width):
+                self.browser.size(width)
+                self.check(width)
+                self.assertEqual(self.js(f"const limit = 3;{UNREADABLE}"), [])
+
+    def test_it_follows_the_download(self):
+        self.say("fetching", now={**SONG, "percent": 45}, waiting=[LONG])
+        self.show(speed=20)
+        self.assertEqual(set(self.shown()), {"now", "waiting"})
+        self.assertIn("45%", self.shown()["now"][0])
+        self.assertEqual(self.js("return [document.querySelector('progress').value, document.querySelector('#waiting .count').textContent]"), [45, "1"])
+        self.say("waiting", waiting=[LONG], added=[{**SONG, "at": 1798800000}])
+        self.browser.until("!document.getElementById('added').hidden")
+        self.assertEqual(set(self.shown()), {"waiting", "added"})
+        self.assertIn("within 6 minutes", self.js("return document.getElementById('state').textContent"))
+
+    def test_what_it_says(self):
+        for state, more, said in (("resting", {"rest_until": int(time.time()) + 3600}, "refusing downloads"), ("off", {}, "isn't running"),
+                                  ("done", {}, "No songs to fetch"), ("done", {"added": [{**SONG, "at": 1798800000}]}, "Nothing left"),
+                                  ("waiting", {"age": 3600}, "Out of date")):
+            self.say(state, **more)
+            self.show()
+            self.assertIn(said, self.js("return document.getElementById('state').textContent"))
+        self.browser.files["/youtube/songs.json"] = b"{"
+        self.show()
+        self.assertIn("No word", self.js("return document.getElementById('state').textContent"))
+
+    def test_names_are_only_text(self):
+        self.say(waiting=[{**SONG, "title": "<img src=x onerror=alert(1)>"}])
+        self.show()
+        self.assertEqual(self.js("return document.querySelectorAll('#waiting img').length"), 0)
 
 
 if __name__ == "__main__":

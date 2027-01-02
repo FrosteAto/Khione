@@ -111,6 +111,15 @@ Off unless you say yes in Set Up Downloads, and only for "any quality" music, si
 - **Speed:** one song at a time, about 60 an hour, so that YouTube doesn't block you. Wanted → Search All can line up days of work.
 - **Your connection:** it uses your home connection, not the VPN, because YouTube often refuses VPN addresses. You only download, so no strangers see your address as they would with a torrent. YouTube's terms don't allow downloading, so whether to use it is up to you.
 
+**Songs Lidarr has no album for** can come from YouTube too, from a list you make: `/var/lib/khione-youtube-songs/songs.json`. Give it a music folder that Jellyfin reads and Lidarr doesn't, and each song's YouTube ID (the part after `v=` in its address):
+
+```json
+{"folder": "/path/to/other-music",
+ "songs": [{"video": "dQw4w9WgXcQ", "artist": "Rick Astley", "album": "Whenever You Need Somebody", "title": "Never Gonna Give You Up"}]}
+```
+
+Khione fetches one every 6 minutes. **YouTube songs**, on the start page, shows what it's fetching, what's waiting and what it couldn't get. Like the rest of that page it needs no login, so anybody on your home network can see it.
+
 To pick a YouTube version yourself, open an album in Lidarr and use Interactive Search. To switch it all off, run Set Up Downloads again and say no.
 
 ### Pages

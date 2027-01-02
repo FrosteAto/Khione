@@ -1,2 +1,4 @@
 # Where khione-home-status puts its result and khione-home.service reads it.
 d /run/khione-home 0755 khione-home-status khione-home-status -
+# The same for khione-youtube-songs, which hands it to the download apps' user.
+d /run/khione-youtube-songs 0755 - - -

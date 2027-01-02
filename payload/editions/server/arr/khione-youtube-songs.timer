@@ -1,0 +1,9 @@
+[Unit]
+Description=Fetch a song from YouTube every 6 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=6min
+
+[Install]
+WantedBy=timers.target

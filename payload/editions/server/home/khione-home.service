@@ -15,6 +15,7 @@ CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=yes
 # The folder, not the file: khione-home-status replaces the file every minute.
 BindReadOnlyPaths=/run/khione-home:/usr/share/khione-home/status
+BindReadOnlyPaths=/run/khione-youtube-songs:/usr/share/khione-home/youtube
 ProtectSystem=strict
 ProtectHome=yes
 TemporaryFileSystem=/mnt:ro /media:ro /srv:ro /opt:ro

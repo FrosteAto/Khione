@@ -200,6 +200,38 @@ footer {
   font-size: 12px;
 }
 
+/* The YouTube songs page. */
+.back { margin-left: auto; }
+.count {
+  color: var(--overlay1);
+  font-size: 15px;
+  font-weight: 400;
+}
+.song {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) minmax(0, auto);
+  gap: 2px 20px;
+  align-items: baseline;
+  padding: 4px 0;
+  font-size: 14px;
+}
+.song .title, .song .port { overflow-wrap: anywhere; }
+.song .port { color: var(--overlay1); }
+progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin: 6px 0;
+  overflow: hidden;
+  appearance: none;
+  background: var(--surface0);
+  border: 0;
+  border-radius: 3px;
+}
+progress::-webkit-progress-bar { background: var(--surface0); }
+progress::-webkit-progress-value { background: var(--mauve); }
+progress::-moz-progress-bar { background: var(--mauve); }
+
 /* Phones: one column, with descriptions under the names. */
 @media (max-width: 40rem) {
   header .in { padding: 12px 16px; }
@@ -209,6 +241,7 @@ footer {
   .body { padding: 12px 14px 16px; }
   .groups { columns: auto; }
   h2 { font-size: 17px; }
+  .song { grid-template-columns: minmax(0, 1fr); }
   .row { grid-template-columns: 12px 1fr auto; font-size: 14px; }
   .row .port { grid-column: 3; grid-row: 1; }
   .row .desc {

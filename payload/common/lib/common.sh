@@ -809,14 +809,17 @@ configure_landing_page() {
   echo "Installing the start page..."
 
   local dest=/usr/share/khione-home
-  sudo install -d -m755 "$dest" "$dest/fonts" "$dest/status"
-  sudo install -m644 "$page_dir"/{home.css,home.js,server-badge.png} "$dest/"
+  sudo install -d -m755 "$dest" "$dest/fonts" "$dest/status" "$dest/youtube"
+  sudo install -m644 "$page_dir"/{home.css,home.js,youtube.js,server-badge.png} "$dest/"
   sudo install -m644 "$fonts_dir"/{JetBrainsMono-Regular.subset.woff2,JetBrainsMono-Bold.subset.woff2,OFL.txt} "$dest/fonts/"
   # @USER@ first: "@USER@@@HOSTNAME@" has to come out as user@hostname.
   local host
   host="$(head -n1 /etc/hostname 2>/dev/null | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
-  sed -e "s/@USER@/$user/g" -e "s/@HOSTNAME@/${host:-khione-svr}/g" "$page_dir/index.html" |
-    sudo install -m644 /dev/stdin "$dest/index.html"
+  local page
+  for page in index.html youtube.html; do
+    sed -e "s/@USER@/$user/g" -e "s/@HOSTNAME@/${host:-khione-svr}/g" "$page_dir/$page" |
+      sudo install -m644 /dev/stdin "$dest/$page"
+  done
 
   sudo install -Dm755 "$page_dir/khione-home-status" /usr/local/bin/khione-home-status
   sudo install -m644 "$page_dir"/{khione-home.service,khione-home-status.service,khione-home-status.timer} /etc/systemd/system/
@@ -1174,6 +1177,9 @@ EOF
   # Imports what YouTube had from albums it didn't have in full. Run the same way, in its container.
   sudo install -Dm644 "$assets_dir/khione-youtube-import" /usr/local/lib/khione/khione-youtube-import
   sudo install -m644 "$assets_dir"/{khione-youtube-import.service,khione-youtube-import.timer} /etc/systemd/system/
+  # Fetches songs Lidarr has no album for, from a list. The start page shows how it's going.
+  sudo install -Dm755 "$assets_dir/khione-youtube-songs" /usr/local/lib/khione/khione-youtube-songs
+  sudo install -m644 "$assets_dir"/{khione-youtube-songs.service,khione-youtube-songs.timer} /etc/systemd/system/
   # Imports the rest of what Lidarr turns away: packed, one file per disc, or another edition.
   sudo install -Dm755 "$assets_dir/khione-failed-imports" /usr/local/bin/khione-failed-imports
   sudo install -m644 "$assets_dir"/{khione-failed-imports.service,khione-failed-imports.timer} /etc/systemd/system/

@@ -53,13 +53,13 @@ class StartPage(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
-        if "data-port" in a:
-            self.row = int(a["data-port"])
+        if a.get("class") == "row":  # one without a port is a page of the start page's own
+            self.row = int(a["data-port"]) if "data-port" in a else None
         self.inside = a.get("class") == "name"
         self.href = a.get("href")
 
     def handle_data(self, text):
-        if self.inside and text.strip():
+        if self.inside and text.strip() and self.row is not None:
             self.rows[text.strip()] = (self.row, self.href)
         self.inside = False
 

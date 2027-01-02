@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<!-- What khione-youtube-songs is fetching. It writes youtube/songs.json, and youtube.js shows it here. -->
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>YouTube songs · Khione Server</title>
+<link rel="icon" type="image/png" href="server-badge.png">
+<link rel="stylesheet" href="home.css">
+<script src="youtube.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="in">
+    <img src="server-badge.png" alt="" width="44" height="44">
+    <h1>YouTube songs</h1>
+    <a class="name back" href="index.html">All services</a>
+  </div>
+</header>
+<main>
+  <div class="win">
+    <div class="bar"><span class="where">@USER@@@HOSTNAME@: ~/youtube</span><span class="btns" aria-hidden="true">– ▫ ×</span></div>
+    <div class="body">
+      <p class="unset" id="state" role="status"></p>
+      <section class="group" id="now" hidden>
+        <h2><span class="hash">#</span>Fetching</h2>
+        <div class="songs"></div>
+        <progress max="100" aria-label="Downloaded"></progress>
+      </section>
+      <section class="group" id="failed" hidden>
+        <h2><span class="hash">#</span>Couldn't fetch <span class="count"></span></h2>
+        <div class="songs"></div>
+      </section>
+      <section class="group" id="waiting" hidden>
+        <h2><span class="hash">#</span>Waiting <span class="count"></span></h2>
+        <div class="songs"></div>
+      </section>
+      <section class="group" id="added" hidden>
+        <h2><span class="hash">#</span>Added <span class="count"></span></h2>
+        <div class="songs"></div>
+      </section>
+    </div>
+  </div>
+</main>
+<footer>Khione · refreshes every 5 seconds</footer>
+</body>
+</html>

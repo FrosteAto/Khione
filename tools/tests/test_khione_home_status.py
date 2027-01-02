@@ -255,7 +255,7 @@ exec "${args[@]}"
         out, root = self.configure(HOME, FONTS, "sam")
         self.assertEqual((out.returncode, out.stderr), (0, ""))
         page = root / "usr/share/khione-home"
-        for name in ("home.css", "home.js", "server-badge.png"):
+        for name in ("home.css", "home.js", "youtube.js", "server-badge.png"):
             self.assertEqual((page / name).read_bytes(), (HOME / name).read_bytes())
         self.assertEqual({p.name for p in (page / "fonts").iterdir()},
                          {"JetBrainsMono-Regular.subset.woff2", "JetBrainsMono-Bold.subset.woff2", "OFL.txt"})
@@ -265,6 +265,8 @@ exec "${args[@]}"
                      "systemd/system/khione-home-status.timer", "sysusers.d/khione-home.conf", "tmpfiles.d/khione-home.conf"):
             self.assertTrue((root / "etc" / path).is_file(), path)
         self.assertIn("systemd-sysusers /etc/sysusers.d/khione-home.conf", self.log.read_text())
+        self.assertEqual(list((page / "youtube").iterdir()), [])
+        self.assertNotRegex((page / "youtube.html").read_text(), "@USER@|@HOSTNAME@")
         html = (page / "index.html").read_text()
         body = html[html.index("<body"):]
         self.assertNotIn("@HOSTNAME@", body)

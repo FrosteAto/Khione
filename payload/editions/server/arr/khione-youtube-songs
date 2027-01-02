@@ -1,0 +1,185 @@
+#!/usr/bin/python3 -I
+"""Fetch songs Lidarr has no album for from YouTube, one each time it runs.
+
+Run every 6 minutes by khione-youtube-songs.timer. What to fetch is in /var/lib/khione-youtube-songs/songs.json:
+
+    {"folder": "/a/music/folder/Jellyfin reads and Lidarr doesn't",
+     "songs": [{"video": "YouTube's ID", "artist": "...", "album": "...", "title": "..."}, ...]}
+
+The youtube container does the downloading, so these songs wait their turn and ask for tokens as Lidarr's do.
+When YouTube refuses the connection, this rests for 6 hours. A song that fails three times is given up.
+How it's going is at youtube.html on the start page, which reads the file publish() writes. Anybody on
+the home network can read that.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+ENV = "/etc/arr/.env"
+APP = "http://172.31.73.8:5000"  # the youtube container, in docker-compose.yml
+STATE = os.environ.get("STATE_DIRECTORY", "/var/lib/khione-youtube-songs")
+SHOWN = "/run/khione-youtube-songs"  # khione-home.service shows it as youtube/
+REFUSED = "refused requests from this IP"  # how the downloader puts it
+TRIES, REST, PATIENCE, POLL = 3, 6 * 3600, 25 * 60, 5
+
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def app(path, body=None):
+    request = urllib.request.Request(APP + path, None if body is None else json.dumps(body).encode(), {"Content-Type": "application/json"})
+    with opener.open(request, timeout=60) as response:
+        return json.load(response)
+
+
+def load(name, default):
+    try:
+        with open(os.path.join(STATE, name), encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return default
+
+
+def save(path, data):
+    """Swapped into place, so nobody reads half a file."""
+    with open(path + ".new", "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.chmod(path + ".new", 0o644)
+    os.replace(path + ".new", path)
+
+
+def safe(name):
+    """A name any drive takes, exFAT too."""
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name)[:80].strip(" .") or "_"
+
+
+def place(song):
+    return os.path.join(safe(song["artist"]), safe(song["album"]), safe(song["title"]) + ".m4a")
+
+
+def waiting(songs, state):
+    left = [s for s in songs if place(s) not in state["added"] and len(state["failed"].get(place(s), [])) < TRIES]
+    return sorted(left, key=lambda s: len(state["failed"].get(place(s), [])))
+
+
+def publish(what, songs, state, now=None):
+    def shown(song, **more):
+        return {**{k: song[k] for k in ("artist", "album", "title")}, **more}
+    left = waiting(songs, state)
+    save(os.path.join(SHOWN, "songs.json"), {
+        "checked_at": int(time.time()), "state": what, "rest_until": int(state["rest_until"]),
+        "now": shown(left[0], **now) if now else None,
+        "waiting": [shown(s) for s in (left[1:] if now else left)],
+        "failed": [shown(s, why=state["failed"][place(s)][-1]) for s in songs
+                   if place(s) not in state["added"] and len(state["failed"].get(place(s), [])) >= TRIES],
+        "added": sorted((shown(s, at=state["added"][place(s)]) for s in songs if place(s) in state["added"]), key=lambda s: -s["at"]),
+    })
+
+
+def progress(name):
+    """How far the download is, for the page."""
+    status = app("/api/download/status")
+    track = (status.get("tracks") or [{}])[0] if status.get("album_title") == name else {}
+    percent = re.match(r"\d+", track.get("progress_percent") or "")
+    return {"percent": int(percent[0]) if percent else 0}
+
+
+def outcome(name, since):
+    """What the downloader logged for this song: None while it's busy, "" when it's done, or why it failed."""
+    for item in app("/api/logs?per_page=50")["items"]:
+        if item["album_title"] == name and item["timestamp"] >= since and item["type"] in ("track_download", "track_failure"):
+            return "" if item["type"] == "track_download" else item["details"] or "no reason given"
+    return None
+
+
+def keep(folder, target, song):
+    """Put the song in the library, under the names in the list."""
+    got = [name for name in os.listdir(folder) if name.endswith(".m4a")]
+    if len(got) != 1:
+        raise OSError(f"expected one song in {folder}, found {len(got)}")
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    tags = {"title": song["title"], "artist": song["artist"], "album_artist": song["artist"], "album": song["album"], "track": ""}
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", os.path.join(folder, got[0]), "-map", "0:a", "-c", "copy",
+                    *(arg for key, value in tags.items() for arg in ("-metadata", f"{key}={value}")), "-f", "ipod", target + ".part"],
+                   check=True)
+    os.replace(target + ".part", target)
+
+
+def fetch(song, library, downloads, report):
+    """Fetch one song. "" when it's in the library, or why it isn't. None if the downloader was busy."""
+    name, since = f"khione-{song['video']}", time.time() - 2
+    folder = os.path.join(downloads, name)
+    shutil.rmtree(folder, ignore_errors=True)
+    try:
+        app("/api/youtube/playlist/download", {"album_title": name, "entries": [
+            {"url": "https://music.youtube.com/watch?v=" + song["video"], "title": song["title"], "artist": song["artist"]}]})
+    except urllib.error.HTTPError as e:
+        e.close()
+        if e.code in (409, 429):
+            return None
+        return f"the downloader said {e.code}"
+    why = None
+    while why is None and time.time() < since + PATIENCE:
+        report(progress(name))
+        time.sleep(POLL)
+        why = outcome(name, since)
+    if why is None:
+        return "took too long"
+    try:
+        if why == "":
+            keep(folder, os.path.join(library, place(song)), song)
+    except (OSError, subprocess.CalledProcessError) as e:
+        why = f"couldn't be added to the library: {e}"
+    shutil.rmtree(folder, ignore_errors=True)
+    return why
+
+
+def run(downloads):
+    wanted = load("songs.json", {"folder": "", "songs": []})
+    songs, state = wanted["songs"], load("state.json", {"rest_until": 0, "failed": {}, "added": {}})
+    left = waiting(songs, state)
+    if not left:
+        return publish("done", songs, state)
+    if time.time() < state["rest_until"]:
+        return publish("resting", songs, state)
+    song = left[0]
+    label = f"{song['artist']} - {song['title']}"
+    try:
+        why = fetch(song, wanted["folder"], downloads, lambda now: publish("fetching", songs, state, now))
+    except urllib.error.URLError as e:
+        print(f"The YouTube downloader doesn't answer: {e.reason}")
+        return publish("off", songs, state)
+    if why == "":
+        state["added"][place(song)] = int(time.time())
+        print(f"Added {label}. {len(left) - 1} to go.")
+    elif why and REFUSED in why:
+        state["rest_until"] = time.time() + REST
+        print("YouTube refuses this connection: resting for 6 hours")
+    elif why:
+        state["failed"].setdefault(place(song), []).append(why)
+        print(f"Couldn't fetch {label}: {why}")
+    save(os.path.join(STATE, "state.json"), state)
+    publish("resting" if why and REFUSED in why else "waiting" if waiting(songs, state) else "done", songs, state)
+
+
+def main():
+    with open(ENV, encoding="utf-8") as f:
+        env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
+    if os.geteuid() == 0:
+        # As the user the download apps run as from here on.
+        user, group = int(env.get("PUID", 1000)), int(env.get("PGID", 1000))
+        for folder in (STATE, SHOWN):
+            os.chown(folder, user, group)
+        os.setgroups([])
+        os.setgid(group)
+        os.setuid(user)
+    run(os.path.join(env["MEDIA_DIR"], "downloads/youtube"))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
