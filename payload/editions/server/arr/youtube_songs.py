@@ -9,7 +9,9 @@ This asks MusicBrainz who each song is by and how else they're spelled, once an 
 in YouTube Music's catalogue, where the record labels' own copies are, for that artist, title and
 length. If the title isn't there, the album may be, in another language: スリル・イズ・ゴーン is
 "Thrill Is Gone". It's the same album if its songs are about as long as ours, in the same order. Only a
-song that isn't there either is searched for among everyone's videos.
+song that isn't there either is searched for among everyone's videos. A fan's upload of it will do, if
+its title names the song and the artist, in any language MusicBrainz or the catalogue has them in, and
+it's as long.
 """
 import logging
 import re
@@ -22,6 +24,7 @@ from difflib import SequenceMatcher
 logger = logging.getLogger(__name__)
 
 SURE = 3            # seconds a catalogue song's length may be from MusicBrainz's, and still surely be the song
+FAN = 5             # and how far off a fan's upload may be: they often have a little silence at the end
 MAYBE = 10          # and to be worth a listen: lengths taken from an old record are often a few seconds out
 NOBODY = "89ad4ac3-39f7-470e-963a-56509c546377"    # MusicBrainz's "Various Artists"
 RELEASE = "https://musicbrainz.org/ws/2/release/"
@@ -38,6 +41,11 @@ VERSION = re.compile(
     r"beginning|conclusion|complete|uncut)\b|バージョン|ヴァージョン|ミックス")
 # And of those, the ones a video's title often leaves out. Its length still shows which it is.
 LENGTH = re.compile(r"\b(?:extended|single|radio|full|long|short)\b|^(?:7|12)\W")
+# Words in a video's title that say it's somebody playing along, a recording of a loudspeaker, or not the song at all.
+PLAYED = re.compile(
+    r"cover|てみた|てみました|歌い直し|歌う|歌枠|弾く|演奏|合奏|うたスキ|コピー|耳コピ|ドラム|空気録音|切り抜き|커버|"
+    r"\b(?:tutorial|lesson|how to play|reaction|tabs?|drums?|guitar|bass|violin|ukulele|synthesia|midi|mmd|type beat|"
+    r"mad|60(?:p|fps)|loop|\d+ hours?|teaser|trailer|preview|snippet|full album)\b")
 # Words that change nothing.
 SAME = re.compile(
     r"^(?:(?:\d{4} )?(?:digital(?:ly)? )?remaster(?:ed)?(?: \d{4})?(?: version)?|explicit|"
@@ -45,11 +53,13 @@ SAME = re.compile(
 GUEST = re.compile(r"^(?:feat|ft|featuring)\b")
 SOURCE = re.compile(r"^from\b")
 CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+KATAKANA = re.compile(r"[\u30a1-\u30fa]")
 BRACKETS = re.compile(r"\(([^()]*)\)|\[([^\[\]]*)\]|【([^【】]*)】")
 NUMBER = re.compile(r"\d+|\b[ivx]+\b")
 
 _names = {}         # a plain name: every plain spelling of the same artist
 _shown = {}         # and the same spellings as they're written
+_translated = {}    # the last album's id: each recording's titles in other languages
 _albums = {}        # the last album's id: the catalogue's songs for it, in the same order, or none
 _client = None
 _lock = threading.Lock()
@@ -369,3 +379,128 @@ def from_catalogue(track, album, artist, banned):
     if answered and (song := _on_album(track, album, artists, seen)):
         return [_candidate(song, title, True, True)]
     return list(maybe.values())[:3]
+
+
+# --- fans' uploads ---
+
+def _names_artist(text, artist):
+    text, bare = plain(text), "".join(_clean(text).split())
+    return any(n in (text if plain(n) else bare) for n in known_as(artist) if len(n) >= (2 if CJK.search(n) else 3))
+
+
+def _sounds(text):
+    """The text's consonants, about as Japanese has them: ペインテッド・パラダイス and Painted Paradise are both pntdprds."""
+    sounds = ""
+    for c in unicodedata.normalize("NFC", _clean(text)):
+        kana = unicodedata.name(c, "").rpartition("KATAKANA LETTER ")[2] if "ァ" <= c <= "ヺ" else c
+        sounds += "" if kana.startswith("SMALL ") else kana.lower()
+    sounds = re.sub(r"[^a-z]", "", sounds)
+    for english, japanese in (("th", "s"), ("ch", "t"), ("sh", "s"), ("ph|wh|f", "h"), ("c(?=[eiy])", "s"), ("ck|[cq]", "k"),
+                              ("x", "ks"), ("[jz]", "s"), ("v", "b"), ("r(?![aeiou])", ""), ("l", "r"), ("[aeiouwy]", "")):
+        sounds = re.sub(english, japanese, sounds)
+    return re.sub(r"(.)\1+", r"\1", sounds)
+
+
+def _sounds_like(title, video_title):
+    """Whether the video's title has this one as it sounds, where one of them is in katakana and the other isn't."""
+    for part in re.split(r"\s[-–—|]\s|[/／|()（）\[\]【】「」『』●]", video_title):
+        kana = [bool(KATAKANA.search(t)) for t in (title, part)]
+        if kana[0] != kana[1] and not any(re.search(r"[\u3040-\u309f\u3400-\u9fff]", t) for t in (title, part)):
+            a, b = _sounds(title), _sounds(part)
+            if min(len(a), len(b)) >= 4 and SequenceMatcher(None, a, b).ratio() >= 0.85:
+                return True
+    return False
+
+
+def fan_copy(video, titles, artists, seconds, album_title="", others=()):
+    """Whether a video is the song itself, going by its title, its length and whose it says it is."""
+    name = video.get("title") or ""
+    if not seconds or abs((video.get("duration") or 0) - seconds) > FAN:
+        return False
+    # "Song (Artist)" is mostly how a cover names the original. With a year, it's an old record.
+    whose = BRACKETS.sub(lambda m: m[0] if m[0][0] != "(" or re.search(r"\b(?:19|20)\d\d\b", m[0]) or not any(_names_artist(m[0], a) for a in artists)
+                         else " ", name.replace("（", "(").replace("）", ")"))
+    if not any(_names_artist(f"{whose} {video.get('channel') or ''}", a) for a in artists):
+        return False
+    if set(PLAYED.findall(_clean(name))) - set(PLAYED.findall(_clean(" ".join(titles)))):
+        return False
+    for title in titles:
+        # A title without its "extended" will do here, as the length shows which one it is.
+        if not in_title(title, name) and not (_other_words(title) == _other_words(name) and _sounds_like(title, name)):
+            continue
+        # "Breeze" is in "Ocean Breeze" too, and an album's title is in many a video of its other songs.
+        rivals = [plain(o) for o in others if plain(o) and plain(o) not in map(plain, titles)]
+        ours = plain(title)
+        if not any(o in plain(name) and (ours in o or (ours == plain(album_title) and o not in ours)) for o in rivals):
+            return True
+    return False
+
+
+def _translations(track, album):
+    """The song's titles in other languages and alphabets, as MusicBrainz has them."""
+    key = album.get("foreignAlbumId")
+    if not key:
+        return []
+    if key not in _translated:
+        _translated.clear()
+        titles = _translated[key] = {}
+        try:
+            from metadata import _musicbrainz_get
+            answer = _musicbrainz_get(RELEASE.rstrip("/"), {"release-group": key, "status": "pseudo-release", "inc": "recordings",
+                                                            "fmt": "json", "limit": 25}, label="translated titles")
+            for release in (answer.json() if answer is not None else {}).get("releases") or []:
+                for medium in release.get("media") or []:
+                    for t in medium.get("tracks") or []:
+                        titles.setdefault((t.get("recording") or {}).get("id"), []).append(t.get("title") or "")
+        except Exception as e:
+            logger.info("   Couldn't ask MusicBrainz for translated titles: %s", e)
+    return [t for t in _translated[key].get(track.get("foreignRecordingId"), []) if t]
+
+
+def with_fans(found, track, album, artist, banned):
+    """The downloader's candidates, the fans' copies among them marked, or some more of those if it has none."""
+    title, seconds = track.get("title") or "", (track.get("duration") or 0) / 1000
+    owner = (album.get("artist") or {}).get("artistName") or ""
+    artists = [a for a in dict.fromkeys([*(track.get("by") or [artist]), owner]) if a and a != "Various Artists"]
+    if not title or not seconds or not artists:
+        return found
+    ours = sorted(album.get("tracks") or [], key=lambda t: (t.get("mediumNumber") or 1, t.get("absoluteTrackNumber") or 0))
+    others = [t.get("title") or "" for t in ours]
+    # The catalogue may have the album in another language, even where the song can't be played.
+    listed = [song.get("title") for mine, song in zip(ours, _albums.get(album.get("id")) or [])
+              if mine.get("foreignRecordingId") == track.get("foreignRecordingId")]
+    titles = list(dict.fromkeys(filter(None, [title, *listed])))
+
+    def fits(video):
+        return fan_copy(video, titles, artists, seconds, album.get("title") or "", others)
+    fans, asked = [], set()
+    for more in (lambda: [], lambda: _translations(track, album)):
+        titles = list(dict.fromkeys([*titles, *more()]))
+        for video in found:
+            if fits(video):
+                video.update(fan=True, score=1.0)
+        if any(v.get("fan") for v in found):
+            return found
+        for query in [f"{name} {t}" for t in titles[:4] for name in _both_scripts(artists[0])]:
+            if query in asked:
+                continue
+            asked.add(query)
+            for song in _search(query, "videos"):
+                by = " / ".join(a.get("name") or "" for a in song.get("artists") or [])
+                video = {"url": f"https://www.youtube.com/watch?v={song.get('videoId')}", "title": song.get("title") or "",
+                         "channel": by, "duration": int(song.get("duration_seconds") or 0), "score": 1.0, "fan": True}
+                if (song.get("videoId") and fits(video) and video["url"] not in [f["url"] for f in fans]
+                        and not any(song["videoId"] in url for url in banned or ())):
+                    fans.append(video)
+        if fans:
+            fans.sort(key=lambda v: abs(v["duration"] - seconds))
+            logger.info("   A fan's upload may be '%s': '%s'", title, fans[0]["title"])
+            return [*fans[:3], *found]
+    return found
+
+
+def rather(candidate, kept):
+    """Whether to keep this one, of those AcoustID doesn't know: the artist's own before a fan's."""
+    if kept:
+        return bool(candidate.get("by_artist")) and not kept.get("by_artist")
+    return bool(candidate.get("by_artist") or candidate.get("fan"))

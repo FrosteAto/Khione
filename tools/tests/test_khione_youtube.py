@@ -230,8 +230,17 @@ def look(dedupe_plan, album, artist_name, album_title, search_artist_source, _re
         track_title, track_artist, banned_url_set = track["title"], track.get("artist") or artist_name, set()
         base_query = f"{track_artist} {track_title} official audio"
 
+        track_duration_ms, _skip_check = track.get("duration"), None
+
+        def search_youtube_candidates(query, *wanted, **more):
+            return search(query)
+
         def _search_candidates():
-            return search(base_query)
+            return search_youtube_candidates(
+                base_query,
+                track_title, track_duration_ms,
+                skip_check=_skip_check, banned_urls=banned_url_set,
+            )
 
         if True:
             if album.get("playlist"):
@@ -247,6 +256,9 @@ def look(dedupe_plan, album, artist_name, album_title, search_artist_source, _re
 def keep(vresult, candidate, album_ctx=None, track_title="", verify_fingerprint=dict):
     album_ctx = album_ctx or {}
     best_unverified_candidate = None
+
+    def _drop_held_unverified():
+        pass
     if True:
         if True:
             if True:
@@ -351,7 +363,7 @@ class Fixes(unittest.TestCase):
         self.assertEqual(verify(sound, expected_title="SPITFIRE (2024)"), "verified")
         self.assertEqual(verify({"acoustid_score": 1.0}, expected_title=""), "mismatch")
 
-    def test_unknown_songs_only_from_the_artist(self):
+    def test_unknown_songs_only_from_the_artist_or_a_fans_copy(self):
         keep = patched("processing.py")["keep"]
         unknown = {"status": "unverified"}
         self.assertEqual(keep(unknown, {"by_artist": True}), "kept")
@@ -359,7 +371,11 @@ class Fixes(unittest.TestCase):
         # The same while AcoustID can't be asked.
         self.assertEqual(keep(None, {"by_artist": True}), "kept")
         self.assertFalse(keep(None, {"by_artist": False}))
+        self.assertEqual(keep(unknown, {"fan": True}), "kept")
         self.assertEqual(keep({"status": "verified"}, {}), "verified")
+        artists, fans = {"by_artist": True}, {"fan": True}
+        self.assertEqual([songs.rather(*pair) for pair in ((artists, fans), (fans, artists), (fans, fans), (artists, artists))],
+                         [True, False, False, False])
 
     def test_rests_when_youtube_refuses_this_connection(self):
         vpn = patched("vpn.py")
@@ -688,6 +704,83 @@ class Catalogue(unittest.TestCase):
         self.assertEqual(client.search.call_count, 2)
         self.downloader._ytmusicapi_client.return_value = None
         self.assertEqual(self.find(self.album("Artist", "Song")), [])
+
+
+class Fans(unittest.TestCase):
+    def setUp(self):
+        for names in (songs._names, songs._shown, songs._albums, songs._translated):
+            self.enterContext(mock.patch.dict(names, clear=True))
+        songs.learn(["溶けない名前", "Tokenai Namae"])
+
+    def fits(self, title, seconds=201, channel="someone", wanted=("電気信号の妹",), artist="溶けない名前", **more):
+        return songs.fan_copy({"title": title, "duration": seconds, "channel": channel}, wanted, [artist], 201, **more)
+
+    def test_a_fans_copy(self):
+        for title in ("溶けない名前 - 電気信号の妹", "Tokenai Namae 電気信号の妹 [Official Audio]", "【溶けない名前】電気信号の妹"):
+            self.assertTrue(self.fits(title), title)
+        self.assertTrue(self.fits("電気信号の妹", channel="溶けない名前 archive"))
+        self.assertTrue(self.fits("溶けない名前 - 電気信号の妹", 206))
+        self.assertTrue(self.fits("Tokenai Namae - Sister of Electric Signals", wanted=["電気信号の妹", "Sister of Electric Signals"]))
+        self.assertTrue(self.fits("電気信号の妹 (Tokenai Namae / 溶けない名前, 2014)"))
+        self.assertTrue(self.fits("溶けない名前 - Speed Lover", wanted=["Speed Lover (Extended Remastered)"]))
+        self.assertTrue(self.fits("X JAPAN - Bass Lesson", artist="X JAPAN", wanted=["Bass Lesson"]))
+
+    def test_not_the_song_itself(self):
+        for title in ("電気信号の妹", "溶けない名前 - 透明通信", "溶けない名前 - 電気信号の妹 (Live)", "溶けない名前 - 電気信号の妹 カラオケ",
+                      "溶けない名前 - 電気信号の妹 弾いてみた", "溶けない名前 電気信号の妹 Drum Cover", "溶けない名前 電気信号の妹 guitar tabs",
+                      "電気信号の妹 (溶けない名前)", "電気信号の妹（溶けない名前）", "溶けない名前 電気信号の妹 #guitarcover", "溶けない名前 電気信号の妹 空気録音"):
+            self.assertFalse(self.fits(title), title)
+        self.assertFalse(self.fits("溶けない名前 - 電気信号の妹", 207))
+        self.assertFalse(songs.fan_copy({"title": "溶けない名前 - 電気信号の妹", "duration": 201}, ["電気信号の妹"], ["溶けない名前"], 0))
+
+    def test_a_title_written_as_it_sounds(self):
+        for japanese, english in (("ペインテッド・パラダイス", "Painted Paradise"), ("ドント・ビー・シリー", "Don't Be Silly"),
+                                  ("スリル・イズ・ゴーン", "Thrill Is Gone"), ("パーフェクト・ウォーター", "Perfect Water")):
+            self.assertTrue(self.fits(f"Tokenai Namae - {english} [1975]", wanted=[japanese]), english)
+            self.assertTrue(self.fits(f"{japanese} / 溶けない名前", wanted=[english]), japanese)
+        self.assertFalse(self.fits("Tokenai Namae - Painted Paradise (Live)", wanted=["ペインテッド・パラダイス"]))
+        self.assertFalse(self.fits("Tokenai Namae - Funky Motion", wanted=["ペインテッド・パラダイス"]))
+        self.assertFalse(self.fits("Tokenai Namae - Painted Parade", wanted=["Painted Paradise"]))
+
+    def test_not_another_song_of_the_album(self):
+        album = {"artist": "Kazumi Watanabe", "album_title": "To Chi Ka", "others": ["Unicorn", "To Chi Ka", "Breeze", "Ocean Breeze"]}
+        self.assertTrue(self.fits("Kazumi Watanabe - To Chi Ka - Unicorn", wanted=["Unicorn"], **album))
+        self.assertTrue(self.fits("Kazumi Watanabe - To Chi Ka", wanted=["To Chi Ka"], **album))
+        self.assertFalse(self.fits("Kazumi Watanabe - To Chi Ka - Unicorn", wanted=["To Chi Ka"], **album))
+        self.assertFalse(self.fits("Kazumi Watanabe - Ocean Breeze", wanted=["Breeze"], **album))
+
+    def search(self, found, videos, translated=(), banned=()):
+        """What with_fans() makes of it, with these videos in the catalogue, by the query that finds them."""
+        songs._translated.clear()
+        track = {"title": "電気信号の妹", "duration": 201000, "foreignRecordingId": "r", "by": ["溶けない名前"]}
+        album = {"id": 1, "title": "タイムマシンが壊れる前に", "foreignAlbumId": "a", "tracks": [track], "artist": {"artistName": "溶けない名前"}}
+        answer = {"releases": [{"media": [{"tracks": [{"title": t, "recording": {"id": "r"}} for t in translated]}]}]}
+        musicbrainz = mock.Mock(_musicbrainz_get=mock.Mock(return_value=mock.Mock(json=lambda: answer)))
+        with mock.patch.object(songs, "_search", lambda query, kind: [v for t, v in videos if t in query]), \
+                mock.patch.dict(sys.modules, metadata=musicbrainz):
+            result = songs.with_fans(found, track, album, "溶けない名前", banned)
+        return [(c["url"][-1], bool(c.get("fan"))) for c in result], musicbrainz._musicbrainz_get.call_count
+
+    def test_marks_what_the_downloader_found(self):
+        found = [{"url": "1", "title": "Something", "duration": 201, "score": 0.9},
+                 {"url": "2", "title": "溶けない名前 - 電気信号の妹", "duration": 202, "score": 0.5}]
+        self.assertEqual(self.search(found, []), ([("1", False), ("2", True)], 0))
+        self.assertEqual(found[1]["score"], 1.0)    # or the downloader turns it away for its low score
+
+    def test_looks_for_more_and_in_other_languages(self):
+        def video(number, title, seconds=201):
+            return {"videoId": number, "title": title, "duration_seconds": seconds, "artists": [{"name": "fan"}]}
+        other = [{"url": "9", "title": "Something", "duration": 201}]
+        native = [("電気信号の妹", video("1", "溶けない名前 - 電気信号の妹", 204)), ("電気信号の妹", video("2", "溶けない名前/電気信号の妹"))]
+        self.assertEqual(self.search(other, native), ([("2", True), ("1", True), ("9", False)], 0))
+        self.assertEqual(self.search(other, native, banned={"https://youtu.be/2"})[0], [("1", True), ("9", False)])
+        english = [("Electric", video("3", "Tokenai Namae - Electric Sister"))]
+        self.assertEqual(self.search(other, english, ["Electric Sister"]), ([("3", True), ("9", False)], 1))
+        self.assertEqual(self.search(other, english)[0], [("9", False)])
+
+    def test_goes_on_when_musicbrainz_is_out(self):
+        with mock.patch.dict(sys.modules, metadata=mock.Mock(_musicbrainz_get=mock.Mock(side_effect=OSError))):
+            self.assertEqual(songs._translations({"foreignRecordingId": "r"}, {"foreignAlbumId": "a"}), [])
 
 
 class FakeLidarr:

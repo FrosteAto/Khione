@@ -12,9 +12,9 @@ changes nothing and stops, because without these the wrong songs get in:
    refuses.
 3. A high AcoustID score only means the sound is some known recording: a remake or a cover scores
    1.0 too. So the title has to match as well.
-4. A song AcoustID doesn't know is kept only from the artist's own channel or album. It used to be
-   kept whoever uploaded it, karaoke versions included. A channel that only has the artist's name
-   in its own, as a fan's often does, isn't the artist's.
+4. A song AcoustID doesn't know is kept from the artist's own channel or album, or else from a fan
+   whose video names the song and the artist and is as long. It used to be kept whatever it was,
+   karaoke versions included. One that AcoustID knows as something else is never kept.
 5. The same goes for every song while AcoustID can't be reached.
 6. It kept 200 albums at most, waiting ones included. With more than that in its queue it dropped
    each finished one before Lidarr had imported it. Lidarr clears them itself once it's done.
@@ -104,7 +104,15 @@ FIXES = {
         '                    vresult = {"status": "unverified", "fp_data": {}, "matched_id": None}\n'
         '                if vresult["status"] == "verified":\n'), (
         '                    if best_unverified_candidate is None:\n',
-        '                    if best_unverified_candidate is None and candidate.get("by_artist"):\n'), (
+        '                    if khione_songs.rather(candidate, best_unverified_candidate):\n'
+        '                        _drop_held_unverified()\n'), (
+        '            return search_youtube_candidates(\n                base_query,\n'
+        '                track_title, track_duration_ms,\n'
+        '                skip_check=_skip_check, banned_urls=banned_url_set,\n            )\n',
+        '            return khione_songs.with_fans(search_youtube_candidates(\n                base_query,\n'
+        '                track_title, track_duration_ms,\n'
+        '                skip_check=_skip_check, banned_urls=banned_url_set,\n'
+        '            ), track, album, main_artist, banned_url_set)\n'), (
         '        vpn.note_album_finished()',
         '        if client_grab and vpn.block_pending():\n'
         '            shutil.rmtree(album_path, ignore_errors=True)\n'
